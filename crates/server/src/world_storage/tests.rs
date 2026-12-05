@@ -436,9 +436,15 @@ pub(super) fn load_db_skips_corrupt_records_without_panic() {
 
     db.write(wb, false).unwrap();
 
-    let (_seed, _populated, _modifications, chunks) = load_db(&mut db);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<super::worker::SaveMsg>(8);
+    let (done_tx, _done_rx) = std::sync::mpsc::channel::<Vec<SaveResult>>();
+    let metrics = StorageMetrics::default();
+    let mut pending = Vec::new();
+    let (scan, shutdown_requested) = load_db(&mut db, &rx, &done_tx, &metrics, &mut pending);
+    drop(tx);
+    assert!(!shutdown_requested);
 
-    let valid = chunks
+    let valid = scan.bedrock_chunks
         .iter()
         .find(|c| c.cx == 1 && c.cz == 2)
         .expect("valid chunk still loads");
@@ -446,7 +452,7 @@ pub(super) fn load_db_skips_corrupt_records_without_panic() {
     assert!(valid.data_2d.is_some());
     assert_eq!(valid.subchunks.len(), 1);
     // corrupt chunk at (9,9) should not yield usable subchunks; it may be empty or absent
-    if let Some(c) = chunks.iter().find(|c| c.cx == 9 && c.cz == 9) {
+    if let Some(c) = scan.bedrock_chunks.iter().find(|c| c.cx == 9 && c.cz == 9) {
         assert!(c.subchunks.is_empty());
         assert!(c.data_2d.is_none());
     }

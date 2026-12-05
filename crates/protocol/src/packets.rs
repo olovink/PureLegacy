@@ -494,3 +494,710 @@ pub fn available_commands(commands:&[CommandDef])->Vec<u8>{
     w.uvarint(0); // enum data
     w.into_vec()
 }
+
+// ============================================================================
+// Additional protocol-113 packet codecs.
+//
+// Layouts are taken from the pinned references shipped in `examples/`:
+// PocketMine-MP 1.6.2 (LiteCore-public fork for Bedrock 1.1.5, protocol 113)
+// and Submarine (protocol-113 reference). Entity ids follow this crate's
+// convention: unique id = zigzag varlong, runtime id = unsigned varlong.
+// ============================================================================
+
+/// One attribute in `AddEntity` (0x0d).
+#[derive(Debug, Clone, Copy)]
+pub struct Attribute<'a> { pub name: &'a str, pub min: f32, pub value: f32, pub max: f32 }
+
+/// One entity link in `AddEntity` (0x0d) / `SetEntityLink` (0x29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntityLink { pub from: i64, pub to: i64, pub link_type: u8 }
+
+pub const LINK_TYPE_REMOVE: u8 = 0;
+pub const LINK_TYPE_RIDE: u8 = 1;
+pub const LINK_TYPE_PASSENGER: u8 = 2;
+
+/// `AddEntityPacket` (0x0d).
+pub fn add_entity(
+    entity_unique_id: i64, entity_runtime_id: u64, entity_type: u32,
+    pos: (f32, f32, f32), motion: (f32, f32, f32), pitch: f32, yaw: f32,
+    attributes: &[Attribute<'_>], metadata: &Metadata, links: &[EntityLink],
+) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::ADD_ENTITY);
+    w.varlong(entity_unique_id);
+    w.uvarlong(entity_runtime_id);
+    w.uvarint(entity_type);
+    w.vec3f(pos.0, pos.1, pos.2);
+    w.vec3f(motion.0, motion.1, motion.2);
+    w.le_f32(pitch);
+    w.le_f32(yaw);
+    w.uvarint(attributes.len() as u32);
+    for a in attributes {
+        w.string(a.name);
+        w.le_f32(a.min);
+        w.le_f32(a.value);
+        w.le_f32(a.max);
+    }
+    types::write_metadata(&mut w, metadata);
+    w.uvarint(links.len() as u32);
+    for l in links {
+        w.varlong(l.from);
+        w.varlong(l.to);
+        w.u8(l.link_type);
+    }
+    w.into_vec()
+}
+
+/// `AddHangingEntityPacket` (0x10). Block position uses unsigned Y like the reference `putBlockCoords`.
+pub fn add_hanging_entity(entity_unique_id: i64, entity_runtime_id: u64, x: i32, y: i32, z: i32, unknown: i32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::ADD_HANGING_ENTITY);
+    w.varlong(entity_unique_id);
+    w.uvarlong(entity_runtime_id);
+    w.block_pos(x, y, z);
+    w.varint(unknown);
+    w.into_vec()
+}
+
+/// `AddPaintingPacket` (0x17).
+pub fn add_painting(entity_unique_id: i64, entity_runtime_id: u64, x: i32, y: i32, z: i32, direction: i32, title: &str) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::ADD_PAINTING);
+    w.varlong(entity_unique_id);
+    w.uvarlong(entity_runtime_id);
+    w.block_pos(x, y, z);
+    w.varint(direction);
+    w.string(title);
+    w.into_vec()
+}
+
+/// `ExplodePacket` (0x18). `radius` on the wire is `varint(radius * 32)`; `records` are signed block offsets.
+pub fn explode(x: f32, y: f32, z: f32, radius: f32, records: &[(i32, i32, i32)]) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::EXPLODE);
+    w.vec3f(x, y, z);
+    w.varint((radius * 32.0) as i32);
+    w.uvarint(records.len() as u32);
+    for &(rx, ry, rz) in records {
+        w.signed_block_pos(rx, ry, rz);
+    }
+    w.into_vec()
+}
+
+/// `BlockEventPacket` (0x1b).
+pub fn block_event(x: i32, y: i32, z: i32, case1: i32, case2: i32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::BLOCK_EVENT);
+    w.block_pos(x, y, z);
+    w.varint(case1);
+    w.varint(case2);
+    w.into_vec()
+}
+
+pub const MOB_EFFECT_ADD: u8 = 1;
+pub const MOB_EFFECT_MODIFY: u8 = 2;
+pub const MOB_EFFECT_REMOVE: u8 = 3;
+
+/// `MobEffectPacket` (0x1d).
+pub fn mob_effect(entity_runtime_id: u64, event_id: u8, effect_id: i32, amplifier: i32, particles: bool, duration: i32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::MOB_EFFECT);
+    w.uvarlong(entity_runtime_id);
+    w.u8(event_id);
+    w.varint(effect_id);
+    w.varint(amplifier);
+    w.bool(particles);
+    w.varint(duration);
+    w.into_vec()
+}
+
+/// `HurtArmorPacket` (0x26).
+pub fn hurt_armor(health: i32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::HURT_ARMOR);
+    w.varint(health);
+    w.into_vec()
+}
+
+/// `SetEntityLinkPacket` (0x29).
+pub fn set_entity_link(from: i64, to: i64, link_type: u8) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::SET_ENTITY_LINK);
+    w.varlong(from);
+    w.varlong(to);
+    w.u8(link_type);
+    w.into_vec()
+}
+
+/// `ContainerSetDataPacket` (0x33).
+pub fn container_set_data(window_id: u8, property: i32, value: i32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::CONTAINER_SET_DATA);
+    w.u8(window_id);
+    w.varint(property);
+    w.varint(value);
+    w.into_vec()
+}
+
+pub const DIMENSION_NORMAL: i32 = 0;
+pub const DIMENSION_NETHER: i32 = 1;
+pub const DIMENSION_END: i32 = 2;
+
+/// `ChangeDimensionPacket` (0x3d).
+pub fn change_dimension(dimension: i32, x: f32, y: f32, z: f32, respawn: bool) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::CHANGE_DIMENSION);
+    w.varint(dimension);
+    w.vec3f(x, y, z);
+    w.bool(respawn);
+    w.into_vec()
+}
+
+pub const SIMPLE_EVENT_ENABLE_COMMANDS: u16 = 1;
+pub const SIMPLE_EVENT_DISABLE_COMMANDS: u16 = 2;
+
+/// `SimpleEventPacket` (0x40).
+pub fn simple_event(event_type: u16) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::SIMPLE_EVENT);
+    w.le_u16(event_type);
+    w.into_vec()
+}
+
+/// `EventPacket` (0x41). Base layout; per-event payloads are appended by `event_data`.
+pub fn event(player_runtime_id: u64, event_type: i32, event_data: i32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::EVENT);
+    w.uvarlong(player_runtime_id);
+    w.varint(event_type);
+    w.varint(event_data);
+    w.into_vec()
+}
+
+/// `SpawnExperienceOrbPacket` (0x42).
+pub fn spawn_experience_orb(x: f32, y: f32, z: f32, amount: i32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::SPAWN_EXPERIENCE_ORB);
+    w.vec3f(x, y, z);
+    w.varint(amount);
+    w.into_vec()
+}
+
+// ---- ClientboundMapItemData (0x43) --------------------------------------
+
+pub const MAP_FLAG_TEXTURE_UPDATE: u32 = 0x02;
+pub const MAP_FLAG_DECORATION_UPDATE: u32 = 0x04;
+pub const MAP_FLAG_ENTITY_UPDATE: u32 = 0x08;
+
+/// One map decoration.
+#[derive(Debug, Clone)]
+pub struct MapDecoration { pub rot: i32, pub img: i32, pub x_offset: i8, pub y_offset: i8, pub label: String, pub color: u32 }
+
+/// `ClientboundMapItemDataPacket` (0x43), full protocol-113 layout.
+pub fn clientbound_map_item_data_full(
+    map_id: i32, scale: u8, eids: &[i32], decorations: &[MapDecoration],
+    width: i32, height: i32, x_offset: i32, y_offset: i32, colors: &[u32],
+) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::CLIENTBOUND_MAP_ITEM_DATA);
+    w.varint(map_id);
+    let mut type_flags = 0u32;
+    if !eids.is_empty() { type_flags |= MAP_FLAG_ENTITY_UPDATE; }
+    if !decorations.is_empty() { type_flags |= MAP_FLAG_DECORATION_UPDATE; }
+    if !colors.is_empty() { type_flags |= MAP_FLAG_TEXTURE_UPDATE; }
+    w.uvarint(type_flags);
+    if type_flags & MAP_FLAG_ENTITY_UPDATE != 0 {
+        w.uvarint(eids.len() as u32);
+        for &eid in eids { w.varint(eid); }
+    }
+    if type_flags & (MAP_FLAG_TEXTURE_UPDATE | MAP_FLAG_DECORATION_UPDATE) != 0 {
+        w.u8(scale);
+    }
+    if type_flags & MAP_FLAG_DECORATION_UPDATE != 0 {
+        w.uvarint(decorations.len() as u32);
+        for d in decorations {
+            w.varint((d.rot & 0x0f) | (d.img << 4));
+            w.u8(d.x_offset as u8);
+            w.u8(d.y_offset as u8);
+            w.string(&d.label);
+            w.le_u32(d.color); // LE u32 color
+        }
+    }
+    if type_flags & MAP_FLAG_TEXTURE_UPDATE != 0 {
+        w.varint(width);
+        w.varint(height);
+        w.varint(x_offset);
+        w.varint(y_offset);
+        for &c in colors { w.uvarint(c); }
+    }
+    w.into_vec()
+}
+
+/// `ReplaceItemInSlotPacket` (0x48).
+pub fn replace_item_in_slot(item: &Item) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::REPLACE_ITEM_IN_SLOT);
+    item.write(&mut w);
+    w.into_vec()
+}
+
+// ---- GameRulesChanged (0x49) --------------------------------------------
+
+pub const GAME_RULE_BOOL: u32 = 1;
+pub const GAME_RULE_INT: u32 = 2;
+pub const GAME_RULE_FLOAT: u32 = 3;
+
+/// A single game rule entry.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GameRule {
+    Bool(String, bool),
+    Int(String, u32),
+    Float(String, f32),
+}
+
+/// `GameRulesChangedPacket` (0x49).
+pub fn game_rules_changed(rules: &[GameRule]) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::GAME_RULES_CHANGED);
+    w.uvarint(rules.len() as u32);
+    for rule in rules {
+        match rule {
+            GameRule::Bool(name, v) => { w.string(name); w.uvarint(GAME_RULE_BOOL); w.bool(*v); }
+            GameRule::Int(name, v) => { w.string(name); w.uvarint(GAME_RULE_INT); w.uvarint(*v); }
+            GameRule::Float(name, v) => { w.string(name); w.uvarint(GAME_RULE_FLOAT); w.le_f32(*v); }
+        }
+    }
+    w.into_vec()
+}
+
+/// `AddItemPacket` (0x4b).
+pub fn add_item(item: &Item) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::ADD_ITEM);
+    item.write(&mut w);
+    w.into_vec()
+}
+
+// ---- BossEvent (0x4c) ----------------------------------------------------
+
+pub const BOSS_EVENT_TYPE_UNKNOWN_6: u32 = 6;
+
+/// `BossEventPacket` (0x4c). Layout follows the reference fall-through exactly:
+/// SHOW = title + health + unknownShort + color + overlay; TEXTURE = color + overlay;
+/// UNKNOWN_6 = unknownShort + color + overlay.
+pub fn boss_event_show(eid: i64, title: &str, health_percent: f32, unknown_short: u16, color: u32, overlay: u32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::BOSS_EVENT);
+    w.varlong(eid);
+    w.uvarint(BOSS_EVENT_SHOW);
+    w.string(title);
+    w.le_f32(health_percent);
+    w.le_u16(unknown_short);
+    w.uvarint(color);
+    w.uvarint(overlay);
+    w.into_vec()
+}
+pub fn boss_event_hide(eid: i64) -> Vec<u8> { boss_event_simple(eid, BOSS_EVENT_HIDE) }
+pub fn boss_event_register_player(eid: i64, player_eid: i64) -> Vec<u8> { boss_event_player(eid, BOSS_EVENT_REGISTER_PLAYER, player_eid) }
+pub fn boss_event_unregister_player(eid: i64, player_eid: i64) -> Vec<u8> { boss_event_player(eid, BOSS_EVENT_UNREGISTER_PLAYER, player_eid) }
+pub fn boss_event_health_percent(eid: i64, health_percent: f32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::BOSS_EVENT);
+    w.varlong(eid);
+    w.uvarint(BOSS_EVENT_HEALTH_PERCENT);
+    w.le_f32(health_percent);
+    w.into_vec()
+}
+pub fn boss_event_title(eid: i64, title: &str) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::BOSS_EVENT);
+    w.varlong(eid);
+    w.uvarint(BOSS_EVENT_TITLE);
+    w.string(title);
+    w.into_vec()
+}
+pub fn boss_event_texture(eid: i64, color: u32, overlay: u32) -> Vec<u8> { boss_event_unknown(eid, BOSS_EVENT_TEXTURE, None, color, overlay) }
+pub fn boss_event_unknown_6(eid: i64, unknown_short: u16, color: u32, overlay: u32) -> Vec<u8> { boss_event_unknown(eid, BOSS_EVENT_TYPE_UNKNOWN_6, Some(unknown_short), color, overlay) }
+
+fn boss_event_simple(eid: i64, event_type: u32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::BOSS_EVENT);
+    w.varlong(eid);
+    w.uvarint(event_type);
+    w.into_vec()
+}
+fn boss_event_player(eid: i64, event_type: u32, player_eid: i64) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::BOSS_EVENT);
+    w.varlong(eid);
+    w.uvarint(event_type);
+    w.varlong(player_eid);
+    w.into_vec()
+}
+fn boss_event_unknown(eid: i64, event_type: u32, unknown_short: Option<u16>, color: u32, overlay: u32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::BOSS_EVENT);
+    w.varlong(eid);
+    w.uvarint(event_type);
+    if let Some(s) = unknown_short { w.le_u16(s); }
+    w.uvarint(color);
+    w.uvarint(overlay);
+    w.into_vec()
+}
+
+/// `UpdateTradePacket` (0x51). `offers` is raw NBT trade-list payload appended verbatim.
+pub fn update_trade(window_id: u8, window_type: u8, varint1: i32, varint2: i32, is_willing: bool, trader_eid: i64, player_eid: i64, display_name: &str, offers: &[u8]) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::UPDATE_TRADE);
+    w.u8(window_id);
+    w.u8(window_type);
+    w.varint(varint1);
+    w.varint(varint2);
+    w.bool(is_willing);
+    w.varlong(trader_eid);
+    w.varlong(player_eid);
+    w.string(display_name);
+    w.bytes(offers);
+    w.into_vec()
+}
+
+/// `UpdateEquipPacket` (0x52). `namedtag` is raw NBT payload appended verbatim.
+pub fn update_equip(window_id: u8, window_type: u8, window_slot_count: i32, entity_unique_id: i64, namedtag: &[u8]) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::UPDATE_EQUIP);
+    w.u8(window_id);
+    w.u8(window_type);
+    w.varint(window_slot_count);
+    w.varlong(entity_unique_id);
+    w.bytes(namedtag);
+    w.into_vec()
+}
+
+/// `ResourcePackDataInfoPacket` (0x53).
+pub fn resource_pack_data_info(pack_id: &str, max_chunk_size: i32, chunk_count: i32, compressed_pack_size: i64, sha256: &str) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::RESOURCE_PACK_DATA_INFO);
+    w.string(pack_id);
+    w.le_i32(max_chunk_size);
+    w.le_i32(chunk_count);
+    w.le_i64(compressed_pack_size);
+    w.string(sha256);
+    w.into_vec()
+}
+
+/// `AddBehaviorTreePacket` (0x5a).
+pub fn add_behavior_tree(behavior_tree_json: &str) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::ADD_BEHAVIOR_TREE);
+    w.string(behavior_tree_json);
+    w.into_vec()
+}
+
+/// `ShowStoreOfferPacket` (0x5c), protocol-113 layout: offer id + showAll flag.
+pub fn show_store_offer(offer_id: &str, show_all: bool) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::SHOW_STORE_OFFER);
+    w.string(offer_id);
+    w.bool(show_all);
+    w.into_vec()
+}
+
+/// `ShowStoreOfferPacket` (0x5c), newer layout: offer id + redirect type byte.
+pub fn show_store_offer_redirect(offer_id: &str, redirect_type: u8) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::SHOW_STORE_OFFER);
+    w.string(offer_id);
+    w.u8(redirect_type);
+    w.into_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reader::Reader;
+
+    fn payload_id(pkt: &[u8], id: u8) -> &[u8] {
+        assert_eq!(pkt[0], id, "wrong packet id");
+        &pkt[1..]
+    }
+
+    #[test]
+    fn add_entity_layout() {
+        let meta: Metadata = vec![];
+        let pkt = add_entity(7, 9, 32, (1.0, 2.0, 3.0), (0.0, 0.0, 0.0), 10.0, 20.0, &[Attribute { name: "minecraft:health", min: 0.0, value: 20.0, max: 20.0 }], &meta, &[EntityLink { from: 7, to: 9, link_type: LINK_TYPE_RIDE }]);
+        let mut r = Reader::new(payload_id(&pkt, ids::ADD_ENTITY));
+        assert_eq!(r.varlong().unwrap(), 7);
+        assert_eq!(r.uvarlong().unwrap(), 9);
+        assert_eq!(r.uvarint().unwrap(), 32);
+        assert_eq!(r.vec3f().unwrap(), (1.0, 2.0, 3.0));
+        assert_eq!(r.vec3f().unwrap(), (0.0, 0.0, 0.0));
+        assert_eq!(r.le_f32().unwrap(), 10.0);
+        assert_eq!(r.le_f32().unwrap(), 20.0);
+        assert_eq!(r.uvarint().unwrap(), 1); // attribute count
+        assert_eq!(r.string().unwrap(), "minecraft:health");
+        assert_eq!(r.le_f32().unwrap(), 0.0);
+        assert_eq!(r.le_f32().unwrap(), 20.0);
+        assert_eq!(r.le_f32().unwrap(), 20.0);
+        assert_eq!(r.uvarint().unwrap(), 0); // metadata count
+        assert_eq!(r.uvarint().unwrap(), 1); // link count
+        assert_eq!(r.varlong().unwrap(), 7);
+        assert_eq!(r.varlong().unwrap(), 9);
+        assert_eq!(r.u8().unwrap(), LINK_TYPE_RIDE);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn add_hanging_entity_layout() {
+        let pkt = add_hanging_entity(1, 2, 3, 4, 5, 6);
+        let mut r = Reader::new(payload_id(&pkt, ids::ADD_HANGING_ENTITY));
+        assert_eq!(r.varlong().unwrap(), 1);
+        assert_eq!(r.uvarlong().unwrap(), 2);
+        assert_eq!(r.block_pos().unwrap(), (3, 4, 5));
+        assert_eq!(r.varint().unwrap(), 6);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn add_painting_layout() {
+        let pkt = add_painting(1, 2, 3, 4, 5, 1, "Kebab");
+        let mut r = Reader::new(payload_id(&pkt, ids::ADD_PAINTING));
+        assert_eq!(r.varlong().unwrap(), 1);
+        assert_eq!(r.uvarlong().unwrap(), 2);
+        assert_eq!(r.block_pos().unwrap(), (3, 4, 5));
+        assert_eq!(r.varint().unwrap(), 1);
+        assert_eq!(r.string().unwrap(), "Kebab");
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn explode_layout() {
+        let pkt = explode(1.0, 2.0, 3.0, 4.0, &[(1, -1, 0)]);
+        let mut r = Reader::new(payload_id(&pkt, ids::EXPLODE));
+        assert_eq!(r.vec3f().unwrap(), (1.0, 2.0, 3.0));
+        assert_eq!(r.varint().unwrap(), 128); // radius * 32
+        assert_eq!(r.uvarint().unwrap(), 1);
+        assert_eq!(r.signed_block_pos().unwrap(), (1, -1, 0));
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn block_event_layout() {
+        let pkt = block_event(1, 2, 3, 4, 5);
+        let mut r = Reader::new(payload_id(&pkt, ids::BLOCK_EVENT));
+        assert_eq!(r.block_pos().unwrap(), (1, 2, 3));
+        assert_eq!(r.varint().unwrap(), 4);
+        assert_eq!(r.varint().unwrap(), 5);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn mob_effect_layout() {
+        let pkt = mob_effect(9, MOB_EFFECT_ADD, 1, 2, true, 100);
+        let mut r = Reader::new(payload_id(&pkt, ids::MOB_EFFECT));
+        assert_eq!(r.uvarlong().unwrap(), 9);
+        assert_eq!(r.u8().unwrap(), MOB_EFFECT_ADD);
+        assert_eq!(r.varint().unwrap(), 1);
+        assert_eq!(r.varint().unwrap(), 2);
+        assert!(r.bool().unwrap());
+        assert_eq!(r.varint().unwrap(), 100);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn hurt_armor_and_set_entity_link_layout() {
+        let pkt = hurt_armor(3);
+        let mut r = Reader::new(payload_id(&pkt, ids::HURT_ARMOR));
+        assert_eq!(r.varint().unwrap(), 3);
+        assert!(r.is_empty());
+
+        let pkt = set_entity_link(1, 2, LINK_TYPE_PASSENGER);
+        let mut r = Reader::new(payload_id(&pkt, ids::SET_ENTITY_LINK));
+        assert_eq!(r.varlong().unwrap(), 1);
+        assert_eq!(r.varlong().unwrap(), 2);
+        assert_eq!(r.u8().unwrap(), LINK_TYPE_PASSENGER);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn container_set_data_layout() {
+        let pkt = container_set_data(1, 2, 3);
+        let mut r = Reader::new(payload_id(&pkt, ids::CONTAINER_SET_DATA));
+        assert_eq!(r.u8().unwrap(), 1);
+        assert_eq!(r.varint().unwrap(), 2);
+        assert_eq!(r.varint().unwrap(), 3);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn change_dimension_layout() {
+        let pkt = change_dimension(DIMENSION_NETHER, 1.0, 2.0, 3.0, true);
+        let mut r = Reader::new(payload_id(&pkt, ids::CHANGE_DIMENSION));
+        assert_eq!(r.varint().unwrap(), DIMENSION_NETHER);
+        assert_eq!(r.vec3f().unwrap(), (1.0, 2.0, 3.0));
+        assert!(r.bool().unwrap());
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn simple_event_and_event_layout() {
+        let pkt = simple_event(SIMPLE_EVENT_ENABLE_COMMANDS);
+        let mut r = Reader::new(payload_id(&pkt, ids::SIMPLE_EVENT));
+        assert_eq!(r.le_u16().unwrap(), SIMPLE_EVENT_ENABLE_COMMANDS);
+        assert!(r.is_empty());
+
+        let pkt = event(9, 1, 2);
+        let mut r = Reader::new(payload_id(&pkt, ids::EVENT));
+        assert_eq!(r.uvarlong().unwrap(), 9);
+        assert_eq!(r.varint().unwrap(), 1);
+        assert_eq!(r.varint().unwrap(), 2);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn spawn_experience_orb_layout() {
+        let pkt = spawn_experience_orb(1.0, 2.0, 3.0, 7);
+        let mut r = Reader::new(payload_id(&pkt, ids::SPAWN_EXPERIENCE_ORB));
+        assert_eq!(r.vec3f().unwrap(), (1.0, 2.0, 3.0));
+        assert_eq!(r.varint().unwrap(), 7);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn clientbound_map_item_data_full_layout() {
+        let pkt = clientbound_map_item_data_full(5, 2, &[1, 2], &[MapDecoration { rot: 1, img: 2, x_offset: 3, y_offset: 4, label: "x".into(), color: 0x11223344 }], 1, 1, 0, 0, &[0xAABBCCDD]);
+        let mut r = Reader::new(payload_id(&pkt, ids::CLIENTBOUND_MAP_ITEM_DATA));
+        assert_eq!(r.varint().unwrap(), 5);
+        let type_flags = r.uvarint().unwrap();
+        assert_eq!(type_flags, MAP_FLAG_TEXTURE_UPDATE | MAP_FLAG_DECORATION_UPDATE | MAP_FLAG_ENTITY_UPDATE);
+        assert_eq!(r.uvarint().unwrap(), 2); // eid count
+        assert_eq!(r.varint().unwrap(), 1);
+        assert_eq!(r.varint().unwrap(), 2);
+        assert_eq!(r.u8().unwrap(), 2); // scale
+        assert_eq!(r.uvarint().unwrap(), 1); // decoration count
+        assert_eq!(r.varint().unwrap(), 0x21); // rot | img<<4
+        assert_eq!(r.u8().unwrap(), 3);
+        assert_eq!(r.u8().unwrap(), 4);
+        assert_eq!(r.string().unwrap(), "x");
+        assert_eq!(r.le_u32().unwrap(), 0x11223344);
+        assert_eq!(r.varint().unwrap(), 1); // width
+        assert_eq!(r.varint().unwrap(), 1); // height
+        assert_eq!(r.varint().unwrap(), 0); // xOffset
+        assert_eq!(r.varint().unwrap(), 0); // yOffset
+        assert_eq!(r.uvarint().unwrap(), 0xAABBCCDD);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn replace_item_in_slot_and_add_item_layout() {
+        let item = Item::new(3, 0, 5);
+        let pkt = replace_item_in_slot(&item);
+        let mut r = Reader::new(payload_id(&pkt, ids::REPLACE_ITEM_IN_SLOT));
+        assert_eq!(Item::read(&mut r).unwrap(), item);
+        assert!(r.is_empty());
+
+        let pkt = add_item(&item);
+        let mut r = Reader::new(payload_id(&pkt, ids::ADD_ITEM));
+        assert_eq!(Item::read(&mut r).unwrap(), item);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn game_rules_changed_layout() {
+        let pkt = game_rules_changed(&[GameRule::Bool("pvp".into(), true), GameRule::Int("randomTickSpeed".into(), 3), GameRule::Float("x".into(), 1.5)]);
+        let mut r = Reader::new(payload_id(&pkt, ids::GAME_RULES_CHANGED));
+        assert_eq!(r.uvarint().unwrap(), 3);
+        assert_eq!(r.string().unwrap(), "pvp");
+        assert_eq!(r.uvarint().unwrap(), GAME_RULE_BOOL);
+        assert!(r.bool().unwrap());
+        assert_eq!(r.string().unwrap(), "randomTickSpeed");
+        assert_eq!(r.uvarint().unwrap(), GAME_RULE_INT);
+        assert_eq!(r.uvarint().unwrap(), 3);
+        assert_eq!(r.string().unwrap(), "x");
+        assert_eq!(r.uvarint().unwrap(), GAME_RULE_FLOAT);
+        assert_eq!(r.le_f32().unwrap(), 1.5);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn boss_event_layouts() {
+        let pkt = boss_event_show(1, "Dragon", 0.5, 2, 3, 4);
+        let mut r = Reader::new(payload_id(&pkt, ids::BOSS_EVENT));
+        assert_eq!(r.varlong().unwrap(), 1);
+        assert_eq!(r.uvarint().unwrap(), BOSS_EVENT_SHOW);
+        assert_eq!(r.string().unwrap(), "Dragon");
+        assert_eq!(r.le_f32().unwrap(), 0.5);
+        assert_eq!(r.le_u16().unwrap(), 2);
+        assert_eq!(r.uvarint().unwrap(), 3);
+        assert_eq!(r.uvarint().unwrap(), 4);
+        assert!(r.is_empty());
+
+        let pkt = boss_event_hide(1);
+        let mut r = Reader::new(payload_id(&pkt, ids::BOSS_EVENT));
+        assert_eq!(r.varlong().unwrap(), 1);
+        assert_eq!(r.uvarint().unwrap(), BOSS_EVENT_HIDE);
+        assert!(r.is_empty());
+
+        let pkt = boss_event_register_player(1, 2);
+        let mut r = Reader::new(payload_id(&pkt, ids::BOSS_EVENT));
+        assert_eq!(r.varlong().unwrap(), 1);
+        assert_eq!(r.uvarint().unwrap(), BOSS_EVENT_REGISTER_PLAYER);
+        assert_eq!(r.varlong().unwrap(), 2);
+        assert!(r.is_empty());
+
+        let pkt = boss_event_health_percent(1, 0.25);
+        let mut r = Reader::new(payload_id(&pkt, ids::BOSS_EVENT));
+        assert_eq!(r.varlong().unwrap(), 1);
+        assert_eq!(r.uvarint().unwrap(), BOSS_EVENT_HEALTH_PERCENT);
+        assert_eq!(r.le_f32().unwrap(), 0.25);
+        assert!(r.is_empty());
+
+        let pkt = boss_event_title(1, "t");
+        let mut r = Reader::new(payload_id(&pkt, ids::BOSS_EVENT));
+        assert_eq!(r.varlong().unwrap(), 1);
+        assert_eq!(r.uvarint().unwrap(), BOSS_EVENT_TITLE);
+        assert_eq!(r.string().unwrap(), "t");
+        assert!(r.is_empty());
+
+        let pkt = boss_event_texture(1, 3, 4);
+        let mut r = Reader::new(payload_id(&pkt, ids::BOSS_EVENT));
+        assert_eq!(r.varlong().unwrap(), 1);
+        assert_eq!(r.uvarint().unwrap(), BOSS_EVENT_TEXTURE);
+        assert_eq!(r.uvarint().unwrap(), 3);
+        assert_eq!(r.uvarint().unwrap(), 4);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn update_trade_layout() {
+        let pkt = update_trade(1, 15, 2, 3, true, 4, 5, "Villager", &[0xAA]);
+        let mut r = Reader::new(payload_id(&pkt, ids::UPDATE_TRADE));
+        assert_eq!(r.u8().unwrap(), 1);
+        assert_eq!(r.u8().unwrap(), 15);
+        assert_eq!(r.varint().unwrap(), 2);
+        assert_eq!(r.varint().unwrap(), 3);
+        assert!(r.bool().unwrap());
+        assert_eq!(r.varlong().unwrap(), 4);
+        assert_eq!(r.varlong().unwrap(), 5);
+        assert_eq!(r.string().unwrap(), "Villager");
+        assert_eq!(r.take(1).unwrap(), &[0xAA]);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn update_equip_layout() {
+        let pkt = update_equip(1, 2, 3, 4, &[0xAA]);
+        let mut r = Reader::new(payload_id(&pkt, ids::UPDATE_EQUIP));
+        assert_eq!(r.u8().unwrap(), 1);
+        assert_eq!(r.u8().unwrap(), 2);
+        assert_eq!(r.varint().unwrap(), 3);
+        assert_eq!(r.varlong().unwrap(), 4);
+        assert_eq!(r.take(1).unwrap(), &[0xAA]);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn resource_pack_data_info_layout() {
+        let pkt = resource_pack_data_info("pack", 1024, 2, 4096, "deadbeef");
+        let mut r = Reader::new(payload_id(&pkt, ids::RESOURCE_PACK_DATA_INFO));
+        assert_eq!(r.string().unwrap(), "pack");
+        assert_eq!(r.le_i32().unwrap(), 1024);
+        assert_eq!(r.le_i32().unwrap(), 2);
+        assert_eq!(r.le_i64().unwrap(), 4096);
+        assert_eq!(r.string().unwrap(), "deadbeef");
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn add_behavior_tree_layout() {
+        let pkt = add_behavior_tree("{}");
+        let mut r = Reader::new(payload_id(&pkt, ids::ADD_BEHAVIOR_TREE));
+        assert_eq!(r.string().unwrap(), "{}");
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn show_store_offer_layouts() {
+        let pkt = show_store_offer("offer", true);
+        let mut r = Reader::new(payload_id(&pkt, ids::SHOW_STORE_OFFER));
+        assert_eq!(r.string().unwrap(), "offer");
+        assert!(r.bool().unwrap());
+        assert!(r.is_empty());
+
+        let pkt = show_store_offer_redirect("offer", 1);
+        let mut r = Reader::new(payload_id(&pkt, ids::SHOW_STORE_OFFER));
+        assert_eq!(r.string().unwrap(), "offer");
+        assert_eq!(r.u8().unwrap(), 1);
+        assert!(r.is_empty());
+    }
+}

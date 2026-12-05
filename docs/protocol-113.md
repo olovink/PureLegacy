@@ -107,20 +107,20 @@ glowstone, torch и т.п.). Затухание берётся из `BlockInfo::
 | 0x0d | 13 | AddEntityPacket | S->C | Builder есть; для мобов (E6) |
 | 0x0e | 14 | RemoveEntityPacket | S->C | Реализован: despawn/выход из view |
 | 0x0f | 15 | AddItemEntityPacket | S->C | Реализован: dropped items |
-| 0x10 | 16 | AddHangingEntityPacket | S->C | Не реализован |
+| 0x10 | 16 | AddHangingEntityPacket | S->C | Builder есть |
 | 0x11 | 17 | TakeItemEntityPacket | S->C | Реализован: pickup |
 | 0x12 | 18 | MoveEntityPacket | S->C | Реализован: item movement (10 Hz) |
 | 0x13 | 19 | MovePlayerPacket | Both | Частично: parse C->S, builder S->C |
 | 0x14 | 20 | RiderJumpPacket | C->S | Не реализован |
 | 0x15 | 21 | RemoveBlockPacket | C->S | Не реализован |
 | 0x16 | 22 | UpdateBlockPacket | S->C | Не реализован |
-| 0x17 | 23 | AddPaintingPacket | S->C | Не реализован |
-| 0x18 | 24 | ExplodePacket | S->C | Не реализован |
+| 0x17 | 23 | AddPaintingPacket | S->C | Builder есть |
+| 0x18 | 24 | ExplodePacket | S->C | Builder есть |
 | 0x19 | 25 | LevelSoundEventPacket | Both | Не реализован |
 | 0x1a | 26 | LevelEventPacket | S->C | Не реализован |
-| 0x1b | 27 | BlockEventPacket | S->C | Не реализован |
+| 0x1b | 27 | BlockEventPacket | S->C | Builder есть |
 | 0x1c | 28 | EntityEventPacket | Both | Реализован: hurt/death/respawn |
-| 0x1d | 29 | MobEffectPacket | S->C | Не реализован |
+| 0x1d | 29 | MobEffectPacket | S->C | Builder есть |
 | 0x1e | 30 | UpdateAttributesPacket | S->C | Не реализован |
 | 0x1f | 31 | MobEquipmentPacket | Both | Не реализован |
 | 0x20 | 32 | MobArmorEquipmentPacket | Both | Не реализован |
@@ -129,10 +129,10 @@ glowstone, torch и т.п.). Затухание берётся из `BlockInfo::
 | 0x23 | 35 | UseItemPacket | C->S | Реализован: place block |
 | 0x24 | 36 | PlayerActionPacket | C->S | Реализован: break/respawn |
 | 0x25 | 37 | EntityFallPacket | C->S | Не реализован |
-| 0x26 | 38 | HurtArmorPacket | S->C | Не реализован |
+| 0x26 | 38 | HurtArmorPacket | S->C | Builder есть |
 | 0x27 | 39 | SetEntityDataPacket | S->C | Builder есть |
 | 0x28 | 40 | SetEntityMotionPacket | S->C | Builder есть |
-| 0x29 | 41 | SetEntityLinkPacket | S->C | Не реализован |
+| 0x29 | 41 | SetEntityLinkPacket | S->C | Builder есть |
 | 0x2a | 42 | SetHealthPacket | S->C | Реализован: health/death/respawn |
 | 0x2b | 43 | SetSpawnPositionPacket | S->C | Реализован: builder |
 | 0x2c | 44 | AnimatePacket | Both | Реализован: relay |
@@ -142,7 +142,7 @@ glowstone, torch и т.п.). Затухание берётся из `BlockInfo::
 | 0x30 | 48 | ContainerOpenPacket | S->C | Не реализован |
 | 0x31 | 49 | ContainerClosePacket | Both | Не реализован |
 | 0x32 | 50 | ContainerSetSlotPacket | Both | Не реализован |
-| 0x33 | 51 | ContainerSetDataPacket | S->C | Не реализован |
+| 0x33 | 51 | ContainerSetDataPacket | S->C | Builder есть |
 | 0x34 | 52 | ContainerSetContentPacket | Both | Не реализован |
 | 0x35 | 53 | CraftingDataPacket | S->C | Не реализован |
 | 0x36 | 54 | CraftingEventPacket | C->S | Не реализован |
@@ -152,36 +152,36 @@ glowstone, torch и т.п.). Затухание берётся из `BlockInfo::
 | 0x3a | 58 | FullChunkDataPacket | S->C | Реализован: builder + flat chunk generator |
 | 0x3b | 59 | SetCommandsEnabledPacket | S->C | Реализован: builder |
 | 0x3c | 60 | SetDifficultyPacket | Both | Реализован: builder S->C + `/difficulty` |
-| 0x3d | 61 | ChangeDimensionPacket | S->C | Не реализован |
+| 0x3d | 61 | ChangeDimensionPacket | S->C | Builder есть |
 | 0x3e | 62 | SetPlayerGameTypePacket | Both | Не реализован |
 | 0x3f | 63 | PlayerListPacket | S->C | Реализован: ADD builder |
-| 0x40 | 64 | SimpleEventPacket | S->C | Не реализован |
-| 0x41 | 65 | EventPacket | Both | Не реализован |
-| 0x42 | 66 | SpawnExperienceOrbPacket | Both | Не реализован |
-| 0x43 | 67 | ClientboundMapItemDataPacket | S->C | Не реализован |
+| 0x40 | 64 | SimpleEventPacket | S->C | Builder + parse |
+| 0x41 | 65 | EventPacket | Both | Builder + parse |
+| 0x42 | 66 | SpawnExperienceOrbPacket | Both | Builder + parse |
+| 0x43 | 67 | ClientboundMapItemDataPacket | S->C | Builder есть (упрощённый + полный layout) |
 | 0x44 | 68 | MapInfoRequestPacket | C->S | Не реализован |
 | 0x45 | 69 | RequestChunkRadiusPacket | C->S | Реализован: parse |
 | 0x46 | 70 | ChunkRadiusUpdatedPacket | S->C | Реализован: builder |
 | 0x47 | 71 | ItemFrameDropItemPacket | C->S | Не реализован |
-| 0x48 | 72 | ReplaceItemInSlotPacket | S->C | Не реализован |
-| 0x49 | 73 | GameRulesChangedPacket | S->C | Не реализован |
+| 0x48 | 72 | ReplaceItemInSlotPacket | S->C | Builder есть |
+| 0x49 | 73 | GameRulesChangedPacket | S->C | Builder есть |
 | 0x4a | 74 | CameraPacket | S->C | Не реализован |
-| 0x4b | 75 | AddItemPacket | S->C | Не реализован |
-| 0x4c | 76 | BossEventPacket | Both | Не реализован |
+| 0x4b | 75 | AddItemPacket | S->C | Builder есть |
+| 0x4c | 76 | BossEventPacket | Both | Builder + parse |
 | 0x4d | 77 | ShowCreditsPacket | Both | Реализован: builder/parser + `/credits` |
 | 0x4e | 78 | AvailableCommandsPacket | S->C | Не реализован |
 | 0x4f | 79 | CommandStepPacket | C->S | Не реализован |
 | 0x50 | 80 | CommandBlockUpdatePacket | C->S | Не реализован |
-| 0x51 | 81 | UpdateTradePacket | S->C | Не реализован |
-| 0x52 | 82 | UpdateEquipPacket | S->C | Не реализован |
-| 0x53 | 83 | ResourcePackDataInfoPacket | S->C | Не реализован |
+| 0x51 | 81 | UpdateTradePacket | S->C | Builder есть |
+| 0x52 | 82 | UpdateEquipPacket | S->C | Builder есть |
+| 0x53 | 83 | ResourcePackDataInfoPacket | S->C | Builder есть |
 | 0x54 | 84 | ResourcePackChunkDataPacket | S->C | Не реализован |
 | 0x55 | 85 | ResourcePackChunkRequestPacket | C->S | Не реализован |
 | 0x56 | 86 | TransferPacket | S->C | Реализован: builder + `/transfer` |
 | 0x57 | 87 | PlaySoundPacket | S->C | Реализован: builder + `/playsound` |
 | 0x58 | 88 | StopSoundPacket | S->C | Реализован: builder + `/stopsound` |
 | 0x59 | 89 | SetTitlePacket | S->C | Реализован: builder + `/title` |
-| 0x5a | 90 | AddBehaviorTreePacket | S->C | Не реализован |
+| 0x5a | 90 | AddBehaviorTreePacket | S->C | Builder есть |
 | 0x5b | 91 | StructureBlockUpdatePacket | C->S | Не реализован |
 | 0x5c | 92 | ShowStoreOfferPacket | S->C | Реализован: builder (offer id + redirect type) |
 | 0x5d | 93 | PurchaseReceiptPacket | C->S | Не реализован |

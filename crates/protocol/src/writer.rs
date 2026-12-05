@@ -154,6 +154,13 @@ impl Writer {
         self.varint(z);
     }
 
+    /// Bedrock signed block position: signed X, signed Y, signed Z.
+    pub fn signed_block_pos(&mut self, x: i32, y: i32, z: i32) {
+        self.varint(x);
+        self.varint(y);
+        self.varint(z);
+    }
+
     pub fn vec3f(&mut self, x: f32, y: f32, z: f32) {
         self.le_f32(x);
         self.le_f32(y);

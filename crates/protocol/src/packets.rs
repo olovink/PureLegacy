@@ -147,10 +147,17 @@ pub fn update_attributes(entity_runtime_id:u64)->Vec<u8>{
 }
 pub fn container_set_content(window_id:u8, entity_id:i64, slots:&[Item], hotbar:&[i32])->Vec<u8>{
     let mut w=Writer::with_id(ids::CONTAINER_SET_CONTENT);
-    w.u8(window_id); w.uvarint(slots.len() as u32);
+    // LiteCore 1.1.5 ContainerSetContentPacket layout.
+    w.uvarint(window_id as u32);
+    w.varint(entity_id as i32); // targetEid (putEntityId = putVarInt)
+    w.uvarint(slots.len() as u32);
     for s in slots { s.write(&mut w); }
-    w.uvarint(hotbar.len() as u32);
-    for &h in hotbar { w.varint(h); }
+    if window_id == 0 {
+        w.uvarint(hotbar.len() as u32);
+        for &h in hotbar { w.varint(h); }
+    } else {
+        w.uvarint(0);
+    }
     w.into_vec()
 }
 pub fn container_set_slot(window_id:u8, slot:i32, hotbar_slot:i32, item:&Item, selected_slot:i32)->Vec<u8>{

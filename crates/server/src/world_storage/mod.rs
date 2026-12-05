@@ -347,7 +347,7 @@ pub(super) fn load_db(
     let mut scanned: u64 = 0;
     iter.seek_to_first();
     while iter.valid() {
-        if scanned % 2048 == 0 && worker::pump_during_scan(db, rx, done_tx, metrics, pending) {
+        if scanned % 64 == 0 && worker::pump_during_scan(db, rx, done_tx, metrics, pending) {
             return (
                 ScanResult { legacy_seed, populated, modifications, bedrock_chunks: Vec::new() },
                 true,

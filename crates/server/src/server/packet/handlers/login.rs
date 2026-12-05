@@ -287,8 +287,24 @@ impl Server {
             // Queue around the actual spawn chunk, not hard-coded (0, 0).
             p.reorder_chunks();
         }
-        // Chunk work is scheduled by the next game tick. Avoid running the
-        // streaming pipeline inside network packet handling.
+        // Kick off generation/prefetch for the player's immediate area so the
+        // first stream ticks have work ready (reduces "Generating terrain" time).
+        let warm = self.players.get(&addr).map(|p| {
+            let (cx, cz) = p.chunk_pos();
+            (cx, cz, p.radius.min(self.config.chunk_sending_spawn_radius))
+        });
+        if let Some((cx, cz, r)) = warm {
+            // Don't synchronously generate/populate a large square on the login
+            // packet. The normal streaming path will warm the full radius on
+            // subsequent ticks; keep only a tiny immediate area blocking join.
+            let warm_radius = r.min(1);
+            for dz in -warm_radius..=warm_radius {
+                for dx in -warm_radius..=warm_radius {
+                    self.world.ensure_populated_after_poll(cx + dx, cz + dz);
+                    self.world.prefetch_chunk_data(cx + dx, cz + dz);
+                }
+            }
+        }
         Ok(())
     }
 

@@ -47,34 +47,42 @@ pub fn resource_pack_client_response(status: u8, pack_ids: &[String]) -> Vec<u8>
 }
 pub fn start_game(entity_unique_id: i64, entity_runtime_id: u64, gamemode: i32, pos:(f32,f32,f32), pitch:f32, yaw:f32, spawn:(i32,i32,i32), level_name:&str, time:i64) -> Vec<u8> {
     let mut w = Writer::with_id(ids::START_GAME);
-    w.varlong(entity_unique_id); w.uvarlong(entity_runtime_id);
-    w.varint(gamemode);
-    w.vec3f(pos.0,pos.1,pos.2); w.vec3f(pitch,yaw,yaw);
-    w.varint(0); w.varint(1); w.varint(0); w.varint(gamemode); w.varint(1);
-    w.block_pos(spawn.0,spawn.1,spawn.2);
-    w.bool(true); w.varint(time as i32); w.bool(false);
-    w.varint(0); w.varint(0); w.bool(true); w.bool(true); w.bool(false);
-    w.bool(false);
-    // game rules
-    w.uvarint(1); w.string("naturalregeneration"); w.u8(1); w.bool(true);
-    w.bool(false); w.bool(false); w.bool(false);
-    w.le_u32(0); w.bool(false);
-    w.string(level_name);
-    w.string("");
-    w.bool(false); w.le_i64(0); w.varint(0);
+    // Match MCPE 1.1.5 (protocol 113) StartGamePacket layout (LiteCore reference).
+    w.varlong(entity_unique_id); // entityUniqueId
+    w.uvarlong(entity_runtime_id); // entityRuntimeId
+    w.varint(gamemode); // player gamemode
+    w.vec3f(pos.0, pos.1, pos.2);
+    w.le_f32(pitch);
+    w.le_f32(yaw);
+    w.varint(0); // seed (legacy)
+    w.varint(0); // dimension
+    w.varint(1); // generator (1=infinite)
+    w.varint(gamemode); // world gamemode
+    w.varint(1); // difficulty (normal)
+    w.block_pos(spawn.0, spawn.1, spawn.2);
+    w.bool(true); // hasAchievementsDisabled
+    w.varint(time as i32); // dayCycleStopTime / time
+    w.bool(false); // eduMode
+    w.le_f32(0.0); // rainLevel
+    w.le_f32(0.0); // lightningLevel
+    w.bool(true); // commandsEnabled
+    w.bool(false); // isTexturePacksRequired
+    w.uvarint(0); // game rules count
+    w.string(""); // levelId
+    w.string(level_name); // worldName
+    w.string(""); // premiumWorldTemplateId
     w.into_vec()
 }
 pub fn set_time(time:i32)->Vec<u8>{ let mut w=Writer::with_id(ids::SET_TIME); w.varint(time); w.into_vec() }
 pub fn set_spawn_position(spawn_type:i32,x:i32,y:i32,z:i32,forced:bool)->Vec<u8>{ let mut w=Writer::with_id(ids::SET_SPAWN_POSITION); w.varint(spawn_type); w.block_pos(x,y,z); w.bool(forced); w.into_vec() }
 pub fn set_difficulty(difficulty:u32)->Vec<u8>{ let mut w=Writer::with_id(ids::SET_DIFFICULTY); w.uvarint(difficulty); w.into_vec() }
-pub fn adventure_settings(flags:u32, permission:u32)->Vec<u8>{ let mut w=Writer::with_id(ids::ADVENTURE_SETTINGS); w.le_u32(flags); w.le_u32(permission); w.into_vec() }
+pub fn adventure_settings(flags:u32, permission:u32)->Vec<u8>{ let mut w=Writer::with_id(ids::ADVENTURE_SETTINGS); w.uvarint(flags); w.uvarint(permission); w.into_vec() }
 
 #[derive(Clone,Debug)]
 pub struct PlayerListEntry<'a> { pub uuid:[u8;16], pub entity_unique_id:i64, pub name:&'a str, pub skin_id:&'a str, pub skin:&'a [u8] }
 pub fn player_list_add(entries:&[PlayerListEntry<'_>])->Vec<u8>{
     let mut w=Writer::with_id(ids::PLAYER_LIST); w.u8(0); w.uvarint(entries.len() as u32);
     for e in entries { w.uuid_wire(&e.uuid); w.varlong(e.entity_unique_id); w.string(e.name); w.string(e.skin_id); w.blob(e.skin); }
-    for _ in entries { w.bool(true); }
     w.into_vec()
 }
 pub fn player_list_remove(uuids:&[[u8;16]])->Vec<u8>{
@@ -84,21 +92,23 @@ pub fn player_list_remove(uuids:&[[u8;16]])->Vec<u8>{
 }
 pub fn add_player(uuid:[u8;16], name:&str, entity_unique_id:i64, entity_runtime_id:u64, pos:(f32,f32,f32), pitch:f32,yaw:f32, item:&Item, metadata:&Metadata)->Vec<u8>{
     let mut w=Writer::with_id(ids::ADD_PLAYER);
-    w.uuid_wire(&uuid); w.string(name); w.varlong(entity_unique_id); w.uvarlong(entity_runtime_id);
-    w.vec3f(pos.0,pos.1,pos.2); w.vec3f(0.0,0.0,0.0); w.vec3f(pitch,yaw,yaw);
+    w.uuid_wire(&uuid); w.string(name);
+    w.varlong(entity_unique_id);
+    w.uvarlong(entity_runtime_id);
+    w.vec3f(pos.0,pos.1,pos.2);
+    w.vec3f(0.0,0.0,0.0); // motion
+    w.le_f32(pitch); w.le_f32(yaw); w.le_f32(yaw); // pitch, headYaw, yaw
     item.write(&mut w);
     types::write_metadata(&mut w, metadata);
-    w.le_u32(0); w.le_u32(0); w.le_u32(0); w.le_u32(0); w.le_u32(0);
-    w.varlong(0);
-    for _ in 0..6 { w.uvarint(0); }
+    // 1.1.5 AddPlayer ends after metadata (LiteCore reference)
     w.into_vec()
 }
-fn rot_byte(v:f32)->u8 { ((v / 360.0) * 256.0).round() as i32 as u8 }
 pub fn move_player(entity_runtime_id:u64, x:f32,y:f32,z:f32, pitch:f32,yaw:f32,head_yaw:f32, mode:u8, on_ground:bool, other_eid:u64)->Vec<u8>{
     let mut w=Writer::with_id(ids::MOVE_PLAYER);
     w.uvarlong(entity_runtime_id); w.vec3f(x,y,z);
-    w.u8(rot_byte(pitch)); w.u8(rot_byte(head_yaw)); w.u8(rot_byte(yaw));
+    w.le_f32(pitch); w.le_f32(yaw); w.le_f32(head_yaw);
     w.u8(mode); w.bool(on_ground); w.uvarlong(other_eid);
+    if mode == 2 { w.le_i32(0); w.le_i32(0); }
     w.into_vec()
 }
 pub fn move_player_with_head_yaw(entity_runtime_id:u64, pos:(f32,f32,f32), pitch:f32,yaw:f32,head_yaw:f32, mode:u8, on_ground:bool)->Vec<u8>{
@@ -277,9 +287,9 @@ pub fn parse_move_player(payload:&[u8])->Result<MovePlayerInput>{
     let mut r=Reader::new(payload);
     let entity_runtime_id=r.uvarlong()?;
     let position=r.vec3f()?;
-    let pitch = (r.u8()? as f32 / 256.0) * 360.0;
-    let head_yaw = (r.u8()? as f32 / 256.0) * 360.0;
-    let yaw = (r.u8()? as f32 / 256.0) * 360.0;
+    let pitch=r.le_f32()?;
+    let yaw=r.le_f32()?;
+    let head_yaw=r.le_f32()?;
     let mode=r.u8()?;
     let on_ground=r.bool()?;
     let riding_runtime_id=r.uvarlong().unwrap_or(0);

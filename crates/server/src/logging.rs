@@ -37,7 +37,7 @@ where
             write!(
                 writer,
                 "{} ",
-                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f")
             )?;
         }
 
@@ -238,7 +238,7 @@ impl Output {
 
         let mut formatted = String::with_capacity(message.len() + 40);
         if self.timestamp {
-            formatted.push_str(&chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
+            formatted.push_str(&chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
             formatted.push(' ');
         }
         if self.color {
@@ -590,4 +590,5 @@ pub(super) fn enable_ansi() {
         }
     }
 }
+
 

@@ -501,7 +501,10 @@ pub(super) fn init_logging(
         color,
     };
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&config.log_level));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&config.log_level))
+        // rustyline emits extremely chatty `log::ExternalPrinter` debug events;
+        // don't let `RUST_LOG=debug` flood console/file and stall the server.
+        .add_directive("log=warn".parse().expect("valid tracing directive"));
     tracing_subscriber::registry()
         .with(filter)
         .with(

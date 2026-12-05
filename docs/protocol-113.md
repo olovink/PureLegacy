@@ -138,13 +138,13 @@ glowstone, torch и т.п.). Затухание берётся из `BlockInfo::
 | 0x2c | 44 | AnimatePacket | Both | Реализован: relay |
 | 0x2d | 45 | RespawnPacket | Both | Реализован: respawn flow |
 | 0x2e | 46 | DropItemPacket | C->S | Реализован: item entity |
-| 0x2f | 47 | InventoryActionPacket | S->C (legacy) | Не реализован |
+| 0x2f | 47 | InventoryActionPacket | Both (legacy S->C) | Builder + parse |
 | 0x30 | 48 | ContainerOpenPacket | S->C | Не реализован |
 | 0x31 | 49 | ContainerClosePacket | Both | Не реализован |
 | 0x32 | 50 | ContainerSetSlotPacket | Both | Не реализован |
 | 0x33 | 51 | ContainerSetDataPacket | S->C | Builder есть |
 | 0x34 | 52 | ContainerSetContentPacket | Both | Не реализован |
-| 0x35 | 53 | CraftingDataPacket | S->C | Не реализован |
+| 0x35 | 53 | CraftingDataPacket | S->C | Builder есть (пустой список `crafting_data` + полный layout `crafting_data_full`, все 6 типов рецептов) + parse |
 | 0x36 | 54 | CraftingEventPacket | C->S | Не реализован |
 | 0x37 | 55 | AdventureSettingsPacket | Both | Реализован: builder S->C |
 | 0x38 | 56 | BlockEntityDataPacket | Both | Не реализован |

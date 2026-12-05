@@ -410,9 +410,12 @@ pub fn parse_boss_event(payload:&[u8])->Result<BossEventInput>{
     let mut out = BossEventInput{boss_eid,event_type,player_eid:None,health_percent:None,title:None,unknown_short:None,color:None,overlay:None};
     match event_type {
         BOSS_EVENT_REGISTER_PLAYER|BOSS_EVENT_UNREGISTER_PLAYER => { out.player_eid = Some(r.varlong()?); }
-        BOSS_EVENT_SHOW => { out.title = Some(r.string()?); out.health_percent = Some(r.le_f32()?); out.unknown_short = Some(r.le_u16()?); out.color = Some(r.uvarint()?); out.overlay = Some(r.uvarint()?); out.player_eid = Some(r.varlong()?); }
+        // Protocol-113 reference uses fall-through: SHOW reads title + health
+        // + unknownShort + color + overlay; no trailing playerEid.
+        BOSS_EVENT_SHOW => { out.title = Some(r.string()?); out.health_percent = Some(r.le_f32()?); out.unknown_short = Some(r.le_u16()?); out.color = Some(r.uvarint()?); out.overlay = Some(r.uvarint()?); }
         BOSS_EVENT_HEALTH_PERCENT => { out.health_percent = Some(r.le_f32()?); }
         BOSS_EVENT_TITLE => { out.title = Some(r.string()?); }
+        BOSS_EVENT_TYPE_UNKNOWN_6 => { out.unknown_short = Some(r.le_u16()?); out.color = Some(r.uvarint()?); out.overlay = Some(r.uvarint()?); }
         BOSS_EVENT_TEXTURE => { out.color = Some(r.uvarint()?); out.overlay = Some(r.uvarint()?); }
         _ => {}
     }
@@ -882,6 +885,165 @@ pub fn show_store_offer_redirect(offer_id: &str, redirect_type: u8) -> Vec<u8> {
     w.into_vec()
 }
 
+// ============================================================================
+// CraftingData (0x35) — full protocol-113 recipe serialization.
+// Reference: PocketMine-MP 1.6.2 `CraftingDataPacket`.
+// ============================================================================
+
+pub const CRAFTING_ENTRY_SHAPELESS: i32 = 0;
+pub const CRAFTING_ENTRY_SHAPED: i32 = 1;
+pub const CRAFTING_ENTRY_FURNACE: i32 = 2;
+pub const CRAFTING_ENTRY_FURNACE_DATA: i32 = 3;
+pub const CRAFTING_ENTRY_MULTI: i32 = 4;
+pub const CRAFTING_ENTRY_SHULKER_BOX: i32 = 5;
+
+/// One `CraftingData` recipe entry.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CraftingRecipe {
+    /// type 0. `output` usually has one result; count is written on the wire.
+    Shapeless { input: Vec<Item>, output: Vec<Item>, uuid: [u8; 16] },
+    /// type 1. `input` length must equal `width * height`.
+    Shaped { width: i32, height: i32, input: Vec<Item>, output: Vec<Item>, uuid: [u8; 16] },
+    /// type 2. Furnace recipe without input damage.
+    Furnace { input_id: i32, output: Item },
+    /// type 3. Furnace recipe with input damage.
+    FurnaceData { input_id: i32, input_damage: i32, output: Item },
+    /// type 4. Multi recipe (UUID only).
+    Multi { uuid: [u8; 16] },
+    /// type 5. Shulker-box recipe (same body as shapeless).
+    ShulkerBox { input: Vec<Item>, output: Vec<Item>, uuid: [u8; 16] },
+}
+
+/// `CraftingDataPacket` (0x35), full layout: `recipeCount`, entries, `cleanRecipes`.
+pub fn crafting_data_full(entries: &[CraftingRecipe], clean_recipes: bool) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::CRAFTING_DATA);
+    w.uvarint(entries.len() as u32);
+    for e in entries {
+        match e {
+            CraftingRecipe::Shapeless { input, output, uuid } => {
+                w.varint(CRAFTING_ENTRY_SHAPELESS);
+                write_shapeless_body(&mut w, input, output, uuid);
+            }
+            CraftingRecipe::Shaped { width, height, input, output, uuid } => {
+                w.varint(CRAFTING_ENTRY_SHAPED);
+                w.varint(*width);
+                w.varint(*height);
+                for item in input { item.write(&mut w); }
+                write_output(&mut w, output);
+                w.uuid_wire(uuid);
+            }
+            CraftingRecipe::Furnace { input_id, output } => {
+                w.varint(CRAFTING_ENTRY_FURNACE);
+                w.varint(*input_id);
+                output.write(&mut w);
+            }
+            CraftingRecipe::FurnaceData { input_id, input_damage, output } => {
+                w.varint(CRAFTING_ENTRY_FURNACE_DATA);
+                w.varint(*input_id);
+                w.varint(*input_damage);
+                output.write(&mut w);
+            }
+            CraftingRecipe::Multi { uuid } => {
+                w.varint(CRAFTING_ENTRY_MULTI);
+                w.uuid_wire(uuid);
+            }
+            CraftingRecipe::ShulkerBox { input, output, uuid } => {
+                w.varint(CRAFTING_ENTRY_SHULKER_BOX);
+                write_shapeless_body(&mut w, input, output, uuid);
+            }
+        }
+    }
+    w.bool(clean_recipes);
+    w.into_vec()
+}
+
+fn write_shapeless_body(w: &mut Writer, input: &[Item], output: &[Item], uuid: &[u8; 16]) {
+    w.uvarint(input.len() as u32);
+    for item in input { item.write(w); }
+    write_output(w, output);
+    w.uuid_wire(uuid);
+}
+
+fn write_output(w: &mut Writer, output: &[Item]) {
+    w.uvarint(output.len() as u32);
+    for item in output { item.write(w); }
+}
+
+/// `CraftingDataPacket` (0x35) parser (full layout).
+pub fn parse_crafting_data(payload: &[u8]) -> Result<(Vec<CraftingRecipe>, bool)> {
+    let mut r = Reader::new(payload);
+    let count = r.uvarint()? as usize;
+    let mut entries = Vec::with_capacity(count.min(1024));
+    for _ in 0..count {
+        let entry_type = r.varint()?;
+        match entry_type {
+            CRAFTING_ENTRY_SHAPELESS | CRAFTING_ENTRY_SHULKER_BOX => {
+                let input = read_item_list(&mut r)?;
+                let output = read_item_list(&mut r)?;
+                let uuid = r.uuid_wire()?;
+                if entry_type == CRAFTING_ENTRY_SHAPELESS {
+                    entries.push(CraftingRecipe::Shapeless { input, output, uuid });
+                } else {
+                    entries.push(CraftingRecipe::ShulkerBox { input, output, uuid });
+                }
+            }
+            CRAFTING_ENTRY_SHAPED => {
+                let width = r.varint()?;
+                let height = r.varint()?;
+                let cells = (width.max(0) as usize).saturating_mul(height.max(0) as usize);
+                let mut input = Vec::with_capacity(cells.min(4096));
+                for _ in 0..cells { input.push(Item::read(&mut r)?); }
+                let output = read_item_list(&mut r)?;
+                let uuid = r.uuid_wire()?;
+                entries.push(CraftingRecipe::Shaped { width, height, input, output, uuid });
+            }
+            CRAFTING_ENTRY_FURNACE => {
+                let input_id = r.varint()?;
+                let output = Item::read(&mut r)?;
+                entries.push(CraftingRecipe::Furnace { input_id, output });
+            }
+            CRAFTING_ENTRY_FURNACE_DATA => {
+                let input_id = r.varint()?;
+                let input_damage = r.varint()?;
+                let output = Item::read(&mut r)?;
+                entries.push(CraftingRecipe::FurnaceData { input_id, input_damage, output });
+            }
+            CRAFTING_ENTRY_MULTI => {
+                let uuid = r.uuid_wire()?;
+                entries.push(CraftingRecipe::Multi { uuid });
+            }
+            _ => return Err(crate::reader::ProtoError::Msg(format!("unknown crafting recipe type {entry_type}"))),
+        }
+    }
+    let clean_recipes = r.bool()?;
+    Ok((entries, clean_recipes))
+}
+
+fn read_item_list(r: &mut Reader<'_>) -> Result<Vec<Item>> {
+    let count = r.uvarint()? as usize;
+    let mut items = Vec::with_capacity(count.min(4096));
+    for _ in 0..count { items.push(Item::read(r)?); }
+    Ok(items)
+}
+
+// ============================================================================
+// InventoryAction (0x2f, legacy S->C).
+// Reference: PocketMine-MP 1.6.2 `InventoryActionPacket`.
+// ============================================================================
+
+pub const INVENTORY_ACTION_GIVE_ITEM: u32 = 0;
+pub const INVENTORY_ACTION_ENCHANT_ITEM: u32 = 2;
+
+/// `InventoryActionPacket` (0x2f) builder.
+pub fn inventory_action(action_id: u32, item: &Item, enchantment_id: i32, enchantment_level: i32) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::INVENTORY_ACTION);
+    w.uvarint(action_id);
+    item.write(&mut w);
+    w.varint(enchantment_id);
+    w.varint(enchantment_level);
+    w.into_vec()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1139,6 +1301,31 @@ mod tests {
     }
 
     #[test]
+    fn boss_event_show_roundtrips_through_parser() {
+        // builder output must parse back with no trailing field
+        let pkt = boss_event_show(1, "Dragon", 0.5, 2, 3, 4);
+        let parsed = parse_boss_event(payload_id(&pkt, ids::BOSS_EVENT)).unwrap();
+        assert_eq!(parsed.boss_eid, 1);
+        assert_eq!(parsed.event_type, BOSS_EVENT_SHOW);
+        assert_eq!(parsed.title.as_deref(), Some("Dragon"));
+        assert_eq!(parsed.health_percent, Some(0.5));
+        assert_eq!(parsed.unknown_short, Some(2));
+        assert_eq!(parsed.color, Some(3));
+        assert_eq!(parsed.overlay, Some(4));
+        assert_eq!(parsed.player_eid, None);
+    }
+
+    #[test]
+    fn boss_event_unknown_6_layout() {
+        let pkt = boss_event_unknown_6(1, 2, 3, 4);
+        let parsed = parse_boss_event(payload_id(&pkt, ids::BOSS_EVENT)).unwrap();
+        assert_eq!(parsed.event_type, BOSS_EVENT_TYPE_UNKNOWN_6);
+        assert_eq!(parsed.unknown_short, Some(2));
+        assert_eq!(parsed.color, Some(3));
+        assert_eq!(parsed.overlay, Some(4));
+    }
+
+    #[test]
     fn update_trade_layout() {
         let pkt = update_trade(1, 15, 2, 3, true, 4, 5, "Villager", &[0xAA]);
         let mut r = Reader::new(payload_id(&pkt, ids::UPDATE_TRADE));
@@ -1198,6 +1385,46 @@ mod tests {
         let mut r = Reader::new(payload_id(&pkt, ids::SHOW_STORE_OFFER));
         assert_eq!(r.string().unwrap(), "offer");
         assert_eq!(r.u8().unwrap(), 1);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn crafting_data_full_roundtrip() {
+        let uuid = [7u8; 16];
+        let entries = vec![
+            CraftingRecipe::Shapeless { input: vec![Item::new(3, 0, 1)], output: vec![Item::new(4, 0, 1)], uuid },
+            CraftingRecipe::Shaped { width: 1, height: 1, input: vec![Item::new(3, 0, 1)], output: vec![Item::new(4, 0, 4)], uuid },
+            CraftingRecipe::Furnace { input_id: 3, output: Item::new(4, 0, 1) },
+            CraftingRecipe::FurnaceData { input_id: 3, input_damage: 1, output: Item::new(4, 0, 1) },
+            CraftingRecipe::Multi { uuid },
+            CraftingRecipe::ShulkerBox { input: vec![Item::new(3, 0, 1)], output: vec![Item::new(4, 0, 1)], uuid },
+        ];
+        let pkt = crafting_data_full(&entries, true);
+        let payload = payload_id(&pkt, ids::CRAFTING_DATA);
+        let (parsed, clean) = parse_crafting_data(payload).unwrap();
+        assert_eq!(parsed, entries);
+        assert!(clean);
+    }
+
+    #[test]
+    fn crafting_data_empty_matches_minimal_builder() {
+        // The existing minimal builder emits count=0 + cleanRecipes=false.
+        let pkt = crafting_data_full(&[], false);
+        let payload = payload_id(&pkt, ids::CRAFTING_DATA);
+        let (parsed, clean) = parse_crafting_data(payload).unwrap();
+        assert!(parsed.is_empty());
+        assert!(!clean);
+    }
+
+    #[test]
+    fn inventory_action_layout() {
+        let item = Item::new(3, 0, 5);
+        let pkt = inventory_action(INVENTORY_ACTION_GIVE_ITEM, &item, 1, 2);
+        let mut r = Reader::new(payload_id(&pkt, ids::INVENTORY_ACTION));
+        assert_eq!(r.uvarint().unwrap(), INVENTORY_ACTION_GIVE_ITEM);
+        assert_eq!(Item::read(&mut r).unwrap(), item);
+        assert_eq!(r.varint().unwrap(), 1);
+        assert_eq!(r.varint().unwrap(), 2);
         assert!(r.is_empty());
     }
 }

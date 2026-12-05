@@ -504,7 +504,8 @@ pub(super) fn init_logging(
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&config.log_level))
         // rustyline emits extremely chatty `log::ExternalPrinter` debug events;
         // don't let `RUST_LOG=debug` flood console/file and stall the server.
-        .add_directive("log=warn".parse().expect("valid tracing directive"))
+        .add_directive("log=off".parse().expect("valid tracing directive"))
+        .add_directive("rustyline=off".parse().expect("valid tracing directive"))
         // Keep RakNet protocol payload dumps opt-in instead of flooding `RUST_LOG=debug`.
         .add_directive("raknet=info".parse().expect("valid tracing directive"));
     tracing_subscriber::registry()
@@ -590,5 +591,6 @@ pub(super) fn enable_ansi() {
         }
     }
 }
+
 
 

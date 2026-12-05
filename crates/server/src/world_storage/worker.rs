@@ -24,6 +24,36 @@ pub(super) fn take_batch(msg: SaveMsg) -> Vec<ChunkSnapshot> {
     }
 }
 
+/// Service control messages while the initial DB scan is running.
+/// Returns true if shutdown was requested.
+pub(super) fn pump_during_scan(
+    db: &mut DB,
+    rx: &Receiver<SaveMsg>,
+    done_tx: &Sender<Vec<SaveResult>>,
+    metrics: &StorageMetrics,
+    pending: &mut Vec<ChunkSnapshot>,
+) -> bool {
+    loop {
+        match rx.try_recv() {
+            Ok(SaveMsg::Batch(batch)) => pending.extend(batch),
+            Ok(SaveMsg::SavePlayer { key, data }) => handle_player_save(db, key, data),
+            Ok(SaveMsg::LoadPlayer { key, resp }) => {
+                let _ = resp.send(handle_player_load(db, key));
+            }
+            Ok(SaveMsg::Flush(done)) => {
+                // Nothing to flush from scan itself; pending batches (if any) can wait.
+                flush_pending(db, pending, done_tx, metrics);
+                if let Err(e) = db.flush() {
+                    warn!("LevelDB flush failed during scan: {e:?}");
+                }
+                let _ = done.send(());
+            }
+            Ok(SaveMsg::Shutdown) => return true,
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => return false,
+        }
+    }
+}
+
 /// Write-behind LevelDB worker. The game tick only enqueues snapshots.
 pub struct StorageWorker {
     tx: SyncSender<SaveMsg>,
@@ -44,22 +74,29 @@ impl StorageWorker {
             .name("world-storage".into())
             .spawn(move || {
                 let load_started = Instant::now();
-                let (legacy_seed, populated, modifications, bedrock_chunks) = load_db(&mut db);
+                let mut pending: Vec<ChunkSnapshot> = Vec::new();
+                let (scan, shutdown_requested) = load_db(&mut db, &rx, &done_tx, &thread_metrics, &mut pending);
                 info!(
-                    "World DB scan: legacy_seed={:?} populated={} modifications={} bedrock_chunks={} in {:?}",
-                    legacy_seed,
-                    populated.len(),
-                    modifications.len(),
-                    bedrock_chunks.len(),
-                    load_started.elapsed()
+                    "World DB scan: legacy_seed={:?} populated={} modifications={} bedrock_chunks={} in {:?}{}",
+                    scan.legacy_seed,
+                    scan.populated.len(),
+                    scan.modifications.len(),
+                    scan.bedrock_chunks.len(),
+                    load_started.elapsed(),
+                    if shutdown_requested { " (interrupted by shutdown)" } else { "" }
                 );
-                let _ = load_tx.send(LoadedWorldData {
-                    legacy_seed,
-                    populated,
-                    modifications,
-                    bedrock_chunks,
-                });
-                worker_loop(&mut db, rx, done_tx, &thread_metrics);
+                if !shutdown_requested {
+                    let _ = load_tx.send(LoadedWorldData {
+                        legacy_seed: scan.legacy_seed,
+                        populated: scan.populated,
+                        modifications: scan.modifications,
+                        bedrock_chunks: scan.bedrock_chunks,
+                    });
+                    worker_loop(&mut db, rx, done_tx, &thread_metrics, pending);
+                } else {
+                    // Shutdown requested during scan: persist any queued writes then exit.
+                    flush_pending(&mut db, &mut pending, &done_tx, &thread_metrics);
+                }
                 if let Err(e) = db.flush() {
                     warn!("LevelDB final flush failed: {e:?}");
                 }
@@ -197,8 +234,8 @@ pub(super) fn worker_loop(
     rx: Receiver<SaveMsg>,
     done_tx: Sender<Vec<SaveResult>>,
     metrics: &StorageMetrics,
+    mut pending: Vec<ChunkSnapshot>,
 ) {
-    let mut pending: Vec<ChunkSnapshot> = Vec::new();
     loop {
         let msg = match rx.recv() {
             Ok(msg) => msg,

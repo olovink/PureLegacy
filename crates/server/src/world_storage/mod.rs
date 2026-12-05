@@ -309,14 +309,20 @@ pub fn open_world_named(
     })
 }
 
+pub(super) struct ScanResult {
+    pub legacy_seed: Option<u32>,
+    pub populated: HashSet<(i32, i32)>,
+    pub modifications: ModMap,
+    pub bedrock_chunks: Vec<RawBedrockChunk>,
+}
+
 pub(super) fn load_db(
     db: &mut DB,
-) -> (
-    Option<u32>,
-    HashSet<(i32, i32)>,
-    ModMap,
-    Vec<RawBedrockChunk>,
-) {
+    rx: &Receiver<worker::SaveMsg>,
+    done_tx: &Sender<Vec<SaveResult>>,
+    metrics: &StorageMetrics,
+    pending: &mut Vec<ChunkSnapshot>,
+) -> (ScanResult, bool) {
     let mut legacy_seed = None;
     let mut populated = HashSet::new();
     let mut modifications = ModMap::default();
@@ -329,14 +335,25 @@ pub(super) fn load_db(
         Ok(iter) => iter,
         Err(e) => {
             warn!("Failed to create LevelDB iterator: {e:?}");
-            return (legacy_seed, populated, modifications, Vec::new());
+            return (
+                ScanResult { legacy_seed, populated, modifications, bedrock_chunks: Vec::new() },
+                false,
+            );
         }
     };
 
     let mut key = Vec::new();
     let mut value = Vec::new();
+    let mut scanned: u64 = 0;
     iter.seek_to_first();
     while iter.valid() {
+        if scanned % 2048 == 0 && worker::pump_during_scan(db, rx, done_tx, metrics, pending) {
+            return (
+                ScanResult { legacy_seed, populated, modifications, bedrock_chunks: Vec::new() },
+                true,
+            );
+        }
+        scanned += 1;
         key.clear();
         value.clear();
         iter.current(&mut key, &mut value);
@@ -451,7 +468,10 @@ pub(super) fn load_db(
 
     let mut chunks: Vec<RawBedrockChunk> = bedrock.into_values().collect();
     chunks.sort_by_key(|c| (c.cx, c.cz));
-    (legacy_seed, populated, modifications, chunks)
+    (
+        ScanResult { legacy_seed, populated, modifications, bedrock_chunks: chunks },
+        false,
+    )
 }
 
 #[cfg(test)]

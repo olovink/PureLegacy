@@ -1,4 +1,6 @@
 ﻿/target/
+target/
+debug/
 /plugins_src/*/target/
 /logs/
 /world/
@@ -7,3 +9,9 @@
 /.idea/
 /.aiforopenide/
 server.properties
+
+# Rust
+**/*.rs.bk
+*.pdb
+**/mutants.out*/
+rustc-ice-*.txt

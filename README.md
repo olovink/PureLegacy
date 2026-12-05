@@ -1,5 +1,8 @@
 # PureLegacy
 
+[![CI](https://github.com/olovink/PureLegacy/actions/workflows/ci.yml/badge.svg)](https://github.com/olovink/PureLegacy/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Лёгкий сервер **Minecraft: Bedrock Edition 1.1.5** (протокол **113**) на Rust.
 
 > Проект ориентирован на простую и быструю базу для классического Bedrock 1.1.5: сеть, генерация мира, базовый геймплей и нативные плагины.

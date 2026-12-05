@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            server_artifact: purelegacy
+            plugin_artifact: libpurelegacy_status_tip.so
+            plugin_path: plugins_src/status_tip/target/release/libpurelegacy_status_tip.so
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            server_artifact: purelegacy.exe
+            plugin_artifact: purelegacy_status_tip.dll
+            plugin_path: plugins_src/status_tip/target/release/purelegacy_status_tip.dll
+            archive: zip
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            plugins_src/status_tip -> target
+
+      - name: Build server
+        run: cargo build --release -p purelegacy-server --target ${{ matrix.target }} --verbose
+
+      - name: Build StatusTip plugin
+        working-directory: plugins_src/status_tip
+        run: cargo build --release --target ${{ matrix.target }} --verbose
+
+      - name: Package (Linux)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          mkdir -p dist/plugins
+          cp target/${{ matrix.target }}/release/${{ matrix.server_artifact }} dist/
+          cp ${{ matrix.plugin_path }} dist/plugins/${{ matrix.plugin_artifact }}
+          cp README.md LICENSE dist/
+          cp -r docs dist/docs
+          cd dist && tar -czf ../purelegacy-${{ matrix.target }}.tar.gz *
+
+      - name: Package (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/plugins | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/${{ matrix.server_artifact }} dist/
+          Copy-Item ${{ matrix.plugin_path }} dist/plugins/${{ matrix.plugin_artifact }}
+          Copy-Item README.md,LICENSE dist/
+          Copy-Item docs dist/docs -Recurse
+          Compress-Archive -Path dist/* -DestinationPath purelegacy-${{ matrix.target }}.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: purelegacy-${{ matrix.target }}
+          path: |
+            purelegacy-${{ matrix.target }}.tar.gz
+            purelegacy-${{ matrix.target }}.zip
+          if-no-files-found: ignore

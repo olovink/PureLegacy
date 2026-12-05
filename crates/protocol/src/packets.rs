@@ -166,8 +166,8 @@ pub fn container_open(window_id:u8, window_type:u8, x:i32,y:i32,z:i32, entity_un
 pub fn container_close(window_id:u8)->Vec<u8>{ let mut w=Writer::with_id(ids::CONTAINER_CLOSE); w.u8(window_id); w.into_vec() }
 pub fn crafting_data()->Vec<u8>{
     let mut w=Writer::with_id(ids::CRAFTING_DATA);
-    w.uvarint(0); // recipes
-    w.bool(true); w.bool(true);
+    w.uvarint(0); // recipe count
+    w.bool(false); // cleanRecipes (match LiteCore 1.1.5 default)
     w.into_vec()
 }
 pub fn remove_entity(entity_unique_id:i64)->Vec<u8>{ let mut w=Writer::with_id(ids::REMOVE_ENTITY); w.varlong(entity_unique_id); w.into_vec() }
@@ -445,13 +445,15 @@ pub fn resource_pack_chunk_data(pack_id:&str, chunk_index:i32, progress:i64, dat
     w.string(pack_id); w.le_i32(chunk_index); w.le_i64(progress); w.blob(data); w.into_vec()
 }
 
-#[derive(Debug,Clone)] pub struct CraftingEventInput { pub window_id:u8, pub recipe_type:i32, pub recipe_id:i32, pub input:Vec<Item>, pub output:Vec<Item> }
+#[derive(Debug,Clone)] pub struct CraftingEventInput { pub window_id:u8, pub recipe_type:i32, pub recipe_id:i32, pub uuid:[u8;16], pub input:Vec<Item>, pub output:Vec<Item> }
 pub fn parse_crafting_event(payload:&[u8])->Result<CraftingEventInput>{
     let mut r=Reader::new(payload);
-    let window_id=r.u8()?; let recipe_type=r.varint()?; let recipe_id=r.uvarint()? as i32;
-    let input_count=r.uvarint()? as usize; let mut input=Vec::new(); for _ in 0..input_count.min(64){ input.push(Item::read(&mut r)?); }
-    let output_count=r.uvarint()? as usize; let mut output=Vec::new(); for _ in 0..output_count.min(64){ output.push(Item::read(&mut r)?); }
-    Ok(CraftingEventInput{window_id,recipe_type,recipe_id,input,output})
+    let window_id=r.u8()?; let recipe_type=r.varint()?;
+    // MCPE 1.1.5 CraftingEvent id is a UUID (16 bytes)
+    let uuid=r.uuid_wire()?;
+    let input_count=r.uvarint()? as usize; let mut input=Vec::new(); for _ in 0..input_count.min(128){ input.push(Item::read(&mut r)?); }
+    let output_count=r.uvarint()? as usize; let mut output=Vec::new(); for _ in 0..output_count.min(128){ output.push(Item::read(&mut r)?); }
+    Ok(CraftingEventInput{window_id,recipe_type,recipe_id:0,uuid,input,output})
 }
 
 #[derive(Debug,Clone)] pub struct PurchaseReceiptInput { pub receipts:Vec<String> }

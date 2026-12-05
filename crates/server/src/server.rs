@@ -1,4 +1,4 @@
-//! Core server orchestrator: RakNet events, tick loop, outbound batching, and player lifecycle.
+﻿//! Core server orchestrator: RakNet events, tick loop, outbound batching, and player lifecycle.
 
 use protocol::{batch, ids, packets, Reader};
 use raknet::{RakEvent, RakNet, RELIABILITY_RELIABLE_ORDERED};
@@ -18,7 +18,6 @@ const STORAGE_METRICS_WINDOW: std::time::Duration = std::time::Duration::from_se
 const MAX_BULK_PACKETS_PER_FLUSH: usize = 64;
 const MAX_OUTBOX_PACKETS: usize = 512;
 const MAX_OUTBOX_BYTES: usize = 4 * 1024 * 1024;
-const OUTBOX_PRESSURE_DISCONNECT_THRESHOLD: u8 = 80;
 const OUTBOX_PRESSURE_CHUNK_DROP_INCREMENT: u8 = 4;
 const OUTBOX_PRESSURE_PACKET_DROP_INCREMENT: u8 = 1;
 
@@ -102,6 +101,8 @@ pub struct Server {
     // PERF: reusable scratch buffer for `stream_chunks` to avoid allocating the
     // player-address list every tick. Not part of any public API.
     pub(crate) scratch_addrs: Vec<SocketAddr>,
+    pub(crate) spawn_prewarmed: bool,
+    pub(crate) spawn_prewarm_pending: std::collections::VecDeque<(i32, i32)>,
     /// Optional Bedrock encryption (disabled by default).
     pub(crate) encryption: Option<encryption::ServerEncryption>,
     pub(crate) pending_encryptions: HashMap<SocketAddr, encryption::PendingHandshake>,
@@ -147,6 +148,8 @@ impl Server {
             started_at: Instant::now(),
             outbox_dropped: 0,
             scratch_addrs: Vec::new(),
+            spawn_prewarmed: false,
+            spawn_prewarm_pending: std::collections::VecDeque::new(),
             encryption,
             pending_encryptions: HashMap::new(),
             encryptions: HashMap::new(),
@@ -190,6 +193,23 @@ impl Server {
         let _prof = crate::profiler::scope("server.tick");
         self.tick += 1;
         self.world_time = (self.world_time + 1).rem_euclid(DAY_LENGTH_TICKS);
+        if !self.spawn_prewarmed && self.world.is_world_loaded() {
+            self.spawn_prewarmed = true;
+            let (sx, _sy, sz) = self.world.spawn_point();
+            let (cx, cz) = ((sx.floor() as i32) >> 4, (sz.floor() as i32) >> 4);
+            let r = self.config.chunk_sending_spawn_radius;
+            self.spawn_prewarm_pending = crate::server::player::build_chunk_queue(cx, cz, r);
+        }
+        if !self.spawn_prewarm_pending.is_empty() {
+            let budget = self.config.chunk_sending_per_tick.saturating_mul(2).max(32);
+            for _ in 0..budget {
+                let Some((cx, cz)) = self.spawn_prewarm_pending.pop_front() else {
+                    break;
+                };
+                self.world.ensure_populated_after_poll(cx, cz);
+                self.world.prefetch_chunk_data(cx, cz);
+            }
+        }
         self.stream_chunks();
         self.tick_entities();
         self.tick_player_damage();
@@ -431,7 +451,9 @@ impl Server {
             player.outbox_pressure = player.outbox_pressure.saturating_sub(1);
         }
 
-        player.outbox_pressure >= OUTBOX_PRESSURE_DISCONNECT_THRESHOLD
+        // A fresh join can temporarily burst chunks. Keep dropping/requeueing
+        // instead of disconnecting; this removes connection-time ping spikes/overflow.
+        false
     }
 
     fn rak_send(&mut self, addr: &SocketAddr, payload: &[u8], reliability: u8) -> bool {
@@ -639,7 +661,7 @@ impl Server {
             &[
                 packets::remove_entity(player.entity_id),
                 packets::player_list_remove(&[player.uuid_wire]),
-                packets::text_system(&format!("§e{} left the game", player.name)),
+                packets::text_system(&format!("В§e{} left the game", player.name)),
             ],
             None,
         );
@@ -715,3 +737,4 @@ mod outbox_tests {
         assert_eq!(sent, 8);
     }
 }
+

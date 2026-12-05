@@ -1,4 +1,4 @@
-﻿//! Inbound packets that need a small server-side action or validation.
+//! Inbound packets that need a small server-side action or validation.
 //!
 //! Every protocol-113 client packet is parsed completely in `protocol::packets`
 //! before it reaches this module. The handlers below either apply the decoded
@@ -12,10 +12,8 @@ use tracing::debug;
 use crate::server::{CommandBlockState, Server};
 use crate::world::{BLOCK_AIR, MAX_BLOCK_COORD, WORLD_HEIGHT};
 
-const UPDATE_BLOCK_LAYER: u8 = 0;
-// Send the authoritative block state with priority without forcing the client
-// to re-render neighboring block entities during updates.
-const UPDATE_BLOCK_FLAGS: u8 = 0x02 | 0x08;
+// Send authoritative state + re-evaluate neighbours (vanilla UpdateBlock flags).
+const UPDATE_BLOCK_FLAGS: u32 = packets::UPDATE_BLOCK_FLAG_ALL;
 const BLOCK_CENTER_OFFSET: f32 = 0.5;
 const MAX_BLOCK_ENTITY_BYTES: usize = 8 * 1024;
 const MAX_BLOCK_ENTITY_DISTANCE_SQ: f32 = 100.0 * 100.0;
@@ -257,7 +255,7 @@ impl Server {
                 y,
                 z,
                 BLOCK_AIR as u32,
-                UPDATE_BLOCK_LAYER,
+                0,
                 UPDATE_BLOCK_FLAGS,
             )],
             (x >> 4, z >> 4),
@@ -485,7 +483,7 @@ impl Server {
                 y,
                 z,
                 block_id as u32,
-                UPDATE_BLOCK_LAYER,
+                0,
                 UPDATE_BLOCK_FLAGS,
             )],
             (x >> 4, z >> 4),

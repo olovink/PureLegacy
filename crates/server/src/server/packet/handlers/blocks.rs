@@ -26,10 +26,7 @@ const EVENT_BLOCK_STOP_BREAK: i32 = 3601;
 const BREAK_PROGRESS_SCALE: u32 = u16::MAX as u32;
 const BLOCK_CENTER_OFFSET: f32 = 0.5;
 const ITEM_DROP_VERTICAL_VELOCITY: f32 = 0.15;
-const UPDATE_BLOCK_LAYER: u8 = 0;
-// Send the authoritative block state with priority without forcing the client
-// to re-render neighboring block entities during drops/breaks.
-const UPDATE_BLOCK_FLAGS: u8 = 0x02 | 0x08;
+// Send authoritative state + re-evaluate neighbours (vanilla UpdateBlock flags).
 const MAX_INTERACTION_DISTANCE_SQ: f32 = 8.0 * 8.0;
 
 fn block_within_reach(player: &crate::server::player::Player, x: i32, y: i32, z: i32) -> bool {
@@ -292,28 +289,34 @@ impl Server {
                 );
             }
         }
+        // Break particle (LevelEvent) is a separate packet from UpdateBlock.
         self.broadcast_chunk(
-            &[
-                packets::update_block(
-                    x,
-                    y,
-                    z,
-                    BLOCK_AIR as u32,
-                    UPDATE_BLOCK_LAYER,
-                    UPDATE_BLOCK_FLAGS,
-                ),
-                packets::destroy_block_particle(
-                    // LiteCore's DestroyBlockParticle uses the block's integer
-                    // position directly; the client derives the particle
-                    // origin from that block coordinate.
-                    x as f32, y as f32, z as f32, old.0, old.1,
-                ),
-            ],
+            &[packets::destroy_block_particle(
+                // LiteCore's DestroyBlockParticle uses the block's integer
+                // position directly; the client derives the particle
+                // origin from that block coordinate.
+                x as f32, y as f32, z as f32, old.0, old.1,
+            )],
             (x >> 4, z >> 4),
             None,
         );
+        self.broadcast_block_update_with_neighbors(x, y, z);
     }
 
+    /// Re-send `UpdateBlock` for a changed block plus its 6 neighbours with the
+    /// current authoritative state (vanilla `FLAG_ALL`), so clients re-render
+    /// and re-evaluate adjacent blocks. `NEIGHBOR_FACES` includes self at (0,0,0).
+    fn broadcast_block_update_with_neighbors(&mut self, x: i32, y: i32, z: i32) {
+        let mut pkts = Vec::with_capacity(NEIGHBOR_FACES.len());
+        for (dx, dy, dz) in NEIGHBOR_FACES {
+            let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+            let (id, data) = self.world.get_block(nx, ny, nz);
+            pkts.push(packets::update_block(
+                nx, ny, nz, id as u32, data, packets::UPDATE_BLOCK_FLAG_ALL,
+            ));
+        }
+        self.broadcast(&pkts, None);
+    }
     pub(super) fn handle_remove_block(
         &mut self,
         addr: SocketAddr,
@@ -533,18 +536,7 @@ impl Server {
             p.using_item = false;
         }
         self.world.set_block(tx, ty, tz, bid, bdata);
-        self.broadcast_chunk(
-            &[packets::update_block(
-                tx,
-                ty,
-                tz,
-                bid as u32,
-                bdata,
-                UPDATE_BLOCK_FLAGS,
-            )],
-            (tx >> 4, tz >> 4),
-            None,
-        );
+        self.broadcast_block_update_with_neighbors(tx, ty, tz);
         // Survival consumes one block from the authoritative held stack.
         let consumed = if creative {
             None
@@ -577,3 +569,7 @@ impl Server {
         Ok(())
     }
 }
+
+// Neighbour faces checked for vanilla UpdateBlock propagation.
+const NEIGHBOR_FACES: [(i32, i32, i32); 7] =
+    [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];

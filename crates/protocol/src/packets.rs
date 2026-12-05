@@ -1,4 +1,4 @@
-﻿//! Builders for server-bound packets and parsers for client-bound packets.
+//! Builders for server-bound packets and parsers for client-bound packets.
 
 use crate::ids;
 use crate::reader::{Reader, Result};
@@ -178,10 +178,20 @@ pub fn crafting_data()->Vec<u8>{
     w.into_vec()
 }
 pub fn remove_entity(entity_unique_id:i64)->Vec<u8>{ let mut w=Writer::with_id(ids::REMOVE_ENTITY); w.varlong(entity_unique_id); w.into_vec() }
-pub fn update_block(x:i32,y:i32,z:i32, block_runtime_id:u32, flags_and_layer:u8, flags2:u8)->Vec<u8>{
-    // preserve old call shape used in codebase: (x,y,z, block_id_or_runtime,data, flags)
+// `UpdateBlock` (0x16) flags, protocol-113 `UpdateBlockPacket.FLAG_*`.
+pub const UPDATE_BLOCK_FLAG_NEIGHBORS: u32 = 0b0001;
+pub const UPDATE_BLOCK_FLAG_NETWORK: u32 = 0b0010;
+pub const UPDATE_BLOCK_FLAG_NOGRAPHIC: u32 = 0b0100;
+pub const UPDATE_BLOCK_FLAG_PRIORITY: u32 = 0b1000;
+pub const UPDATE_BLOCK_FLAG_ALL: u32 = UPDATE_BLOCK_FLAG_NEIGHBORS | UPDATE_BLOCK_FLAG_NETWORK;
+pub const UPDATE_BLOCK_FLAG_ALL_PRIORITY: u32 = UPDATE_BLOCK_FLAG_ALL | UPDATE_BLOCK_FLAG_PRIORITY;
+
+/// `UpdateBlockPacket` (0x16), protocol-113 layout: blockPos, `blockId` uvarint,
+/// `mask` uvarint `(flags << 4) | blockData`. `block_data` is masked to 4 bits; no separate layer.
+pub fn update_block(x:i32,y:i32,z:i32, block_id:u32, block_data:u8, flags:u32)->Vec<u8>{
     let mut w=Writer::with_id(ids::UPDATE_BLOCK);
-    w.block_pos(x,y,z); w.uvarint(block_runtime_id); w.u8((flags2 & 0x0f) | ((flags_and_layer & 0x0f) << 4));
+    let mask = ((flags & 0x0f) << 4) | ((block_data as u32) & 0x0f);
+    w.block_pos(x,y,z); w.uvarint(block_id); w.uvarint(mask);
     w.into_vec()
 }
 pub fn block_entity_data(x:i32,y:i32,z:i32,named_tag:&[u8])->Vec<u8>{ let mut w=Writer::with_id(ids::BLOCK_ENTITY_DATA); w.block_pos(x,y,z); w.bytes(named_tag); w.into_vec() }
@@ -1389,6 +1399,27 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn update_block_layout_matches_protocol_113() {
+        // blockPos + blockId uvarint + mask uvarint (flags<<4)|blockData; no layer byte.
+        let pkt = update_block(1, 2, 3, 45, 6, UPDATE_BLOCK_FLAG_ALL);
+        let mut r = Reader::new(payload_id(&pkt, ids::UPDATE_BLOCK));
+        assert_eq!(r.block_pos().unwrap(), (1, 2, 3));
+        assert_eq!(r.uvarint().unwrap(), 45); // block id
+        let mask = r.uvarint().unwrap();
+        assert_eq!(mask & 0x0f, 6); // block data
+        assert_eq!(mask >> 4, UPDATE_BLOCK_FLAG_ALL); // flags
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn update_block_block_data_is_masked_to_4_bits() {
+        let pkt = update_block(0, 0, 0, 1, 0xFF, 0);
+        let mut r = Reader::new(payload_id(&pkt, ids::UPDATE_BLOCK));
+        let _ = r.block_pos().unwrap();
+        let _ = r.uvarint().unwrap();
+        assert_eq!(r.uvarint().unwrap() & 0x0f, 0x0f);
+    }
     fn crafting_data_full_roundtrip() {
         let uuid = [7u8; 16];
         let entries = vec![

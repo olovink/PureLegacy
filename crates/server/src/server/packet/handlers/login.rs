@@ -1,0 +1,650 @@
+use protocol::types;
+use protocol::{ids, login, packets};
+use std::net::SocketAddr;
+use tracing::{debug, info, warn};
+
+use crate::server::player::{random_uuid_wire, sanitize_name, Player, MAX_RADIUS};
+use crate::server::Server;
+
+const MAX_SKIN_ID_LENGTH: usize = 128;
+const MAX_SKIN_BYTES: usize = 1024 * 1024;
+
+impl Server {
+    pub(super) fn handle_login(&mut self, addr: SocketAddr, body: &[u8]) -> Result<(), String> {
+        if self.players.contains_key(&addr) {
+            return Ok(());
+        }
+        let ld = login::parse(body).map_err(|e| e.to_string())?;
+        if ld.protocol != ids::CURRENT_PROTOCOL {
+            warn!(%addr, got=ld.protocol, expected=ids::CURRENT_PROTOCOL, "protocol mismatch");
+            let s = if ld.protocol < ids::CURRENT_PROTOCOL {
+                1
+            } else {
+                2
+            };
+            self.send_mcpe_one(addr, packets::play_status(s));
+            self.rak.disconnect(&addr);
+            return Ok(());
+        }
+        let name = sanitize_name(&ld.username);
+        // Protocol 113 Pocket uses edition 0. Keep parsing the byte, but do
+        // not let an unknown edition select a different protocol/auth path.
+        if ld.edition != 0 {
+            self.send_mcpe_one(addr, packets::disconnect("Unsupported game edition"));
+            self.rak.disconnect(&addr);
+            return Ok(());
+        }
+        if ld.skin_id.is_empty()
+            || ld.skin_id.len() > MAX_SKIN_ID_LENGTH
+            || ld.skin.len() > MAX_SKIN_BYTES
+        {
+            self.send_mcpe_one(addr, packets::disconnect("Invalid skin"));
+            self.rak.disconnect(&addr);
+            return Ok(());
+        }
+
+        if let Some(reason) = self.admin.is_ip_banned(addr.ip()) {
+            let msg = if reason.is_empty() {
+                "Your IP is banned".to_string()
+            } else {
+                format!("Your IP is banned: {reason}")
+            };
+            self.send_mcpe_one(addr, packets::disconnect(&msg));
+            self.rak.disconnect(&addr);
+            return Ok(());
+        }
+        if let Some(reason) = self.admin.is_name_banned(&name) {
+            let msg = if reason.is_empty() {
+                "You are banned".to_string()
+            } else {
+                format!("You are banned: {reason}")
+            };
+            self.send_mcpe_one(addr, packets::disconnect(&msg));
+            self.rak.disconnect(&addr);
+            return Ok(());
+        }
+        let require_xbox = self.config.xbox_auth || self.config.auth_mode.requires_xbox_identity();
+        if require_xbox
+            && !login::xbox_identity_is_well_formed(ld.identity.as_deref(), ld.xuid.as_deref())
+        {
+            self.send_mcpe_one(
+                addr,
+                packets::disconnect("Xbox Live authentication required"),
+            );
+            self.rak.disconnect(&addr);
+            return Ok(());
+        }
+
+        let uuid_wire = ld
+            .identity
+            .as_deref()
+            .and_then(login::uuid_wire_from_str)
+            .unwrap_or_else(|| random_uuid_wire(&name));
+        let (entity_id, runtime_id) = self.entities.allocate_ids();
+        let (sx, sy, sz) = self.world.spawn_point();
+        let mut player = Player::new(
+            name.clone(),
+            uuid_wire,
+            entity_id,
+            runtime_id,
+            sx,
+            sy,
+            sz,
+            self.config.gamemode,
+        );
+        player.edition = ld.edition;
+        player.client_random_id = ld.client_random_id;
+        player.skin_id = ld.skin_id.clone();
+        player.skin = ld.skin.clone();
+        if let Some(saved) = self.world.load_player(&name) {
+            player.apply_saved(saved);
+            // Keep the persisted name/session identity, reset connection state.
+            player.name = name.clone();
+            player.begin_session(entity_id, entity_id as u64);
+        }
+        if self.admin.is_op(&name) || player.is_op {
+            player.set_op(true);
+            self.admin.add_op(&name);
+        }
+        if self.config.whitelist || self.admin.whitelist_enabled() {
+            if !self.admin.is_whitelisted(&name) && !player.is_op {
+                self.send_mcpe_one(
+                    addr,
+                    packets::disconnect("You are not whitelisted on this server"),
+                );
+                self.rak.disconnect(&addr);
+                return Ok(());
+            }
+        }
+        self.players.insert(addr, player);
+        info!(
+            "{}[/{}] logged in (entity id {}, edition {}, client random id {})",
+            name, addr, entity_id, ld.edition, ld.client_random_id
+        );
+
+        if self.config.encryption {
+            if let (Some(enc), Some(client_key_b64)) =
+                (self.encryption.as_ref(), ld.identity_public_key.as_deref())
+            {
+                match login::base64_decode(client_key_b64) {
+                    client_key_der if !client_key_der.is_empty() => {
+                        // Protocol 113 (<130): ServerToClientHandshake sends (publicKey, serverToken)
+                        // where serverToken is the raw salt bytes (not a JWT).
+                        use rand::RngCore as _;
+                        let mut salt = [0u8; 16];
+                        rand::thread_rng().fill_bytes(&mut salt);
+                        let salt = salt.to_vec();
+                        self.pending_encryptions.insert(
+                            addr,
+                            crate::server::encryption::PendingHandshake {
+                                salt: salt.clone(),
+                                client_public_key_der: client_key_der,
+                            },
+                        );
+                        self.send_mcpe_one(
+                            addr,
+                            packets::server_to_client_handshake(&enc.public_key_b64, &salt),
+                        );
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+            }
+            // If encryption is enabled but no usable client key was found, fall back
+            // to unencrypted login for compatibility.
+            debug!(%addr, "encryption enabled but client key missing; continuing without encryption");
+        }
+
+        self.send_mcpe(
+            addr,
+            &[packets::play_status(0), packets::resource_packs_info()],
+        );
+        Ok(())
+    }
+
+    pub(super) fn handle_resource_pack_response(
+        &mut self,
+        addr: SocketAddr,
+        body: &[u8],
+    ) -> Result<(), String> {
+        let resp = packets::parse_resource_pack_response(body).map_err(|e| e.to_string())?;
+        debug!(
+            %addr,
+            status = resp.status,
+            packs = resp.pack_ids.len(),
+            pack_ids = ?resp.pack_ids,
+            "resource pack client response"
+        );
+        // This server advertises no hosted packs. Any requested/advertised id
+        // must therefore be rejected instead of accepting an unknown pack.
+        if !resp.pack_ids.is_empty() {
+            self.send_mcpe_one(addr, packets::disconnect("Unknown resource pack"));
+            self.rak.disconnect(&addr);
+            return Ok(());
+        }
+        match resp.status {
+            1 => {
+                self.send_mcpe_one(addr, packets::disconnect("Resource packs required"));
+                self.rak.disconnect(&addr);
+            }
+            2 | 3 => {
+                self.send_mcpe_one(addr, packets::resource_pack_stack());
+            }
+            4 => {
+                self.complete_login(addr)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(crate) fn complete_login(&mut self, addr: SocketAddr) -> Result<(), String> {
+        let Some(p) = self.players.get_mut(&addr) else {
+            return Ok(());
+        };
+        if !p.mark_logged_in() {
+            return Ok(());
+        }
+        let (entity_id, runtime_id, gamemode) = (p.entity_id, p.runtime_id, p.gamemode);
+        let (x, y, z, pitch, yaw) = (p.x, p.y + types::PLAYER_EYE_HEIGHT, p.z, p.pitch, p.yaw);
+        let (name, uuid_wire, metadata) = (p.name.clone(), p.uuid_wire, p.metadata());
+        let (skin_id, skin) = (p.skin_id.clone(), p.skin.clone());
+        let (inventory, hotbar) = (p.inventory.clone(), p.hotbar);
+        let armor = p.armor.clone();
+        let held_slot = p.held_slot;
+        let held_item = p.held_item();
+        let held_inventory_slot = p.held_inventory_slot().map_or(-1, |slot| slot as i32);
+        let (sx, sy, sz) = self.world.spawn_point();
+        let mut pkts = vec![
+            packets::start_game(
+                entity_id,
+                runtime_id,
+                gamemode,
+                (x, y, z),
+                pitch,
+                yaw,
+                (sx as i32, sy as i32, sz as i32),
+                &self.config.name,
+                self.tick,
+            ),
+            packets::set_time(self.world_time),
+            packets::update_attributes(runtime_id),
+            packets::set_entity_data(runtime_id, &metadata),
+            packets::set_spawn_position(0, sx as i32, sy as i32, sz as i32, false),
+            packets::set_health(20),
+            p.adventure_settings_packet(),
+            packets::set_commands_enabled(true),
+            packets::set_difficulty(self.difficulty),
+            packets::set_player_game_type(gamemode),
+            packets::container_set_content(0, entity_id, &inventory, &hotbar),
+            packets::container_set_content(120, entity_id, &armor, &[]),
+            packets::container_set_content(121, entity_id, &[], &[]),
+            // Tell the client which hotbar slot/item is in hand after the
+            // authoritative contents above. Protocol 113 uses 9-44 for real
+            // inventory slots and 255 for "no slot" (PMMP MobEquipmentPacket).
+            packets::mob_equipment(
+                runtime_id,
+                &held_item,
+                if held_inventory_slot < 0 {
+                    255
+                } else {
+                    (held_inventory_slot as u8) + 9
+                },
+                held_slot,
+                0,
+            ),
+            packets::crafting_data(),
+        ];
+        let cmds = self
+            .players
+            .get(&addr)
+            .map(crate::server::command::command_defs_for)
+            .unwrap_or_else(crate::server::command::command_defs);
+        pkts.push(packets::available_commands(&cmds));
+        let mut entries = Vec::new();
+        for op in self.players.values() {
+            entries.push(packets::PlayerListEntry {
+                uuid: op.uuid_wire,
+                entity_unique_id: op.entity_id,
+                name: &op.name,
+                skin_id: &op.skin_id,
+                skin: &op.skin,
+            });
+        }
+        pkts.push(packets::player_list_add(&entries));
+        self.send_mcpe(addr, &pkts);
+        self.broadcast(
+            &[packets::player_list_add(&[packets::PlayerListEntry {
+                uuid: uuid_wire,
+                entity_unique_id: entity_id,
+                name: &name,
+                skin_id: &skin_id,
+                skin: &skin,
+            }])],
+            Some(addr),
+        );
+        if let Some(p) = self.players.get_mut(&addr) {
+            // Queue around the actual spawn chunk, not hard-coded (0, 0).
+            p.reorder_chunks();
+        }
+        // Chunk work is scheduled by the next game tick. Avoid running the
+        // streaming pipeline inside network packet handling.
+        Ok(())
+    }
+
+    pub(crate) fn spawn_player(&mut self, addr: SocketAddr) {
+        let Some(p) = self.players.get_mut(&addr) else {
+            return;
+        };
+        if !p.mark_spawned() {
+            return;
+        }
+        let (
+            entity_id,
+            runtime_id,
+            name,
+            uuid_wire,
+            x,
+            y,
+            z,
+            pitch,
+            yaw,
+            gamemode,
+            metadata,
+            health,
+            held_item,
+            armor,
+        ) = (
+            p.entity_id,
+            p.runtime_id,
+            p.name.clone(),
+            p.uuid_wire,
+            p.x,
+            p.eye_y(),
+            p.z,
+            p.pitch,
+            p.yaw,
+            p.gamemode,
+            p.metadata(),
+            p.health,
+            p.held_item(),
+            p.armor.clone(),
+        );
+        info!("{} joined the game", name);
+        self.send_mcpe(
+            addr,
+            &[
+                packets::set_commands_enabled(true),
+                packets::set_difficulty(self.difficulty),
+                packets::set_player_game_type(gamemode),
+                packets::play_status(3),
+                packets::set_health(health),
+            ],
+        );
+        let self_add = packets::add_player(
+            uuid_wire,
+            &name,
+            entity_id,
+            runtime_id,
+            (x, y, z),
+            pitch,
+            yaw,
+            &held_item,
+            &metadata,
+        );
+        let mut others = Vec::new();
+        let mut other_addrs = Vec::new();
+        let self_armor_pkt = packets::mob_armor_equipment(runtime_id, &armor);
+        for (oa, op) in self.players.iter() {
+            if *oa == addr || !op.is_spawned() {
+                continue;
+            }
+            other_addrs.push(*oa);
+            others.push(packets::add_player(
+                op.uuid_wire,
+                &op.name,
+                op.entity_id,
+                op.runtime_id,
+                (op.x, op.eye_y(), op.z),
+                op.pitch,
+                op.yaw,
+                &op.held_item(),
+                &op.metadata(),
+            ));
+            others.push(packets::mob_armor_equipment(op.runtime_id, &op.armor));
+        }
+        for oa in other_addrs {
+            self.send_mcpe(oa, &[self_add.clone(), self_armor_pkt.clone()]);
+        }
+        if !others.is_empty() {
+            self.send_mcpe(addr, &others);
+        }
+        self.broadcast(
+            &[packets::text_system(&format!("§e{} joined the game", name))],
+            None,
+        );
+        // Immediately stream nearby dropped items; later updates happen in the
+        // per-tick entity sync.
+        self.sync_entities(addr);
+    }
+
+    pub(super) fn handle_client_to_server_handshake(
+        &mut self,
+        addr: SocketAddr,
+    ) -> Result<(), String> {
+        if let Some(pending) = self.pending_encryptions.remove(&addr) {
+            let Some(enc) = self.encryption.as_ref() else {
+                return Ok(());
+            };
+            let session = enc
+                .complete_handshake(pending)
+                .map_err(|e| format!("encryption handshake: {e}"))?;
+            self.encryptions.insert(addr, session);
+        } else if !self.encryptions.contains_key(&addr) {
+            // No pending encryption and no active session; harmless no-op.
+            return Ok(());
+        }
+        // Session is active (installed here or speculatively promoted during decrypt).
+        // Continue normal login.
+        self.send_mcpe(
+            addr,
+            &[packets::play_status(0), packets::resource_packs_info()],
+        );
+        Ok(())
+    }
+
+    pub(super) fn handle_request_chunk_radius(
+        &mut self,
+        addr: SocketAddr,
+        body: &[u8],
+    ) -> Result<(), String> {
+        let radius = packets::parse_request_chunk_radius(body)
+            .map_err(|e| e.to_string())?
+            .clamp(1, MAX_RADIUS);
+        if let Some(p) = self.players.get_mut(&addr) {
+            p.set_view_radius(radius);
+        }
+        self.send_mcpe_one(addr, packets::chunk_radius_updated(radius));
+        // The tick loop will stream the resized queue; packet handling stays
+        // bounded even when a large view radius is requested.
+        Ok(())
+    }
+
+    pub(crate) fn stream_chunks(&mut self) {
+        let _prof = crate::profiler::scope("server.stream_chunks");
+        // Backpressure: never queue more than this many chunk packets per
+        // player outbox; excess is requeued (never dropped).
+        const MAX_BULK_OUTBOX: usize = 192;
+        // Fast + safe: always make progress on at least one chunk, but stop
+        // starting new (potentially expensive) generation once this budget is
+        // spent; the remainder is requeued in order, nothing is lost.
+        const CHUNK_TIME_BUDGET: std::time::Duration = std::time::Duration::from_millis(12);
+        let stream_started = std::time::Instant::now();
+        let chunks_per_tick = self.config.chunk_sending_per_tick;
+        let spawn_radius = self.config.chunk_sending_spawn_radius;
+
+        // Poll async workers once per tick to avoid redundant drains in the hot path.
+        self.world.poll_chunk_workers();
+
+        // PERF: reuse a scratch buffer across ticks (`mem::take`) instead of
+        // allocating + freeing a fresh `Vec` of player addresses every tick.
+        // Order and contents are identical to `players.keys().copied().collect()`.
+        let mut addrs = std::mem::take(&mut self.scratch_addrs);
+        addrs.clear();
+        addrs.extend(self.players.keys().copied());
+        for addr in addrs.iter().copied() {
+            let mut to_send = Vec::new();
+            if let Some(p) = self.players.get_mut(&addr) {
+                if p.is_logged_in() {
+                    to_send = p.next_chunks(chunks_per_tick);
+                }
+            }
+            if to_send.is_empty() {
+                let should_spawn = self
+                    .players
+                    .get(&addr)
+                    .map(|p| p.can_spawn(spawn_radius))
+                    .unwrap_or(false);
+                if should_spawn {
+                    self.spawn_player(addr);
+                }
+                continue;
+            }
+
+            if stream_started.elapsed() >= CHUNK_TIME_BUDGET {
+                self.requeue_chunks_front(addr, &to_send);
+                continue;
+            }
+
+            // Prefetch a small lookahead from the queue. The current `to_send`
+            // batch is handled immediately below (and will enqueue on miss there),
+            // so prefetching it here would duplicate expensive neighbor/mod work.
+            let mut prefetch = [(0i32, 0i32); 16];
+            let mut prefetch_n = 0usize;
+            if let Some(p) = self.players.get(&addr) {
+                for &ch in p.chunk_queue.iter().take(prefetch.len()) {
+                    prefetch[prefetch_n] = ch;
+                    prefetch_n += 1;
+                }
+            }
+            for &(cx, cz) in &prefetch[..prefetch_n] {
+                self.world.prefetch_chunk_data(cx, cz);
+            }
+
+            let bulk_pending = self
+                .players
+                .get(&addr)
+                .map(|p| {
+                    let mut n = 0usize;
+                    for pkt in &p.outbox {
+                        if pkt.first().copied() == Some(ids::FULL_CHUNK_DATA) {
+                            n += 1;
+                            if n >= MAX_BULK_OUTBOX {
+                                break;
+                            }
+                        }
+                    }
+                    n
+                })
+                .unwrap_or(0);
+            if bulk_pending >= MAX_BULK_OUTBOX {
+                // Outbox is full of chunks: requeue everything, keep order.
+                self.requeue_chunks_front(addr, &to_send);
+                continue;
+            }
+            let available_chunk_slots = MAX_BULK_OUTBOX - bulk_pending;
+
+            let mut idx = 0usize;
+            let mut sent_bulk = 0usize;
+            // Lazily allocate only when we actually need to defer chunks.
+            let mut deferred: Vec<(i32, i32)> = Vec::new();
+            while idx < to_send.len() {
+                if stream_started.elapsed() >= CHUNK_TIME_BUDGET {
+                    deferred.extend_from_slice(&to_send[idx..]);
+                    break;
+                }
+                if sent_bulk >= available_chunk_slots {
+                    deferred.extend_from_slice(&to_send[idx..]);
+                    break;
+                }
+                let (cx, cz) = to_send[idx];
+                // Fast path: already populated - skip ensure_populated overhead.
+                let populated = self.world.is_chunk_populated(cx, cz)
+                    || self.world.ensure_populated_after_poll(cx, cz);
+                if !populated {
+                    deferred.push((cx, cz));
+                    idx += 1;
+                    continue;
+                }
+                let Some(data) = self.world.try_chunk_data(cx, cz) else {
+                    deferred.push((cx, cz));
+                    idx += 1;
+                    continue;
+                };
+                self.send_mcpe_one(addr, packets::full_chunk_data(cx, cz, &data));
+                sent_bulk += 1;
+                idx += 1;
+            }
+            if !deferred.is_empty() {
+                self.requeue_chunks_back(addr, &deferred);
+            }
+
+            // Fast path for already-cached chunk payloads: when the normal
+            // budgeted pass left room, keep sending ready chunks without
+            // triggering expensive generation/population work.
+            let mut extra_slots = available_chunk_slots.saturating_sub(sent_bulk);
+            while extra_slots > 0 && stream_started.elapsed() < CHUNK_TIME_BUDGET {
+                let want = extra_slots.min(32);
+                let mut extra = Vec::new();
+                if let Some(p) = self.players.get_mut(&addr) {
+                    if p.is_logged_in() {
+                        extra = p.next_chunks(want);
+                    }
+                }
+                if extra.is_empty() {
+                    break;
+                }
+                let mut extra_deferred: Vec<(i32, i32)> = Vec::new();
+                let mut progress = false;
+                for (cx, cz) in extra {
+                    if extra_slots == 0 || stream_started.elapsed() >= CHUNK_TIME_BUDGET {
+                        extra_deferred.push((cx, cz));
+                        continue;
+                    }
+                    if !self.world.is_chunk_populated(cx, cz) {
+                        extra_deferred.push((cx, cz));
+                        continue;
+                    }
+                    let Some(data) = self.world.try_cached_chunk_data(cx, cz) else {
+                        // Warm the async serialization path, but don't block on it.
+                        self.world.prefetch_chunk_data(cx, cz);
+                        extra_deferred.push((cx, cz));
+                        continue;
+                    };
+                    self.send_mcpe_one(addr, packets::full_chunk_data(cx, cz, &data));
+                    extra_slots -= 1;
+                    progress = true;
+                }
+                if !extra_deferred.is_empty() {
+                    self.requeue_chunks_back(addr, &extra_deferred);
+                }
+                if !progress {
+                    break;
+                }
+            }
+
+            let should_spawn = self
+                .players
+                .get(&addr)
+                .map(|p| p.can_spawn(spawn_radius))
+                .unwrap_or(false);
+            if should_spawn {
+                self.spawn_player(addr);
+            }
+        }
+
+        // LiteCore-style dirty resend: mark chunk as unsent so normal
+        // stream_chunks re-sends it through the usual budget/backpressure path.
+        let dirty = self.world.take_dirty_chunks();
+        if !dirty.is_empty() {
+            let has_logged_in = addrs
+                .iter()
+                .any(|addr| self.players.get(addr).is_some_and(|p| p.is_logged_in()));
+            if has_logged_in {
+                for &(cx, cz) in &dirty {
+                    self.world.prefetch_chunk_data(cx, cz);
+                }
+                for &addr in &addrs {
+                    let Some(p) = self.players.get_mut(&addr) else {
+                        continue;
+                    };
+                    if !p.is_logged_in() {
+                        continue;
+                    }
+                    for &(cx, cz) in &dirty {
+                        p.request_chunk_resend(cx, cz);
+                    }
+                }
+            }
+        }
+
+        // PERF: return the scratch buffer for reuse next tick.
+        self.scratch_addrs = addrs;
+    }
+
+    /// Requeue chunks in original order at the front and clear their
+    /// `sent_chunks` marks, so a later `stream_chunks` re-sends them.
+    /// Nothing is dropped.
+
+    fn requeue_chunks_front(&mut self, addr: SocketAddr, chunks: &[(i32, i32)]) {
+        if let Some(p) = self.players.get_mut(&addr) {
+            p.requeue_chunks_front(chunks);
+        }
+    }
+
+    fn requeue_chunks_back(&mut self, addr: SocketAddr, chunks: &[(i32, i32)]) {
+        if let Some(p) = self.players.get_mut(&addr) {
+            p.requeue_chunks_back(chunks);
+        }
+    }
+}

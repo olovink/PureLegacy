@@ -1,0 +1,69 @@
+{
+    "name": "rootiteam/pancake",
+    "description": "A server software for Minecraft: Pocket Edition written in PHP",
+    "type": "project",
+    "version": "0.6.5",
+    "require": {
+      "php": "^8.3",
+      "php-64bit": "*",
+      "ext-chunkutils2": "^0.3.1",
+      "ext-crypto": "^0.3.1",
+      "ext-ctype": "*",
+      "ext-curl": "*",
+      "ext-date": "*",
+      "ext-gmp": "*",
+      "ext-hash": "*",
+      "ext-igbinary": "^3.0.1",
+      "ext-json": "*",
+      "ext-leveldb": "^0.2.1 || ^0.3.0",
+      "ext-mbstring": "*",
+      "ext-morton": "^0.1.0",
+      "ext-openssl": "*",
+      "ext-pcre": "*",
+      "ext-phar": "*",
+      "ext-pmmpthread": "^6.0.1",
+      "ext-reflection": "*",
+      "ext-simplexml": "*",
+      "ext-sockets": "*",
+      "ext-spl": "*",
+      "ext-yaml": ">=2.0.0",
+      "ext-zip": "*",
+      "ext-zlib": ">=1.2.11",
+      "fgrosse/phpasn1": "~2.5.0",
+      "adhocore/json-comment": "~1.2.0",
+      "composer-runtime-api": "^2.0",
+      "rootiteam/raklib-ipc": "^1.0.0",
+      "rootiteam/uuid": "^1.0.0",
+      "rootiteam/snooze": "^0.4.2",
+      "rootiteam/nbt": "dev-stable",
+      "pocketmine/math": "^0.2.0",
+      "pocketmine/color": "^0.3.1",
+      "pocketmine/errorhandler": "^0.6.0",
+      "pocketmine/log": "^0.4.0",
+      "pocketmine/binaryutils": "^0.1.9",
+      "pocketmine/callback-validator": "^1.0.2",
+      "symfony/filesystem": "~6.2.0"
+    },
+    "autoload": {
+      "psr-4": {
+        "pocketmine\\": "src/pocketmine/",
+        "raklib\\": "src/raklib/"
+      },
+      "files": [
+        "src/pocketmine/GlobalConstants.php"
+      ]
+    },
+    "config": {
+      "platform": {
+        "php": "8.3.0"
+      },
+      "sort-packages": true
+    },
+    "scripts": {
+      "make-server": [
+        "@composer install --no-dev --classmap-authoritative --ignore-platform-reqs",
+        "@php -dphar.readonly=0 build/server-phar.php"
+      ]
+    }
+  }
+  

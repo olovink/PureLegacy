@@ -1,0 +1,6123 @@
+//! Concrete legacy block classes and their PMMP 1.1.x properties.
+//! Generated from the project registry; each protocol ID has a distinct type.
+
+use super::{
+    ids, BlockClass, BlockInfo, BlockMaterial, BlockTool, DropRule, DEFAULT_FRICTION_FACTOR,
+    ITEM_CLAY_BALL, ITEM_COAL, ITEM_COBBLESTONE, ITEM_DIAMOND, ITEM_DIRT, ITEM_EMERALD,
+    ITEM_FLOWER_POT, ITEM_FURNACE, ITEM_GLOWSTONE_DUST, ITEM_LAPIS_DYE, ITEM_LOG, ITEM_MELON_SLICE,
+    ITEM_QUARTZ, ITEM_REDSTONE_DUST, ITEM_REDSTONE_TORCH, ITEM_SAPLING, ITEM_SNOWBALL,
+    ITEM_SUGAR_CANE, LOW_TWO_METADATA_BITS_MASK, MAX_GLOWSTONE_DUST_DROPS, MAX_MELON_SLICE_DROPS,
+    MAX_REDSTONE_DROPS, MIN_GLOWSTONE_DUST_DROPS, MIN_MELON_SLICE_DROPS, MIN_REDSTONE_DROPS,
+    OAK_LEAF_APPLE_DROP_CHANCE,
+};
+
+macro_rules! define_block_class {
+    ($class:ident, $properties:expr) => {
+        define_block_class!($class, $properties, DropRule::SelfDrop, 0, &[]);
+    };
+    ($class:ident, $properties:expr, $drop_rule:expr) => {
+        define_block_class!($class, $properties, $drop_rule, 0, &[]);
+    };
+    ($class:ident, $properties:expr, $drop_rule:expr, $meta_mask:expr, $meta_names:expr) => {
+        #[derive(Clone, Copy, Debug, Default)]
+        pub struct $class;
+
+        impl $class {
+            pub const PROPERTIES: BlockInfo = $properties;
+            pub const DROP_RULE: DropRule = $drop_rule;
+            pub const META_MASK: u8 = $meta_mask;
+            pub const META_NAMES: &'static [(u8, &'static str)] = $meta_names;
+
+            pub fn properties(&self) -> BlockInfo {
+                Self::PROPERTIES
+            }
+
+            pub fn properties_for_meta(&self, meta: u8) -> BlockInfo {
+                <Self as BlockClass>::properties_for_meta(self, meta)
+            }
+
+            pub fn id(&self) -> u8 {
+                Self::PROPERTIES.id
+            }
+
+            pub fn name(&self) -> &'static str {
+                Self::PROPERTIES.name
+            }
+
+            pub fn name_for_meta(&self, meta: u8) -> &'static str {
+                <Self as BlockClass>::name_for_meta(self, meta)
+            }
+
+            pub fn hardness(&self) -> f32 {
+                Self::PROPERTIES.hardness
+            }
+
+            pub fn blast_resistance(&self) -> f32 {
+                Self::PROPERTIES.blast_resistance
+            }
+
+            pub fn is_diggable(&self) -> bool {
+                Self::PROPERTIES.diggable
+            }
+
+            pub fn is_breakable(&self) -> bool {
+                <Self as BlockClass>::is_breakable(self)
+            }
+
+            pub fn can_be_broken_with(&self, item: &protocol::types::Item) -> bool {
+                <Self as BlockClass>::can_be_broken_with(self, item)
+            }
+
+            pub fn can_be_broken_with_meta(&self, meta: u8, item: &protocol::types::Item) -> bool {
+                <Self as BlockClass>::can_be_broken_with_meta(self, meta, item)
+            }
+
+            pub fn can_harvest_with(&self, item: &protocol::types::Item) -> bool {
+                <Self as BlockClass>::can_harvest_with(self, item)
+            }
+
+            pub fn can_harvest_with_meta(&self, meta: u8, item: &protocol::types::Item) -> bool {
+                <Self as BlockClass>::can_harvest_with_meta(self, meta, item)
+            }
+
+            pub fn break_time(&self, item: &protocol::types::Item) -> f32 {
+                <Self as BlockClass>::break_time(self, item)
+            }
+
+            pub fn break_time_for_meta(&self, meta: u8, item: &protocol::types::Item) -> f32 {
+                <Self as BlockClass>::break_time_for_meta(self, meta, item)
+            }
+
+            pub fn break_time_ticks(&self, item: &protocol::types::Item) -> u32 {
+                <Self as BlockClass>::break_time_ticks(self, item)
+            }
+
+            pub fn break_time_ticks_for_meta(&self, meta: u8, item: &protocol::types::Item) -> u32 {
+                <Self as BlockClass>::break_time_ticks_for_meta(self, meta, item)
+            }
+
+            pub fn is_air(&self) -> bool {
+                Self::PROPERTIES.is_air()
+            }
+
+            pub fn is_replaceable(&self) -> bool {
+                Self::PROPERTIES.is_replaceable()
+            }
+
+            pub fn can_be_placed(&self) -> bool {
+                Self::PROPERTIES.can_be_placed()
+            }
+
+            pub fn is_solid(&self) -> bool {
+                Self::PROPERTIES.solid
+            }
+
+            pub fn is_transparent(&self) -> bool {
+                Self::PROPERTIES.transparent
+            }
+
+            pub fn light_level(&self) -> u8 {
+                Self::PROPERTIES.light_level
+            }
+
+            pub fn light_filter(&self) -> u8 {
+                Self::PROPERTIES.light_filter
+            }
+
+            pub fn material(&self) -> BlockMaterial {
+                Self::PROPERTIES.material
+            }
+
+            pub fn tool_type(&self) -> BlockTool {
+                Self::PROPERTIES.tool_type
+            }
+
+            pub fn material_speed(&self, item_id: i32) -> f32 {
+                Self::PROPERTIES.material_speed(item_id)
+            }
+
+            pub fn friction_factor(&self) -> f32 {
+                Self::PROPERTIES.friction_factor
+            }
+
+            pub fn ticks_randomly(&self) -> bool {
+                Self::PROPERTIES.ticks_randomly
+            }
+
+            pub fn drops(&self, meta: u8) -> Vec<protocol::types::Item> {
+                <Self as BlockClass>::drops(self, meta)
+            }
+
+            pub fn drops_with_tool(
+                &self,
+                meta: u8,
+                tool: &protocol::types::Item,
+            ) -> Vec<protocol::types::Item> {
+                <Self as BlockClass>::drops_with_tool(self, meta, tool)
+            }
+        }
+
+        impl BlockClass for $class {
+            fn properties(&self) -> BlockInfo {
+                Self::PROPERTIES
+            }
+
+            fn name_for_meta(&self, meta: u8) -> &'static str {
+                let variant = meta & Self::META_MASK;
+                Self::META_NAMES
+                    .iter()
+                    .find(|(metadata, _)| *metadata == variant)
+                    .map(|(_, name)| *name)
+                    .unwrap_or(Self::PROPERTIES.name)
+            }
+
+            fn drops(&self, meta: u8) -> Vec<protocol::types::Item> {
+                super::apply_drop_rule(Self::DROP_RULE, Self::PROPERTIES, meta)
+            }
+
+            fn drops_with_tool(
+                &self,
+                meta: u8,
+                tool: &protocol::types::Item,
+            ) -> Vec<protocol::types::Item> {
+                super::apply_drop_rule_with_tool(Self::DROP_RULE, Self::PROPERTIES, meta, tool)
+            }
+        }
+    };
+}
+
+define_block_class!(
+    Air,
+    BlockInfo::new(
+        ids::BLOCK_ID_AIR,
+        "air",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    Stone,
+    BlockInfo::new(
+        ids::BLOCK_ID_STONE,
+        "stone",
+        1.5,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_COBBLESTONE,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    Grass,
+    BlockInfo::new(
+        ids::BLOCK_ID_GRASS,
+        "grass",
+        0.6,
+        0.6,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_DIRT,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    Dirt,
+    BlockInfo::new(
+        ids::BLOCK_ID_DIRT,
+        "dirt",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Cobblestone,
+    BlockInfo::new(
+        ids::BLOCK_ID_COBBLESTONE,
+        "cobblestone",
+        2.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Planks,
+    BlockInfo::new(
+        ids::BLOCK_ID_PLANKS,
+        "planks",
+        2.0,
+        3.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    7,
+    &[
+        (0, "oak_planks"),
+        (1, "spruce_planks"),
+        (2, "birch_planks"),
+        (3, "jungle_planks"),
+        (4, "acacia_planks"),
+        (5, "dark_oak_planks")
+    ]
+);
+define_block_class!(
+    Sapling,
+    BlockInfo::new(
+        ids::BLOCK_ID_SAPLING,
+        "sapling",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    7,
+    &[
+        (0, "oak_sapling"),
+        (1, "spruce_sapling"),
+        (2, "birch_sapling"),
+        (3, "jungle_sapling"),
+        (4, "acacia_sapling"),
+        (5, "dark_oak_sapling")
+    ]
+);
+define_block_class!(
+    Bedrock,
+    BlockInfo::new(
+        ids::BLOCK_ID_BEDROCK,
+        "bedrock",
+        -1.0,
+        3600000.0,
+        false,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    FlowingWater,
+    BlockInfo::new(
+        ids::BLOCK_ID_FLOWING_WATER,
+        "flowing_water",
+        100.0,
+        100.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        0,
+        2,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Water,
+    BlockInfo::new(
+        ids::BLOCK_ID_WATER,
+        "water",
+        100.0,
+        100.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        0,
+        2,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    FlowingLava,
+    BlockInfo::new(
+        ids::BLOCK_ID_FLOWING_LAVA,
+        "flowing_lava",
+        100.0,
+        100.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Lava,
+    BlockInfo::new(
+        ids::BLOCK_ID_LAVA,
+        "lava",
+        100.0,
+        100.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Sand,
+    BlockInfo::new(
+        ids::BLOCK_ID_SAND,
+        "sand",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    1,
+    &[(0, "sand"), (1, "red_sand")]
+);
+define_block_class!(
+    Gravel,
+    BlockInfo::new(
+        ids::BLOCK_ID_GRAVEL,
+        "gravel",
+        0.6,
+        0.6,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    GoldOre,
+    BlockInfo::new(
+        ids::BLOCK_ID_GOLD_ORE,
+        "gold_ore",
+        3.0,
+        3.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    IronOre,
+    BlockInfo::new(
+        ids::BLOCK_ID_IRON_ORE,
+        "iron_ore",
+        3.0,
+        3.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 274, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    CoalOre,
+    BlockInfo::new(
+        ids::BLOCK_ID_COAL_ORE,
+        "coal_ore",
+        3.0,
+        3.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_COAL,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    Log,
+    BlockInfo::new(
+        ids::BLOCK_ID_LOG,
+        "log",
+        2.0,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::PreserveMetadata {
+        item_id: ITEM_LOG,
+        metadata_mask: LOW_TWO_METADATA_BITS_MASK,
+        count: 1
+    },
+    3,
+    &[
+        (0, "oak_log"),
+        (1, "spruce_log"),
+        (2, "birch_log"),
+        (3, "jungle_log")
+    ]
+);
+define_block_class!(
+    Leaves,
+    BlockInfo::new(
+        ids::BLOCK_ID_LEAVES,
+        "leaves",
+        0.2,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        1,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Leaves {
+        sapling_item_id: ITEM_SAPLING,
+        sapling_meta_offset: 0,
+        apple_drop_chance: Some(OAK_LEAF_APPLE_DROP_CHANCE)
+    },
+    3,
+    &[
+        (0, "oak_leaves"),
+        (1, "spruce_leaves"),
+        (2, "birch_leaves"),
+        (3, "jungle_leaves")
+    ]
+);
+define_block_class!(
+    Sponge,
+    BlockInfo::new(
+        ids::BLOCK_ID_SPONGE,
+        "sponge",
+        0.6,
+        0.6,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Glass,
+    BlockInfo::new(
+        ids::BLOCK_ID_GLASS,
+        "glass",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    LapisOre,
+    BlockInfo::new(
+        ids::BLOCK_ID_LAPIS_ORE,
+        "lapis_ore",
+        3.0,
+        3.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 274, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_LAPIS_DYE,
+        damage: 4,
+        count: 1
+    }
+);
+define_block_class!(
+    LapisBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_LAPIS_BLOCK,
+        "lapis_block",
+        3.0,
+        3.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 274, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Dispenser,
+    BlockInfo::new(
+        ids::BLOCK_ID_DISPENSER,
+        "dispenser",
+        3.5,
+        3.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Sandstone,
+    BlockInfo::new(
+        ids::BLOCK_ID_SANDSTONE,
+        "sandstone",
+        0.8,
+        0.8,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Noteblock,
+    BlockInfo::new(
+        ids::BLOCK_ID_NOTEBLOCK,
+        "noteblock",
+        0.8,
+        0.8,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Bed,
+    BlockInfo::new(
+        ids::BLOCK_ID_BED,
+        "bed",
+        0.2,
+        0.2,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    GoldenRail,
+    BlockInfo::new(
+        ids::BLOCK_ID_GOLDEN_RAIL,
+        "golden_rail",
+        0.7,
+        0.7,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DetectorRail,
+    BlockInfo::new(
+        ids::BLOCK_ID_DETECTOR_RAIL,
+        "detector_rail",
+        0.7,
+        0.7,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    StickyPiston,
+    BlockInfo::new(
+        ids::BLOCK_ID_STICKY_PISTON,
+        "sticky_piston",
+        0.5,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Web,
+    BlockInfo::new(
+        ids::BLOCK_ID_WEB,
+        "web",
+        4.0,
+        4.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Web,
+        BlockTool::Sword,
+        &[267, 268, 272, 276, 283, 359],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Tallgrass,
+    BlockInfo::new(
+        ids::BLOCK_ID_TALLGRASS,
+        "tallgrass",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    3,
+    &[(0, "dead_shrub"), (1, "grass"), (2, "fern")]
+);
+define_block_class!(
+    Deadbush,
+    BlockInfo::new(
+        ids::BLOCK_ID_DEADBUSH,
+        "deadbush",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Piston,
+    BlockInfo::new(
+        ids::BLOCK_ID_PISTON,
+        "piston",
+        0.5,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PistonHead,
+    BlockInfo::new(
+        ids::BLOCK_ID_PISTON_HEAD,
+        "piston_head",
+        0.5,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    Wool,
+    BlockInfo::new(
+        ids::BLOCK_ID_WOOL,
+        "wool",
+        0.8,
+        0.8,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wool,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    15,
+    &[
+        (0, "white_wool"),
+        (1, "orange_wool"),
+        (2, "magenta_wool"),
+        (3, "light_blue_wool"),
+        (4, "yellow_wool"),
+        (5, "lime_wool"),
+        (6, "pink_wool"),
+        (7, "gray_wool"),
+        (8, "light_gray_wool"),
+        (9, "cyan_wool"),
+        (10, "purple_wool"),
+        (11, "blue_wool"),
+        (12, "brown_wool"),
+        (13, "green_wool"),
+        (14, "red_wool"),
+        (15, "black_wool")
+    ]
+);
+define_block_class!(
+    PistonExtension,
+    BlockInfo::new(
+        ids::BLOCK_ID_PISTON_EXTENSION,
+        "piston_extension",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    YellowFlower,
+    BlockInfo::new(
+        ids::BLOCK_ID_YELLOW_FLOWER,
+        "yellow_flower",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedFlower,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_FLOWER,
+        "red_flower",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    7,
+    &[
+        (0, "poppy"),
+        (1, "blue_orchid"),
+        (2, "allium"),
+        (3, "azure_bluet"),
+        (4, "red_tulip"),
+        (5, "orange_tulip"),
+        (6, "white_tulip"),
+        (7, "pink_tulip"),
+        (8, "oxeye_daisy")
+    ]
+);
+define_block_class!(
+    BrownMushroom,
+    BlockInfo::new(
+        ids::BLOCK_ID_BROWN_MUSHROOM,
+        "brown_mushroom",
+        0.0,
+        0.0,
+        true,
+        false,
+        false,
+        true,
+        true,
+        1,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedMushroom,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_MUSHROOM,
+        "red_mushroom",
+        0.0,
+        0.0,
+        true,
+        false,
+        false,
+        true,
+        true,
+        0,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    GoldBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_GOLD_BLOCK,
+        "gold_block",
+        3.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    IronBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_IRON_BLOCK,
+        "iron_block",
+        5.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 274, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DoubleStoneSlab,
+    BlockInfo::new(
+        ids::BLOCK_ID_DOUBLE_STONE_SLAB,
+        "double_stone_slab",
+        0.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    7,
+    &[
+        (0, "double_stone_slab"),
+        (1, "double_sandstone_slab"),
+        (2, "double_wooden_slab"),
+        (3, "double_cobblestone_slab"),
+        (4, "double_brick_slab"),
+        (5, "double_stone_brick_slab"),
+        (6, "double_nether_brick_slab"),
+        (7, "double_quartz_slab")
+    ]
+);
+define_block_class!(
+    StoneSlab,
+    BlockInfo::new(
+        ids::BLOCK_ID_STONE_SLAB,
+        "stone_slab",
+        2.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    7,
+    &[
+        (0, "stone_slab"),
+        (1, "sandstone_slab"),
+        (2, "wooden_slab"),
+        (3, "cobblestone_slab"),
+        (4, "brick_slab"),
+        (5, "stone_brick_slab"),
+        (6, "nether_brick_slab"),
+        (7, "quartz_slab")
+    ]
+);
+define_block_class!(
+    BrickBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_BRICK_BLOCK,
+        "brick_block",
+        2.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Tnt,
+    BlockInfo::new(
+        ids::BLOCK_ID_TNT,
+        "tnt",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Bookshelf,
+    BlockInfo::new(
+        ids::BLOCK_ID_BOOKSHELF,
+        "bookshelf",
+        1.5,
+        1.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    MossyCobblestone,
+    BlockInfo::new(
+        ids::BLOCK_ID_MOSSY_COBBLESTONE,
+        "mossy_cobblestone",
+        2.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Obsidian,
+    BlockInfo::new(
+        ids::BLOCK_ID_OBSIDIAN,
+        "obsidian",
+        50.0,
+        1200.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Torch,
+    BlockInfo::new(
+        ids::BLOCK_ID_TORCH,
+        "torch",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        14,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Fire,
+    BlockInfo::new(
+        ids::BLOCK_ID_FIRE,
+        "fire",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        15,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    MobSpawner,
+    BlockInfo::new(
+        ids::BLOCK_ID_MOB_SPAWNER,
+        "mob_spawner",
+        5.0,
+        5.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    OakStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_OAK_STAIRS,
+        "oak_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Chest,
+    BlockInfo::new(
+        ids::BLOCK_ID_CHEST,
+        "chest",
+        2.5,
+        2.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedstoneWire,
+    BlockInfo::new(
+        ids::BLOCK_ID_REDSTONE_WIRE,
+        "redstone_wire",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DiamondOre,
+    BlockInfo::new(
+        ids::BLOCK_ID_DIAMOND_ORE,
+        "diamond_ore",
+        3.0,
+        3.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_DIAMOND,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    DiamondBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_DIAMOND_BLOCK,
+        "diamond_block",
+        5.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    CraftingTable,
+    BlockInfo::new(
+        ids::BLOCK_ID_CRAFTING_TABLE,
+        "crafting_table",
+        2.5,
+        2.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Wheat,
+    BlockInfo::new(
+        ids::BLOCK_ID_WHEAT,
+        "wheat",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Farmland,
+    BlockInfo::new(
+        ids::BLOCK_ID_FARMLAND,
+        "farmland",
+        0.6,
+        0.6,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_DIRT,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    Furnace,
+    BlockInfo::new(
+        ids::BLOCK_ID_FURNACE,
+        "furnace",
+        3.5,
+        3.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        13,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    LitFurnace,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIT_FURNACE,
+        "lit_furnace",
+        3.5,
+        3.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        13,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_FURNACE,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    StandingSign,
+    BlockInfo::new(
+        ids::BLOCK_ID_STANDING_SIGN,
+        "standing_sign",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    WoodenDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_WOODEN_DOOR,
+        "wooden_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Ladder,
+    BlockInfo::new(
+        ids::BLOCK_ID_LADDER,
+        "ladder",
+        0.4,
+        0.4,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Rail,
+    BlockInfo::new(
+        ids::BLOCK_ID_RAIL,
+        "rail",
+        0.7,
+        0.7,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    StoneStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_STONE_STAIRS,
+        "stone_stairs",
+        2.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    WallSign,
+    BlockInfo::new(
+        ids::BLOCK_ID_WALL_SIGN,
+        "wall_sign",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Lever,
+    BlockInfo::new(
+        ids::BLOCK_ID_LEVER,
+        "lever",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    StonePressurePlate,
+    BlockInfo::new(
+        ids::BLOCK_ID_STONE_PRESSURE_PLATE,
+        "stone_pressure_plate",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    IronDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_IRON_DOOR,
+        "iron_door",
+        5.0,
+        5.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    WoodenPressurePlate,
+    BlockInfo::new(
+        ids::BLOCK_ID_WOODEN_PRESSURE_PLATE,
+        "wooden_pressure_plate",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedstoneOre,
+    BlockInfo::new(
+        ids::BLOCK_ID_REDSTONE_ORE,
+        "redstone_ore",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::RandomCount {
+        item_id: ITEM_REDSTONE_DUST,
+        damage: 0,
+        min_count: MIN_REDSTONE_DROPS,
+        max_count: MAX_REDSTONE_DROPS
+    }
+);
+define_block_class!(
+    LitRedstoneOre,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIT_REDSTONE_ORE,
+        "lit_redstone_ore",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        9,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::RandomCount {
+        item_id: ITEM_REDSTONE_DUST,
+        damage: 0,
+        min_count: MIN_REDSTONE_DROPS,
+        max_count: MAX_REDSTONE_DROPS
+    }
+);
+define_block_class!(
+    UnlitRedstoneTorch,
+    BlockInfo::new(
+        ids::BLOCK_ID_UNLIT_REDSTONE_TORCH,
+        "unlit_redstone_torch",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        7,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_REDSTONE_TORCH,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    RedstoneTorch,
+    BlockInfo::new(
+        ids::BLOCK_ID_REDSTONE_TORCH,
+        "redstone_torch",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        7,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    StoneButton,
+    BlockInfo::new(
+        ids::BLOCK_ID_STONE_BUTTON,
+        "stone_button",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    SnowLayer,
+    BlockInfo::new(
+        ids::BLOCK_ID_SNOW_LAYER,
+        "snow_layer",
+        0.2,
+        0.1,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Dirt,
+        BlockTool::Shovel,
+        &[256, 269, 273, 277, 284],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_SNOWBALL,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    Ice,
+    BlockInfo::new(
+        ids::BLOCK_ID_ICE,
+        "ice",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    Snow,
+    BlockInfo::new(
+        ids::BLOCK_ID_SNOW,
+        "snow",
+        0.2,
+        0.2,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::Shovel,
+        &[256, 269, 273, 277, 284],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_SNOWBALL,
+        damage: 0,
+        count: 4
+    }
+);
+define_block_class!(
+    Cactus,
+    BlockInfo::new(
+        ids::BLOCK_ID_CACTUS,
+        "cactus",
+        0.4,
+        0.4,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Clay,
+    BlockInfo::new(
+        ids::BLOCK_ID_CLAY,
+        "clay",
+        0.6,
+        0.6,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_CLAY_BALL,
+        damage: 0,
+        count: 4
+    }
+);
+define_block_class!(
+    Reeds,
+    BlockInfo::new(
+        ids::BLOCK_ID_REEDS,
+        "reeds",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_SUGAR_CANE,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    Jukebox,
+    BlockInfo::new(
+        ids::BLOCK_ID_JUKEBOX,
+        "jukebox",
+        2.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Fence,
+    BlockInfo::new(
+        ids::BLOCK_ID_FENCE,
+        "fence",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Pumpkin,
+    BlockInfo::new(
+        ids::BLOCK_ID_PUMPKIN,
+        "pumpkin",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Netherrack,
+    BlockInfo::new(
+        ids::BLOCK_ID_NETHERRACK,
+        "netherrack",
+        0.4,
+        0.4,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    SoulSand,
+    BlockInfo::new(
+        ids::BLOCK_ID_SOUL_SAND,
+        "soul_sand",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Glowstone,
+    BlockInfo::new(
+        ids::BLOCK_ID_GLOWSTONE,
+        "glowstone",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::RandomCount {
+        item_id: ITEM_GLOWSTONE_DUST,
+        damage: 0,
+        min_count: MIN_GLOWSTONE_DUST_DROPS,
+        max_count: MAX_GLOWSTONE_DUST_DROPS
+    }
+);
+define_block_class!(
+    Portal,
+    BlockInfo::new(
+        ids::BLOCK_ID_PORTAL,
+        "portal",
+        -1.0,
+        -1.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        11,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    LitPumpkin,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIT_PUMPKIN,
+        "lit_pumpkin",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        15,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Cake,
+    BlockInfo::new(
+        ids::BLOCK_ID_CAKE,
+        "cake",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    UnpoweredRepeater,
+    BlockInfo::new(
+        ids::BLOCK_ID_UNPOWERED_REPEATER,
+        "unpowered_repeater",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PoweredRepeater,
+    BlockInfo::new(
+        ids::BLOCK_ID_POWERED_REPEATER,
+        "powered_repeater",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    StainedGlass,
+    BlockInfo::new(
+        ids::BLOCK_ID_STAINED_GLASS,
+        "stained_glass",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    15,
+    &[
+        (0, "white_stained_glass"),
+        (1, "orange_stained_glass"),
+        (2, "magenta_stained_glass"),
+        (3, "light_blue_stained_glass"),
+        (4, "yellow_stained_glass"),
+        (5, "lime_stained_glass"),
+        (6, "pink_stained_glass"),
+        (7, "gray_stained_glass"),
+        (8, "light_gray_stained_glass"),
+        (9, "cyan_stained_glass"),
+        (10, "purple_stained_glass"),
+        (11, "blue_stained_glass"),
+        (12, "brown_stained_glass"),
+        (13, "green_stained_glass"),
+        (14, "red_stained_glass"),
+        (15, "black_stained_glass")
+    ]
+);
+define_block_class!(
+    Trapdoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_TRAPDOOR,
+        "trapdoor",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    MonsterEgg,
+    BlockInfo::new(
+        ids::BLOCK_ID_MONSTER_EGG,
+        "monster_egg",
+        0.75,
+        0.75,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Stonebrick,
+    BlockInfo::new(
+        ids::BLOCK_ID_STONEBRICK,
+        "stonebrick",
+        1.5,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BrownMushroomBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_BROWN_MUSHROOM_BLOCK,
+        "brown_mushroom_block",
+        0.0,
+        0.2,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedMushroomBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_MUSHROOM_BLOCK,
+        "red_mushroom_block",
+        0.0,
+        0.2,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    IronBars,
+    BlockInfo::new(
+        ids::BLOCK_ID_IRON_BARS,
+        "iron_bars",
+        5.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    GlassPane,
+    BlockInfo::new(
+        ids::BLOCK_ID_GLASS_PANE,
+        "glass_pane",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    MelonBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_MELON_BLOCK,
+        "melon_block",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::RandomCount {
+        item_id: ITEM_MELON_SLICE,
+        damage: 0,
+        min_count: MIN_MELON_SLICE_DROPS,
+        max_count: MAX_MELON_SLICE_DROPS
+    }
+);
+define_block_class!(
+    PumpkinStem,
+    BlockInfo::new(
+        ids::BLOCK_ID_PUMPKIN_STEM,
+        "pumpkin_stem",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    MelonStem,
+    BlockInfo::new(
+        ids::BLOCK_ID_MELON_STEM,
+        "melon_stem",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Vine,
+    BlockInfo::new(
+        ids::BLOCK_ID_VINE,
+        "vine",
+        0.2,
+        0.2,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    FenceGate,
+    BlockInfo::new(
+        ids::BLOCK_ID_FENCE_GATE,
+        "fence_gate",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BrickStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_BRICK_STAIRS,
+        "brick_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    StoneBrickStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_STONE_BRICK_STAIRS,
+        "stone_brick_stairs",
+        1.5,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Mycelium,
+    BlockInfo::new(
+        ids::BLOCK_ID_MYCELIUM,
+        "mycelium",
+        0.6,
+        0.6,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Waterlily,
+    BlockInfo::new(
+        ids::BLOCK_ID_WATERLILY,
+        "waterlily",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    NetherBrick,
+    BlockInfo::new(
+        ids::BLOCK_ID_NETHER_BRICK,
+        "nether_brick",
+        2.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    NetherBrickFence,
+    BlockInfo::new(
+        ids::BLOCK_ID_NETHER_BRICK_FENCE,
+        "nether_brick_fence",
+        2.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    NetherBrickStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_NETHER_BRICK_STAIRS,
+        "nether_brick_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    NetherWart,
+    BlockInfo::new(
+        ids::BLOCK_ID_NETHER_WART,
+        "nether_wart",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    EnchantingTable,
+    BlockInfo::new(
+        ids::BLOCK_ID_ENCHANTING_TABLE,
+        "enchanting_table",
+        5.0,
+        1200.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BrewingStand,
+    BlockInfo::new(
+        ids::BLOCK_ID_BREWING_STAND,
+        "brewing_stand",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        1,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Cauldron,
+    BlockInfo::new(
+        ids::BLOCK_ID_CAULDRON,
+        "cauldron",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    EndPortal,
+    BlockInfo::new(
+        ids::BLOCK_ID_END_PORTAL,
+        "end_portal",
+        -1.0,
+        3600000.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        15,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    EndPortalFrame,
+    BlockInfo::new(
+        ids::BLOCK_ID_END_PORTAL_FRAME,
+        "end_portal_frame",
+        -1.0,
+        3600000.0,
+        false,
+        false,
+        true,
+        false,
+        true,
+        1,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    EndStone,
+    BlockInfo::new(
+        ids::BLOCK_ID_END_STONE,
+        "end_stone",
+        3.0,
+        9.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DragonEgg,
+    BlockInfo::new(
+        ids::BLOCK_ID_DRAGON_EGG,
+        "dragon_egg",
+        3.0,
+        9.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedstoneLamp,
+    BlockInfo::new(
+        ids::BLOCK_ID_REDSTONE_LAMP,
+        "redstone_lamp",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    LitRedstoneLamp,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIT_REDSTONE_LAMP,
+        "lit_redstone_lamp",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DoubleWoodenSlab,
+    BlockInfo::new(
+        ids::BLOCK_ID_DOUBLE_WOODEN_SLAB,
+        "double_wooden_slab",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    7,
+    &[
+        (0, "double_oak_slab"),
+        (1, "double_spruce_slab"),
+        (2, "double_birch_slab"),
+        (3, "double_jungle_slab"),
+        (4, "double_acacia_slab"),
+        (5, "double_dark_oak_slab")
+    ]
+);
+define_block_class!(
+    WoodenSlab,
+    BlockInfo::new(
+        ids::BLOCK_ID_WOODEN_SLAB,
+        "wooden_slab",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    7,
+    &[
+        (0, "oak_slab"),
+        (1, "spruce_slab"),
+        (2, "birch_slab"),
+        (3, "jungle_slab"),
+        (4, "acacia_slab"),
+        (5, "dark_oak_slab")
+    ]
+);
+define_block_class!(
+    Cocoa,
+    BlockInfo::new(
+        ids::BLOCK_ID_COCOA,
+        "cocoa",
+        0.2,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    SandstoneStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_SANDSTONE_STAIRS,
+        "sandstone_stairs",
+        0.8,
+        0.8,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    EmeraldOre,
+    BlockInfo::new(
+        ids::BLOCK_ID_EMERALD_ORE,
+        "emerald_ore",
+        3.0,
+        3.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_EMERALD,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    EnderChest,
+    BlockInfo::new(
+        ids::BLOCK_ID_ENDER_CHEST,
+        "ender_chest",
+        22.5,
+        600.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    TripwireHook,
+    BlockInfo::new(
+        ids::BLOCK_ID_TRIPWIRE_HOOK,
+        "tripwire_hook",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Tripwire,
+    BlockInfo::new(
+        ids::BLOCK_ID_TRIPWIRE,
+        "tripwire",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    EmeraldBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_EMERALD_BLOCK,
+        "emerald_block",
+        5.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    SpruceStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_SPRUCE_STAIRS,
+        "spruce_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BirchStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_BIRCH_STAIRS,
+        "birch_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    JungleStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_JUNGLE_STAIRS,
+        "jungle_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    CommandBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_COMMAND_BLOCK,
+        "command_block",
+        -1.0,
+        3600000.0,
+        false,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Beacon,
+    BlockInfo::new(
+        ids::BLOCK_ID_BEACON,
+        "beacon",
+        3.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    CobblestoneWall,
+    BlockInfo::new(
+        ids::BLOCK_ID_COBBLESTONE_WALL,
+        "cobblestone_wall",
+        2.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    FlowerPot,
+    BlockInfo::new(
+        ids::BLOCK_ID_FLOWER_POT,
+        "flower_pot",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_FLOWER_POT,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    Carrots,
+    BlockInfo::new(
+        ids::BLOCK_ID_CARROTS,
+        "carrots",
+        0.0,
+        0.0,
+        true,
+        false,
+        false,
+        true,
+        true,
+        0,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Potatoes,
+    BlockInfo::new(
+        ids::BLOCK_ID_POTATOES,
+        "potatoes",
+        0.0,
+        0.0,
+        true,
+        false,
+        false,
+        true,
+        true,
+        0,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    WoodenButton,
+    BlockInfo::new(
+        ids::BLOCK_ID_WOODEN_BUTTON,
+        "wooden_button",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Skull,
+    BlockInfo::new(
+        ids::BLOCK_ID_SKULL,
+        "skull",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Anvil,
+    BlockInfo::new(
+        ids::BLOCK_ID_ANVIL,
+        "anvil",
+        5.0,
+        1200.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    TrappedChest,
+    BlockInfo::new(
+        ids::BLOCK_ID_TRAPPED_CHEST,
+        "trapped_chest",
+        2.5,
+        2.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    LightWeightedPressurePlate,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIGHT_WEIGHTED_PRESSURE_PLATE,
+        "light_weighted_pressure_plate",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    HeavyWeightedPressurePlate,
+    BlockInfo::new(
+        ids::BLOCK_ID_HEAVY_WEIGHTED_PRESSURE_PLATE,
+        "heavy_weighted_pressure_plate",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    UnpoweredComparator,
+    BlockInfo::new(
+        ids::BLOCK_ID_UNPOWERED_COMPARATOR,
+        "unpowered_comparator",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PoweredComparator,
+    BlockInfo::new(
+        ids::BLOCK_ID_POWERED_COMPARATOR,
+        "powered_comparator",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DaylightDetector,
+    BlockInfo::new(
+        ids::BLOCK_ID_DAYLIGHT_DETECTOR,
+        "daylight_detector",
+        0.2,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedstoneBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_REDSTONE_BLOCK,
+        "redstone_block",
+        5.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    QuartzOre,
+    BlockInfo::new(
+        ids::BLOCK_ID_QUARTZ_ORE,
+        "quartz_ore",
+        3.0,
+        3.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_QUARTZ,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    Hopper,
+    BlockInfo::new(
+        ids::BLOCK_ID_HOPPER,
+        "hopper",
+        3.0,
+        4.8,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    QuartzBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_QUARTZ_BLOCK,
+        "quartz_block",
+        0.8,
+        0.8,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    QuartzStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_QUARTZ_STAIRS,
+        "quartz_stairs",
+        0.8,
+        0.8,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    ActivatorRail,
+    BlockInfo::new(
+        ids::BLOCK_ID_ACTIVATOR_RAIL,
+        "activator_rail",
+        0.7,
+        0.7,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Dropper,
+    BlockInfo::new(
+        ids::BLOCK_ID_DROPPER,
+        "dropper",
+        3.5,
+        3.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    StainedHardenedClay,
+    BlockInfo::new(
+        ids::BLOCK_ID_STAINED_HARDENED_CLAY,
+        "stained_hardened_clay",
+        1.25,
+        4.2,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    15,
+    &[
+        (0, "white_terracotta"),
+        (1, "orange_terracotta"),
+        (2, "magenta_terracotta"),
+        (3, "light_blue_terracotta"),
+        (4, "yellow_terracotta"),
+        (5, "lime_terracotta"),
+        (6, "pink_terracotta"),
+        (7, "gray_terracotta"),
+        (8, "light_gray_terracotta"),
+        (9, "cyan_terracotta"),
+        (10, "purple_terracotta"),
+        (11, "blue_terracotta"),
+        (12, "brown_terracotta"),
+        (13, "green_terracotta"),
+        (14, "red_terracotta"),
+        (15, "black_terracotta")
+    ]
+);
+define_block_class!(
+    StainedGlassPane,
+    BlockInfo::new(
+        ids::BLOCK_ID_STAINED_GLASS_PANE,
+        "stained_glass_pane",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);
+define_block_class!(
+    Leaves2,
+    BlockInfo::new(
+        ids::BLOCK_ID_LEAVES2,
+        "leaves2",
+        0.2,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        1,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Leaves {
+        sapling_item_id: ITEM_SAPLING,
+        sapling_meta_offset: 4,
+        apple_drop_chance: None
+    },
+    1,
+    &[(0, "acacia_leaves"), (1, "dark_oak_leaves")]
+);
+define_block_class!(
+    Log2,
+    BlockInfo::new(
+        ids::BLOCK_ID_LOG2,
+        "log2",
+        2.0,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::PreserveMetadata {
+        item_id: ITEM_LOG,
+        metadata_mask: LOW_TWO_METADATA_BITS_MASK,
+        count: 1
+    },
+    1,
+    &[(0, "acacia_log"), (1, "dark_oak_log")]
+);
+define_block_class!(
+    AcaciaStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_ACACIA_STAIRS,
+        "acacia_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DarkOakStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_DARK_OAK_STAIRS,
+        "dark_oak_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Slime,
+    BlockInfo::new(
+        ids::BLOCK_ID_SLIME,
+        "slime",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Barrier,
+    BlockInfo::new(
+        ids::BLOCK_ID_BARRIER,
+        "barrier",
+        -1.0,
+        0.0,
+        false,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    IronTrapdoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_IRON_TRAPDOOR,
+        "iron_trapdoor",
+        5.0,
+        5.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Prismarine,
+    BlockInfo::new(
+        ids::BLOCK_ID_PRISMARINE,
+        "prismarine",
+        1.5,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    SeaLantern,
+    BlockInfo::new(
+        ids::BLOCK_ID_SEA_LANTERN,
+        "sea_lantern",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    HayBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_HAY_BLOCK,
+        "hay_block",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Carpet,
+    BlockInfo::new(
+        ids::BLOCK_ID_CARPET,
+        "carpet",
+        0.1,
+        0.1,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    15,
+    &[
+        (0, "white_carpet"),
+        (1, "orange_carpet"),
+        (2, "magenta_carpet"),
+        (3, "light_blue_carpet"),
+        (4, "yellow_carpet"),
+        (5, "lime_carpet"),
+        (6, "pink_carpet"),
+        (7, "gray_carpet"),
+        (8, "light_gray_carpet"),
+        (9, "cyan_carpet"),
+        (10, "purple_carpet"),
+        (11, "blue_carpet"),
+        (12, "brown_carpet"),
+        (13, "green_carpet"),
+        (14, "red_carpet"),
+        (15, "black_carpet")
+    ]
+);
+define_block_class!(
+    HardenedClay,
+    BlockInfo::new(
+        ids::BLOCK_ID_HARDENED_CLAY,
+        "hardened_clay",
+        1.25,
+        4.2,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    CoalBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_COAL_BLOCK,
+        "coal_block",
+        5.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PackedIce,
+    BlockInfo::new(
+        ids::BLOCK_ID_PACKED_ICE,
+        "packed_ice",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DoublePlant,
+    BlockInfo::new(
+        ids::BLOCK_ID_DOUBLE_PLANT,
+        "double_plant",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::SelfDrop,
+    7,
+    &[
+        (0, "sunflower"),
+        (1, "lilac"),
+        (2, "double_tallgrass"),
+        (3, "large_fern"),
+        (4, "rose_bush"),
+        (5, "peony")
+    ]
+);
+define_block_class!(
+    StandingBanner,
+    BlockInfo::new(
+        ids::BLOCK_ID_STANDING_BANNER,
+        "standing_banner",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    WallBanner,
+    BlockInfo::new(
+        ids::BLOCK_ID_WALL_BANNER,
+        "wall_banner",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DaylightDetectorInverted,
+    BlockInfo::new(
+        ids::BLOCK_ID_DAYLIGHT_DETECTOR_INVERTED,
+        "daylight_detector_inverted",
+        0.2,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedSandstone,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_SANDSTONE,
+        "red_sandstone",
+        0.8,
+        0.8,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedSandstoneStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_SANDSTONE_STAIRS,
+        "red_sandstone_stairs",
+        0.8,
+        0.8,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DoubleStoneSlab2,
+    BlockInfo::new(
+        ids::BLOCK_ID_DOUBLE_STONE_SLAB2,
+        "double_stone_slab2",
+        2.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    StoneSlab2,
+    BlockInfo::new(
+        ids::BLOCK_ID_STONE_SLAB2,
+        "stone_slab2",
+        2.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    SpruceFenceGate,
+    BlockInfo::new(
+        ids::BLOCK_ID_SPRUCE_FENCE_GATE,
+        "spruce_fence_gate",
+        0.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BirchFenceGate,
+    BlockInfo::new(
+        ids::BLOCK_ID_BIRCH_FENCE_GATE,
+        "birch_fence_gate",
+        0.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    JungleFenceGate,
+    BlockInfo::new(
+        ids::BLOCK_ID_JUNGLE_FENCE_GATE,
+        "jungle_fence_gate",
+        0.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DarkOakFenceGate,
+    BlockInfo::new(
+        ids::BLOCK_ID_DARK_OAK_FENCE_GATE,
+        "dark_oak_fence_gate",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    AcaciaFenceGate,
+    BlockInfo::new(
+        ids::BLOCK_ID_ACACIA_FENCE_GATE,
+        "acacia_fence_gate",
+        0.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    SpruceFence,
+    BlockInfo::new(
+        ids::BLOCK_ID_SPRUCE_FENCE,
+        "spruce_fence",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BirchFence,
+    BlockInfo::new(
+        ids::BLOCK_ID_BIRCH_FENCE,
+        "birch_fence",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    JungleFence,
+    BlockInfo::new(
+        ids::BLOCK_ID_JUNGLE_FENCE,
+        "jungle_fence",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DarkOakFence,
+    BlockInfo::new(
+        ids::BLOCK_ID_DARK_OAK_FENCE,
+        "dark_oak_fence",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    AcaciaFence,
+    BlockInfo::new(
+        ids::BLOCK_ID_ACACIA_FENCE,
+        "acacia_fence",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    SpruceDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_SPRUCE_DOOR,
+        "spruce_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BirchDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_BIRCH_DOOR,
+        "birch_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    JungleDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_JUNGLE_DOOR,
+        "jungle_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    AcaciaDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_ACACIA_DOOR,
+        "acacia_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    DarkOakDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_DARK_OAK_DOOR,
+        "dark_oak_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    EndRod,
+    BlockInfo::new(
+        ids::BLOCK_ID_END_ROD,
+        "end_rod",
+        0.0,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        14,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    ChorusPlant,
+    BlockInfo::new(
+        ids::BLOCK_ID_CHORUS_PLANT,
+        "chorus_plant",
+        0.4,
+        0.4,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    ChorusFlower,
+    BlockInfo::new(
+        ids::BLOCK_ID_CHORUS_FLOWER,
+        "chorus_flower",
+        0.4,
+        0.4,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PurpurBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_PURPUR_BLOCK,
+        "purpur_block",
+        1.5,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PurpurPillar,
+    BlockInfo::new(
+        ids::BLOCK_ID_PURPUR_PILLAR,
+        "purpur_pillar",
+        1.5,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PurpurStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_PURPUR_STAIRS,
+        "purpur_stairs",
+        2.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PurpurDoubleSlab,
+    BlockInfo::new(
+        ids::BLOCK_ID_PURPUR_DOUBLE_SLAB,
+        "purpur_double_slab",
+        2.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PurpurSlab,
+    BlockInfo::new(
+        ids::BLOCK_ID_PURPUR_SLAB,
+        "purpur_slab",
+        2.0,
+        6.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    EndBricks,
+    BlockInfo::new(
+        ids::BLOCK_ID_END_BRICKS,
+        "end_bricks",
+        0.8,
+        0.8,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Beetroots,
+    BlockInfo::new(
+        ids::BLOCK_ID_BEETROOTS,
+        "beetroots",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    GrassPath,
+    BlockInfo::new(
+        ids::BLOCK_ID_GRASS_PATH,
+        "grass_path",
+        0.6,
+        0.65,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::Fixed {
+        item_id: ITEM_DIRT,
+        damage: 0,
+        count: 1
+    }
+);
+define_block_class!(
+    EndGateway,
+    BlockInfo::new(
+        ids::BLOCK_ID_END_GATEWAY,
+        "end_gateway",
+        -1.0,
+        3600000.0,
+        false,
+        false,
+        false,
+        true,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RepeatingCommandBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_REPEATING_COMMAND_BLOCK,
+        "repeating_command_block",
+        -1.0,
+        3600000.0,
+        false,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    ChainCommandBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_CHAIN_COMMAND_BLOCK,
+        "chain_command_block",
+        -1.0,
+        3600000.0,
+        false,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    FrostedIce,
+    BlockInfo::new(
+        ids::BLOCK_ID_FROSTED_ICE,
+        "frosted_ice",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        2,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Magma,
+    BlockInfo::new(
+        ids::BLOCK_ID_MAGMA,
+        "magma",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    NetherWartBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_NETHER_WART_BLOCK,
+        "nether_wart_block",
+        1.0,
+        1.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedNetherBrick,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_NETHER_BRICK,
+        "red_nether_brick",
+        2.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BoneBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_BONE_BLOCK,
+        "bone_block",
+        2.0,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    StructureVoid,
+    BlockInfo::new(
+        ids::BLOCK_ID_STRUCTURE_VOID,
+        "structure_void",
+        0.0,
+        0.0,
+        true,
+        false,
+        false,
+        true,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Observer,
+    BlockInfo::new(
+        ids::BLOCK_ID_OBSERVER,
+        "observer",
+        3.5,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    WhiteShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_WHITE_SHULKER_BOX,
+        "white_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    OrangeShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_ORANGE_SHULKER_BOX,
+        "orange_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    MagentaShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_MAGENTA_SHULKER_BOX,
+        "magenta_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    LightBlueShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIGHT_BLUE_SHULKER_BOX,
+        "light_blue_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    YellowShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_YELLOW_SHULKER_BOX,
+        "yellow_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    LimeShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIME_SHULKER_BOX,
+        "lime_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PinkShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_PINK_SHULKER_BOX,
+        "pink_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    GrayShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_GRAY_SHULKER_BOX,
+        "gray_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    LightGrayShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIGHT_GRAY_SHULKER_BOX,
+        "light_gray_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    CyanShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_CYAN_SHULKER_BOX,
+        "cyan_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PurpleShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_PURPLE_SHULKER_BOX,
+        "purple_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BlueShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_BLUE_SHULKER_BOX,
+        "blue_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BrownShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_BROWN_SHULKER_BOX,
+        "brown_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    GreenShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_GREEN_SHULKER_BOX,
+        "green_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_SHULKER_BOX,
+        "red_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BlackShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_BLACK_SHULKER_BOX,
+        "black_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    WhiteGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_WHITE_GLAZED_TERRACOTTA,
+        "white_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    OrangeGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_ORANGE_GLAZED_TERRACOTTA,
+        "orange_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    MagentaGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_MAGENTA_GLAZED_TERRACOTTA,
+        "magenta_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    LightBlueGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIGHT_BLUE_GLAZED_TERRACOTTA,
+        "light_blue_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    YellowGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_YELLOW_GLAZED_TERRACOTTA,
+        "yellow_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    LimeGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIME_GLAZED_TERRACOTTA,
+        "lime_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PinkGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_PINK_GLAZED_TERRACOTTA,
+        "pink_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    GrayGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_GRAY_GLAZED_TERRACOTTA,
+        "gray_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    LightGrayGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIGHT_GRAY_GLAZED_TERRACOTTA,
+        "light_gray_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    CyanGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_CYAN_GLAZED_TERRACOTTA,
+        "cyan_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    PurpleGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_PURPLE_GLAZED_TERRACOTTA,
+        "purple_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BlueGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_BLUE_GLAZED_TERRACOTTA,
+        "blue_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BrownGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_BROWN_GLAZED_TERRACOTTA,
+        "brown_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    GreenGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_GREEN_GLAZED_TERRACOTTA,
+        "green_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    RedGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_GLAZED_TERRACOTTA,
+        "red_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    BlackGlazedTerracotta,
+    BlockInfo::new(
+        ids::BLOCK_ID_BLACK_GLAZED_TERRACOTTA,
+        "black_glazed_terracotta",
+        1.4,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    Concrete,
+    BlockInfo::new(
+        ids::BLOCK_ID_CONCRETE,
+        "concrete",
+        1.8,
+        1.8,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[257, 270, 274, 278, 285],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    ConcretePowder,
+    BlockInfo::new(
+        ids::BLOCK_ID_CONCRETE_POWDER,
+        "concrete_powder",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+define_block_class!(
+    UnknownBlock253,
+    BlockInfo::unknown(ids::BLOCK_ID_UNKNOWN_253),
+    DropRule::None
+);
+define_block_class!(
+    UnknownBlock254,
+    BlockInfo::unknown(ids::BLOCK_ID_UNKNOWN_254),
+    DropRule::None
+);
+define_block_class!(
+    StructureBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_STRUCTURE_BLOCK,
+        "structure_block",
+        -1.0,
+        3600000.0,
+        false,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);
+
+macro_rules! define_block_registry {
+    ($($class:ident),+ $(,)?) => {
+        pub static BLOCK_CLASSES: [&'static dyn BlockClass; 256] = [$( &$class ),+];
+        pub static BLOCK_INFO: [BlockInfo; 256] = [$($class::PROPERTIES),+];
+    };
+}
+
+define_block_registry!(
+    Air,
+    Stone,
+    Grass,
+    Dirt,
+    Cobblestone,
+    Planks,
+    Sapling,
+    Bedrock,
+    FlowingWater,
+    Water,
+    FlowingLava,
+    Lava,
+    Sand,
+    Gravel,
+    GoldOre,
+    IronOre,
+    CoalOre,
+    Log,
+    Leaves,
+    Sponge,
+    Glass,
+    LapisOre,
+    LapisBlock,
+    Dispenser,
+    Sandstone,
+    Noteblock,
+    Bed,
+    GoldenRail,
+    DetectorRail,
+    StickyPiston,
+    Web,
+    Tallgrass,
+    Deadbush,
+    Piston,
+    PistonHead,
+    Wool,
+    PistonExtension,
+    YellowFlower,
+    RedFlower,
+    BrownMushroom,
+    RedMushroom,
+    GoldBlock,
+    IronBlock,
+    DoubleStoneSlab,
+    StoneSlab,
+    BrickBlock,
+    Tnt,
+    Bookshelf,
+    MossyCobblestone,
+    Obsidian,
+    Torch,
+    Fire,
+    MobSpawner,
+    OakStairs,
+    Chest,
+    RedstoneWire,
+    DiamondOre,
+    DiamondBlock,
+    CraftingTable,
+    Wheat,
+    Farmland,
+    Furnace,
+    LitFurnace,
+    StandingSign,
+    WoodenDoor,
+    Ladder,
+    Rail,
+    StoneStairs,
+    WallSign,
+    Lever,
+    StonePressurePlate,
+    IronDoor,
+    WoodenPressurePlate,
+    RedstoneOre,
+    LitRedstoneOre,
+    UnlitRedstoneTorch,
+    RedstoneTorch,
+    StoneButton,
+    SnowLayer,
+    Ice,
+    Snow,
+    Cactus,
+    Clay,
+    Reeds,
+    Jukebox,
+    Fence,
+    Pumpkin,
+    Netherrack,
+    SoulSand,
+    Glowstone,
+    Portal,
+    LitPumpkin,
+    Cake,
+    UnpoweredRepeater,
+    PoweredRepeater,
+    StainedGlass,
+    Trapdoor,
+    MonsterEgg,
+    Stonebrick,
+    BrownMushroomBlock,
+    RedMushroomBlock,
+    IronBars,
+    GlassPane,
+    MelonBlock,
+    PumpkinStem,
+    MelonStem,
+    Vine,
+    FenceGate,
+    BrickStairs,
+    StoneBrickStairs,
+    Mycelium,
+    Waterlily,
+    NetherBrick,
+    NetherBrickFence,
+    NetherBrickStairs,
+    NetherWart,
+    EnchantingTable,
+    BrewingStand,
+    Cauldron,
+    EndPortal,
+    EndPortalFrame,
+    EndStone,
+    DragonEgg,
+    RedstoneLamp,
+    LitRedstoneLamp,
+    DoubleWoodenSlab,
+    WoodenSlab,
+    Cocoa,
+    SandstoneStairs,
+    EmeraldOre,
+    EnderChest,
+    TripwireHook,
+    Tripwire,
+    EmeraldBlock,
+    SpruceStairs,
+    BirchStairs,
+    JungleStairs,
+    CommandBlock,
+    Beacon,
+    CobblestoneWall,
+    FlowerPot,
+    Carrots,
+    Potatoes,
+    WoodenButton,
+    Skull,
+    Anvil,
+    TrappedChest,
+    LightWeightedPressurePlate,
+    HeavyWeightedPressurePlate,
+    UnpoweredComparator,
+    PoweredComparator,
+    DaylightDetector,
+    RedstoneBlock,
+    QuartzOre,
+    Hopper,
+    QuartzBlock,
+    QuartzStairs,
+    ActivatorRail,
+    Dropper,
+    StainedHardenedClay,
+    StainedGlassPane,
+    Leaves2,
+    Log2,
+    AcaciaStairs,
+    DarkOakStairs,
+    Slime,
+    Barrier,
+    IronTrapdoor,
+    Prismarine,
+    SeaLantern,
+    HayBlock,
+    Carpet,
+    HardenedClay,
+    CoalBlock,
+    PackedIce,
+    DoublePlant,
+    StandingBanner,
+    WallBanner,
+    DaylightDetectorInverted,
+    RedSandstone,
+    RedSandstoneStairs,
+    DoubleStoneSlab2,
+    StoneSlab2,
+    SpruceFenceGate,
+    BirchFenceGate,
+    JungleFenceGate,
+    DarkOakFenceGate,
+    AcaciaFenceGate,
+    SpruceFence,
+    BirchFence,
+    JungleFence,
+    DarkOakFence,
+    AcaciaFence,
+    SpruceDoor,
+    BirchDoor,
+    JungleDoor,
+    AcaciaDoor,
+    DarkOakDoor,
+    GrassPath,
+    ChorusPlant,
+    ChorusFlower,
+    PurpurBlock,
+    PurpurPillar,
+    PurpurStairs,
+    PurpurDoubleSlab,
+    PurpurSlab,
+    EndBricks,
+    Beetroots,
+    EndRod,
+    EndGateway,
+    RepeatingCommandBlock,
+    ChainCommandBlock,
+    FrostedIce,
+    Magma,
+    NetherWartBlock,
+    RedNetherBrick,
+    BoneBlock,
+    StructureVoid,
+    Observer,
+    WhiteShulkerBox,
+    OrangeShulkerBox,
+    MagentaShulkerBox,
+    LightBlueShulkerBox,
+    YellowShulkerBox,
+    LimeShulkerBox,
+    PinkShulkerBox,
+    GrayShulkerBox,
+    LightGrayShulkerBox,
+    CyanShulkerBox,
+    PurpleShulkerBox,
+    BlueShulkerBox,
+    BrownShulkerBox,
+    GreenShulkerBox,
+    RedShulkerBox,
+    BlackShulkerBox,
+    WhiteGlazedTerracotta,
+    OrangeGlazedTerracotta,
+    MagentaGlazedTerracotta,
+    LightBlueGlazedTerracotta,
+    YellowGlazedTerracotta,
+    LimeGlazedTerracotta,
+    PinkGlazedTerracotta,
+    GrayGlazedTerracotta,
+    LightGrayGlazedTerracotta,
+    CyanGlazedTerracotta,
+    PurpleGlazedTerracotta,
+    BlueGlazedTerracotta,
+    BrownGlazedTerracotta,
+    GreenGlazedTerracotta,
+    RedGlazedTerracotta,
+    BlackGlazedTerracotta,
+    Concrete,
+    ConcretePowder,
+    UnknownBlock253,
+    UnknownBlock254,
+    StructureBlock,
+);

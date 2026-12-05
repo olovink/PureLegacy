@@ -1,0 +1,84 @@
+<?php
+
+/*
+ *
+ *                            __  __ _
+ *     /\                    |  \/  (_)
+ *    /  \   __ _ _   _  __ _| \  / |_ _ __   ___
+ *   / /\ \ / _` | | | |/ _` | |\/| | | '_ \ / _ \
+ *  / ____ \ (_| | |_| | (_| | |  | | | | | |  __/
+ * /_/    \_\__, |\__,_|\__,_|_|  |_|_|_| |_|\___|
+ *             | |
+ *             |_|
+ *
+ * This program is private software. No license required.
+ * Publication of this program is forbidden and will be punished.
+ *
+ * @author GreenWix Project
+ * @link https://www.greenwix.fun
+ *
+ *
+*/
+
+declare(strict_types=1);
+
+namespace pocketmine\network\bedrock\adapter\v419\protocol;
+
+#include <rules/DataPacket.h>
+
+
+use function count;
+
+class ResourcePacksInfoPacket extends \pocketmine\network\bedrock\protocol\ResourcePacksInfoPacket{
+
+	public function decodePayload(){
+		$this->mustAccept = $this->getBool();
+		$this->hasScripts = $this->getBool();
+		$behaviorPackCount = $this->getLShort();
+		while($behaviorPackCount-- > 0){
+			$this->getString();
+			$this->getString();
+			$this->getLLong();
+			$this->getString();
+			$this->getString();
+			$this->getString();
+			$this->getBool();
+		}
+
+		$resourcePackCount = $this->getLShort();
+		while($resourcePackCount-- > 0){
+			$this->getString();
+			$this->getString();
+			$this->getLLong();
+			$this->getString();
+			$this->getString();
+			$this->getString();
+			$this->getBool();
+		}
+	}
+
+	public function encodePayload(){
+		$this->putBool($this->mustAccept);
+		$this->putBool($this->hasScripts);
+		$this->putLShort(count($this->behaviorPackEntries));
+		foreach($this->behaviorPackEntries as $entry){
+			$this->putString($entry->getPackId());
+			$this->putString($entry->getPackVersion());
+			$this->putLLong($entry->getPackSize());
+			$this->putString(""); //TODO: encryption key
+			$this->putString(""); //TODO: subpack name
+			$this->putString(""); //TODO: content identity
+			$this->putBool(false); //TODO: has scripts (?)
+		}
+		$this->putLShort(count($this->resourcePackEntries));
+		foreach($this->resourcePackEntries as $entry){
+			$this->putString($entry->getPackId());
+			$this->putString($entry->getPackVersion());
+			$this->putLLong($entry->getPackSize());
+			$this->putString(""); //TODO: encryption key
+			$this->putString(""); //TODO: subpack name
+			$this->putString(""); //TODO: content identity
+			$this->putBool(false); //TODO: seems useless for resource packs
+		}
+	}
+}

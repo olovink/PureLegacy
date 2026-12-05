@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/protocol",
+    "crates/raknet",
+    "crates/server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+# Быстрая release-сборка: без LTO, больше codegen units.
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+# Быстрая dev-сборка: меньше debug-инфы.
+[profile.dev]
+debug = 1
+incremental = true
+
+# Keep the server hot paths optimized even when launched with plain `cargo run`.
+# This avoids the large world-generation penalty of an unoptimized dev build,
+# while dependencies retain fast incremental debug builds.
+[profile.dev.package.purelegacy-server]
+opt-level = 3

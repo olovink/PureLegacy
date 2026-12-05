@@ -1,0 +1,717 @@
+//! Core server orchestrator: RakNet events, tick loop, outbound batching, and player lifecycle.
+
+use protocol::{batch, ids, packets, Reader};
+use raknet::{RakEvent, RakNet, RELIABILITY_RELIABLE_ORDERED};
+use rand::Rng;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Instant;
+use tracing::{debug, info, warn};
+
+const TICKS_PER_SECOND: i64 = 20;
+/// Length of one Minecraft day in ticks.
+pub(crate) const DAY_LENGTH_TICKS: i32 = 24_000;
+const MOTD_REFRESH_INTERVAL_TICKS: i64 = TICKS_PER_SECOND;
+const STORAGE_METRICS_INTERVAL_TICKS: i64 = TICKS_PER_SECOND * 30;
+const STORAGE_METRICS_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+const MAX_BULK_PACKETS_PER_FLUSH: usize = 64;
+const MAX_OUTBOX_PACKETS: usize = 512;
+const MAX_OUTBOX_BYTES: usize = 4 * 1024 * 1024;
+const OUTBOX_PRESSURE_DISCONNECT_THRESHOLD: u8 = 80;
+const OUTBOX_PRESSURE_CHUNK_DROP_INCREMENT: u8 = 4;
+const OUTBOX_PRESSURE_PACKET_DROP_INCREMENT: u8 = 1;
+
+/// Send the largest prefix that fits the transport, reducing the batch on
+/// failure so one oversized chunk batch cannot permanently block the outbox.
+fn send_bulk_prefix<P: AsRef<[u8]>>(
+    packets: &[P],
+    max_packets: usize,
+    mut send: impl FnMut(&[u8]) -> bool,
+) -> usize {
+    let mut count = packets.len().min(max_packets);
+    while count > 0 {
+        let encoded = batch::encode(&packets[..count]);
+        if send(&encoded) {
+            return count;
+        }
+        if count == 1 {
+            break;
+        }
+        count = count.div_ceil(2);
+    }
+    0
+}
+
+// Admin lists are wired into login; the mutating list APIs are staged for the
+// upcoming /ban, /whitelist and /ops commands.
+#[allow(dead_code)]
+pub mod admin;
+pub mod command;
+pub mod config_file;
+pub mod console;
+pub mod encryption;
+pub mod entity;
+pub mod packet;
+pub mod player;
+pub mod plugin;
+pub mod query;
+pub mod rcon;
+
+use crate::world::World;
+use entity::EntityManager;
+use player::Player;
+pub use player::{AuthTrustMode, Config};
+
+/// Fully decoded command-block edit. Fields are retained verbatim so a future
+/// command-block executor can run/redstone-toggle the block without re-reading
+/// the client packet.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub(crate) struct CommandBlockState {
+    pub is_block: bool,
+    pub position: Option<(i32, i32, i32)>,
+    pub mode: Option<u32>,
+    pub redstone_mode: Option<bool>,
+    pub conditional: Option<bool>,
+    pub minecart_runtime_id: Option<u64>,
+    pub command: String,
+    pub last_output: String,
+    pub name: String,
+    pub track_output: bool,
+}
+
+pub struct Server {
+    pub config: Config,
+    pub(crate) rak: RakNet,
+    pub(crate) world: World,
+    pub(crate) players: HashMap<SocketAddr, Player>,
+    pub(crate) entities: EntityManager,
+    pub(crate) admin: admin::AdminLists,
+    /// Bounded client-supplied block entity NBT, keyed by block position.
+    pub(crate) block_entities: HashMap<(i32, i32, i32), Vec<u8>>,
+    /// Latest command block edit per block position (not persisted yet).
+    pub(crate) command_blocks: HashMap<(i32, i32, i32), CommandBlockState>,
+    /// World time of day in ticks, always normalised to `0..24000`.
+    pub(crate) world_time: i32,
+    /// World difficulty (`0` peaceful .. `3` hard), sent to clients on login.
+    pub(crate) difficulty: u32,
+    pub(crate) tick: i64,
+    pub(crate) started_at: Instant,
+    pub(crate) outbox_dropped: u64,
+    // PERF: reusable scratch buffer for `stream_chunks` to avoid allocating the
+    // player-address list every tick. Not part of any public API.
+    pub(crate) scratch_addrs: Vec<SocketAddr>,
+    /// Optional Bedrock encryption (disabled by default).
+    pub(crate) encryption: Option<encryption::ServerEncryption>,
+    pub(crate) pending_encryptions: HashMap<SocketAddr, encryption::PendingHandshake>,
+    pub(crate) encryptions: HashMap<SocketAddr, encryption::EncryptionSession>,
+    pub(crate) plugins: plugin::PluginManager,
+}
+impl Server {
+    pub fn new(config: Config, rak: RakNet) -> Self {
+        let seed: i64 = config
+            .world_seed
+            .unwrap_or_else(|| rand::thread_rng().gen());
+        let world_name = config.world_name.clone();
+        let world_dir = config
+            .world_directory
+            .clone()
+            .unwrap_or_else(|| world_name.clone());
+        info!(
+            "World '{}' at {} (seed fallback: {})",
+            world_name, world_dir, seed
+        );
+        let world = World::open_named(&world_dir, seed, &world_name, config.gamemode);
+        let mut admin = admin::AdminLists::load(".");
+        admin.set_whitelist_enabled(config.whitelist);
+        let encryption = if config.encryption {
+            Some(encryption::ServerEncryption::new())
+        } else {
+            None
+        };
+        let mut plugins = plugin::PluginManager::new(config.plugins_dir.clone());
+        plugins.load_all();
+        Self {
+            config,
+            rak,
+            world,
+            players: HashMap::new(),
+            entities: EntityManager::new(),
+            admin,
+            block_entities: HashMap::new(),
+            command_blocks: HashMap::new(),
+            world_time: 0,
+            difficulty: 1,
+            tick: 0,
+            started_at: Instant::now(),
+            outbox_dropped: 0,
+            scratch_addrs: Vec::new(),
+            encryption,
+            pending_encryptions: HashMap::new(),
+            encryptions: HashMap::new(),
+            plugins,
+        }
+    }
+    pub fn handle_datagram(&mut self, data: &[u8], addr: SocketAddr) {
+        self.rak.handle_datagram(data, addr);
+    }
+    pub fn rak_drain_events(&mut self) -> Vec<RakEvent> {
+        self.rak.drain_events()
+    }
+    pub fn rak_flush_out(&mut self) -> Vec<(SocketAddr, Arc<[u8]>)> {
+        self.flush_outboxes();
+        self.rak.flush_out()
+    }
+    pub fn rak_tick(&mut self) {
+        let _prof = crate::profiler::scope("server.rak_tick");
+        self.rak.tick();
+    }
+    pub fn motd(&self) -> String {
+        format!(
+            "MCPE;{};{};1.1.0.55;{};{};{};{};Creative;",
+            self.config.motd,
+            ids::CURRENT_PROTOCOL,
+            self.players.values().filter(|p| p.spawned).count(),
+            self.config.max_players,
+            self.rak.server_guid as u64,
+            self.config.name
+        )
+    }
+
+    pub fn handle_rak_event(&mut self, event: RakEvent) {
+        match event {
+            RakEvent::Connected(addr) => debug!(%addr,"raknet connected"),
+            RakEvent::Disconnected(addr) => self.on_disconnect(addr, "disconnected"),
+            RakEvent::Packet(addr, payload) => self.handle_game_packet(addr, &payload),
+        }
+    }
+    pub fn tick(&mut self) {
+        let _prof = crate::profiler::scope("server.tick");
+        self.tick += 1;
+        self.world_time = (self.world_time + 1).rem_euclid(DAY_LENGTH_TICKS);
+        self.stream_chunks();
+        self.tick_entities();
+        self.tick_player_damage();
+        // Keep the bounded write-behind queue moving without ever blocking the
+        // tick on disk I/O. Newly populated/streamed chunks are snapshotted
+        // from the already-built chunk cache.
+        self.world.flush_save();
+        if self.tick % MOTD_REFRESH_INTERVAL_TICKS == 0 {
+            self.rak.set_motd(self.motd());
+        }
+        self.tick_plugins();
+        // Periodic storage metrics (every ~30s).
+        if self.tick % STORAGE_METRICS_INTERVAL_TICKS == 0 {
+            if let Some(metrics) = self.world.storage_metrics() {
+                info!(
+                    "World storage: queued={} written={} failed={} queue_full={} batches={} bytes={} last={:.1}ms",
+                    metrics.queued(),
+                    metrics.written(),
+                    metrics.failed(),
+                    metrics.queue_full(),
+                    metrics.batches(),
+                    metrics.bytes(),
+                    metrics.last_batch_ms(),
+                );
+            }
+            crate::profiler::log_report(STORAGE_METRICS_WINDOW);
+        }
+    }
+
+    fn tick_plugins(&mut self) {
+        let uptime = self.started_at.elapsed().as_secs_f64().max(0.001);
+        let tps = (self.tick as f64 / uptime).min(20.0);
+        let mspt = if self.tick > 0 { 1000.0 / tps.max(0.001) } else { 0.0 };
+
+        let sessions = self.rak.session_stats();
+        let avg_ping_ms = if sessions.is_empty() {
+            0.0
+        } else {
+            sessions.iter().map(|s| s.srtt_ms).sum::<f64>() / sessions.len() as f64
+        };
+
+        let online_players = self.players.values().filter(|p| p.completed_login).count() as u32;
+        let max_players = self.config.max_players;
+
+        {
+            let state = self.plugins.host_state_mut();
+            state.online_players = online_players;
+            state.max_players = max_players;
+            state.avg_ping_ms = avg_ping_ms;
+            state.tps = tps;
+            state.mspt = mspt;
+            state.tick = self.tick as u64;
+        }
+
+        let (tips, popups) = self.plugins.tick();
+        if tips.is_empty() && popups.is_empty() {
+            return;
+        }
+        for msg in tips {
+            let pkt = packets::text_tip(&msg);
+            self.broadcast(&[pkt], None);
+        }
+        for msg in popups {
+            let pkt = packets::text_popup(&msg);
+            self.broadcast(&[pkt], None);
+        }
+    }
+
+    pub(crate) fn flush_outboxes(&mut self) {
+        let _prof = crate::profiler::scope("server.flush_outboxes");
+        let mut overflow_disconnect: Vec<SocketAddr> = Vec::new();
+        {
+            let rak = &mut self.rak;
+            let dropped = &mut self.outbox_dropped;
+            let encryptions = &mut self.encryptions;
+            for (addr, p) in self.players.iter_mut() {
+                if p.outbox.is_empty() {
+                    continue;
+                }
+                let pkts = std::mem::take(&mut p.outbox);
+                p.outbox_bytes = 0;
+                // Keep gameplay/control packets (including block break level
+                // events) ahead of the chunk stream so bulk traffic cannot
+                // starve short visual updates when the RakNet queue is full.
+                let mut critical = Vec::with_capacity(pkts.len());
+                let mut bulk = Vec::new();
+                for pkt in pkts {
+                    if pkt.first().copied() == Some(ids::FULL_CHUNK_DATA) {
+                        bulk.push(pkt);
+                    } else {
+                        critical.push(pkt);
+                    }
+                }
+                let mut requeue: Vec<Arc<[u8]>> = Vec::new();
+                let mut rak_full = false;
+
+                if !critical.is_empty() {
+                    let encoded = batch::encode(&critical);
+                    if tracing::enabled!(tracing::Level::DEBUG) {
+                        let preview_len = encoded.len().min(256);
+                        let mut hex = String::with_capacity(preview_len * 2);
+                        for b in &encoded[..preview_len] {
+                            use std::fmt::Write as _;
+                            let _ = write!(&mut hex, "{:02x}", b);
+                        }
+                        tracing::debug!(%addr, payload_len=encoded.len(), first_byte=encoded.first().copied().unwrap_or(0), preview_len, preview_hex=%hex, packets=critical.len(), "flush outbox critical");
+                    }
+                    let ok = if let Some(session) = encryptions.get_mut(addr) {
+                        let encrypted = session.encrypt(&encoded);
+                        rak.send(addr, &encrypted, RELIABILITY_RELIABLE_ORDERED)
+                    } else {
+                        rak.send(addr, &encoded, RELIABILITY_RELIABLE_ORDERED)
+                    };
+                    if !ok {
+                        requeue.extend(critical);
+                        rak_full = true;
+                    }
+                }
+                if !bulk.is_empty() {
+                    let sent = if rak_full {
+                        0
+                    } else {
+                        if let Some(session) = encryptions.get_mut(addr) {
+                            send_bulk_prefix(&bulk, MAX_BULK_PACKETS_PER_FLUSH, |packet| {
+                                let encrypted = session.encrypt(packet);
+                                rak.send(addr, &encrypted, RELIABILITY_RELIABLE_ORDERED)
+                            })
+                        } else {
+                            send_bulk_prefix(&bulk, MAX_BULK_PACKETS_PER_FLUSH, |packet| {
+                                rak.send(addr, packet, RELIABILITY_RELIABLE_ORDERED)
+                            })
+                        }
+                    };
+                    requeue.extend(bulk.into_iter().skip(sent));
+                }
+                if !requeue.is_empty() {
+                    // Preserve original ordering: requeued (unsent/remaining) first.
+                    p.outbox_bytes = requeue.iter().map(|packet| packet.len()).sum();
+                    p.outbox = requeue;
+                    if Self::trim_outbox(p, dropped) {
+                        overflow_disconnect.push(*addr);
+                    }
+                } else {
+                    p.outbox_pressure = p.outbox_pressure.saturating_sub(1);
+                }
+            }
+        }
+        for addr in overflow_disconnect {
+            warn!(%addr, "disconnecting slow client: outbox overflow pressure");
+            self.on_disconnect(addr, "outbox overflow");
+        }
+    }
+
+    fn chunk_coord_from_full_chunk_data(pkt: &[u8]) -> Option<(i32, i32)> {
+        if pkt.first().copied() != Some(ids::FULL_CHUNK_DATA) {
+            return None;
+        }
+        let mut r = Reader::new(&pkt[1..]);
+        let cx = r.varint().ok()?;
+        let cz = r.varint().ok()?;
+        Some((cx, cz))
+    }
+
+    /// Bound per-player outbound queue. Non-chunk packets are dropped first.
+    /// FULL_CHUNK_DATA packets are only dropped as a last resort under hard
+    /// pressure; dropped chunks are unmarked so `stream_chunks` can resend them.
+    /// This prevents unbounded memory growth for slow/stalled clients.
+    /// Returns `true` if the client should be disconnected for sustained overflow.
+    fn trim_outbox(player: &mut Player, dropped: &mut u64) -> bool {
+        // A 32-chunk stream can exceed 2 MiB before batch compression.
+        let mut bytes = player.outbox_bytes;
+        if player.outbox.len() <= MAX_OUTBOX_PACKETS && bytes <= MAX_OUTBOX_BYTES {
+            player.outbox_pressure = player.outbox_pressure.saturating_sub(1);
+            return false;
+        }
+
+        let mut dropped_chunks = 0u32;
+        let mut dropped_any = 0u32;
+
+        // Phase 1: drop non-chunk packets from the front (oldest first).
+        // Rebuild once instead of shifting the Vec tail for every removal.
+        let mut original = std::mem::take(&mut player.outbox);
+        let mut retained = Vec::with_capacity(original.len());
+        let mut remaining = original.len();
+        for pkt in original.drain(..) {
+            let is_chunk = pkt.first().copied() == Some(ids::FULL_CHUNK_DATA);
+            let over = remaining > MAX_OUTBOX_PACKETS || bytes > MAX_OUTBOX_BYTES;
+            if over && !is_chunk {
+                bytes = bytes.saturating_sub(pkt.len());
+                *dropped += 1;
+                dropped_any += 1;
+            } else {
+                retained.push(pkt);
+            }
+            remaining -= 1;
+        }
+        player.outbox = retained;
+        player.outbox_bytes = bytes;
+
+        // Phase 2: hard pressure - drop oldest chunk packets, but unmark them so
+        // they can be resent. Requeue at back to avoid hot-loop thrashing.
+        let mut original = std::mem::take(&mut player.outbox);
+        let mut retained = Vec::with_capacity(original.len());
+        let mut remaining = original.len();
+        for pkt in original.drain(..) {
+            let is_chunk = pkt.first().copied() == Some(ids::FULL_CHUNK_DATA);
+            let over = remaining > MAX_OUTBOX_PACKETS || bytes > MAX_OUTBOX_BYTES;
+            if over && is_chunk {
+                let parsed = Self::chunk_coord_from_full_chunk_data(&pkt);
+                if let Some((cx, cz)) = parsed {
+                    if player.unmark_chunk_sent(cx, cz) {
+                        player.chunk_queue.push_back((cx, cz));
+                    }
+                    bytes = bytes.saturating_sub(pkt.len());
+                    *dropped += 1;
+                    dropped_any += 1;
+                    dropped_chunks += 1;
+                } else {
+                    warn!("failed to parse FULL_CHUNK_DATA outbox packet during trim; skipping");
+                    retained.push(pkt);
+                }
+            } else {
+                retained.push(pkt);
+            }
+            remaining -= 1;
+        }
+        player.outbox = retained;
+        player.outbox_bytes = bytes;
+
+        let still_over = player.outbox.len() > MAX_OUTBOX_PACKETS || bytes > MAX_OUTBOX_BYTES;
+        if dropped_any > 0 || still_over {
+            let inc = if dropped_chunks > 0 || still_over {
+                OUTBOX_PRESSURE_CHUNK_DROP_INCREMENT
+            } else {
+                OUTBOX_PRESSURE_PACKET_DROP_INCREMENT
+            };
+            player.outbox_pressure = player.outbox_pressure.saturating_add(inc);
+        } else {
+            player.outbox_pressure = player.outbox_pressure.saturating_sub(1);
+        }
+
+        player.outbox_pressure >= OUTBOX_PRESSURE_DISCONNECT_THRESHOLD
+    }
+
+    fn rak_send(&mut self, addr: &SocketAddr, payload: &[u8], reliability: u8) -> bool {
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            let preview_len = payload.len().min(64);
+            let mut hex = String::with_capacity(preview_len * 2);
+            for b in &payload[..preview_len] {
+                use std::fmt::Write as _;
+                let _ = write!(&mut hex, "{:02x}", b);
+            }
+            tracing::debug!(
+                %addr,
+                payload_len = payload.len(),
+                first_byte = payload.first().copied().unwrap_or(0),
+                encrypted_session = self.encryptions.contains_key(addr),
+                reliability,
+                preview_len,
+                preview_hex = %hex,
+                "outgoing game packet"
+            );
+        }
+        if let Some(session) = self.encryptions.get_mut(addr) {
+            let encrypted = session.encrypt(payload);
+            self.rak.send(addr, &encrypted, reliability)
+        } else {
+            self.rak.send(addr, payload, reliability)
+        }
+    }
+
+    pub(crate) fn send_mcpe(&mut self, addr: SocketAddr, pkts: &[Vec<u8>]) {
+        if pkts.is_empty() {
+            return;
+        }
+        if !self.players.contains_key(&addr) {
+            let b = batch::encode(pkts);
+            self.rak.send(&addr, &b, RELIABILITY_RELIABLE_ORDERED);
+            return;
+        }
+        let shared: Vec<Arc<[u8]>> = pkts
+            .iter()
+            .map(|pkt| Arc::<[u8]>::from(pkt.as_slice()))
+            .collect();
+        self.send_mcpe_shared(addr, &shared);
+    }
+
+    pub(crate) fn send_mcpe_shared(&mut self, addr: SocketAddr, pkts: &[Arc<[u8]>]) {
+        if pkts.is_empty() {
+            return;
+        }
+        if !self.players.contains_key(&addr) {
+            let b = batch::encode(pkts);
+            self.rak.send(&addr, &b, RELIABILITY_RELIABLE_ORDERED);
+            return;
+        }
+        let overflow = if let Some(p) = self.players.get_mut(&addr) {
+            p.outbox_bytes = p
+                .outbox_bytes
+                .saturating_add(pkts.iter().map(|pkt| pkt.len()).sum::<usize>());
+            p.outbox.extend(pkts.iter().cloned());
+            Self::trim_outbox(p, &mut self.outbox_dropped)
+        } else {
+            false
+        };
+        if overflow {
+            warn!(%addr, "disconnecting slow client: outbox overflow pressure");
+            self.on_disconnect(addr, "outbox overflow");
+        }
+    }
+    pub(crate) fn send_mcpe_one(&mut self, addr: SocketAddr, pkt: Vec<u8>) {
+        // This is the hot path for FULL_CHUNK_DATA. Taking ownership here
+        // avoids cloning a large Vec before converting it to the shared outbox
+        // representation.
+        let overflow = if let Some(p) = self.players.get_mut(&addr) {
+            p.outbox_bytes = p.outbox_bytes.saturating_add(pkt.len());
+            p.outbox.push(Arc::<[u8]>::from(pkt));
+            Self::trim_outbox(p, &mut self.outbox_dropped)
+        } else {
+            let batch = batch::encode(&[pkt]);
+            self.rak.send(&addr, &batch, RELIABILITY_RELIABLE_ORDERED);
+            false
+        };
+        if overflow {
+            warn!(%addr, "disconnecting slow client: outbox overflow pressure");
+            self.on_disconnect(addr, "outbox overflow");
+        }
+    }
+
+    pub(crate) fn send_mcpe_shared_one(&mut self, addr: SocketAddr, pkt: Arc<[u8]>) {
+        self.send_mcpe_shared(addr, std::slice::from_ref(&pkt));
+    }
+    pub fn broadcast_particle(
+        &mut self,
+        particle: protocol::particles::Particle,
+        x: f32,
+        y: f32,
+        z: f32,
+    ) {
+        self.broadcast(&[protocol::packets::particle(particle, x, y, z)], None);
+    }
+
+    pub fn broadcast_particle_event(&mut self, event_id: i32, x: f32, y: f32, z: f32, data: i32) {
+        self.broadcast(
+            &[protocol::packets::level_event(event_id, x, y, z, data)],
+            None,
+        );
+    }
+
+    pub(crate) fn broadcast(&mut self, pkts: &[Vec<u8>], except: Option<SocketAddr>) {
+        if pkts.is_empty() {
+            return;
+        }
+        let shared: Vec<Arc<[u8]>> = pkts
+            .iter()
+            .map(|pkt| Arc::<[u8]>::from(pkt.as_slice()))
+            .collect();
+        self.broadcast_shared(&shared, except);
+    }
+
+    pub(crate) fn broadcast_shared(&mut self, shared: &[Arc<[u8]>], except: Option<SocketAddr>) {
+        if shared.is_empty() {
+            return;
+        }
+        let shared_bytes = shared.iter().map(|packet| packet.len()).sum::<usize>();
+        let mut overflow_disconnect: Vec<SocketAddr> = Vec::new();
+        {
+            let dropped = &mut self.outbox_dropped;
+            for (a, p) in self.players.iter_mut() {
+                if Some(*a) != except && p.spawned {
+                    p.outbox_bytes = p.outbox_bytes.saturating_add(shared_bytes);
+                    p.outbox.extend(shared.iter().cloned());
+                    if Self::trim_outbox(p, dropped) {
+                        overflow_disconnect.push(*a);
+                    }
+                }
+            }
+        }
+        for addr in overflow_disconnect {
+            warn!(%addr, "disconnecting slow client: outbox overflow pressure");
+            self.on_disconnect(addr, "outbox overflow");
+        }
+    }
+
+    /// Send block state only to players whose client has the affected chunk.
+    /// Broadcasting block entity NBT globally makes clients process updates
+    /// for chunks they don't have open and can cause unrelated tile entities
+    /// to be recreated when another one changes.
+    pub(crate) fn broadcast_chunk_shared(
+        &mut self,
+        shared: &[Arc<[u8]>],
+        chunk: (i32, i32),
+        except: Option<SocketAddr>,
+    ) {
+        if shared.is_empty() {
+            return;
+        }
+        let shared_bytes = shared.iter().map(|packet| packet.len()).sum::<usize>();
+        let mut overflow_disconnect = Vec::new();
+        {
+            let dropped = &mut self.outbox_dropped;
+            for (addr, player) in self.players.iter_mut() {
+                if Some(*addr) != except && player.spawned && player.sent_chunks.contains(&chunk) {
+                    player.outbox_bytes = player.outbox_bytes.saturating_add(shared_bytes);
+                    player.outbox.extend(shared.iter().cloned());
+                    if Self::trim_outbox(player, dropped) {
+                        overflow_disconnect.push(*addr);
+                    }
+                }
+            }
+        }
+        for addr in overflow_disconnect {
+            warn!(%addr, "disconnecting slow client: outbox overflow pressure");
+            self.on_disconnect(addr, "outbox overflow");
+        }
+    }
+
+    pub(crate) fn broadcast_chunk(
+        &mut self,
+        packets: &[Vec<u8>],
+        chunk: (i32, i32),
+        except: Option<SocketAddr>,
+    ) {
+        let shared: Vec<Arc<[u8]>> = packets
+            .iter()
+            .map(|packet| Arc::<[u8]>::from(packet.as_slice()))
+            .collect();
+        self.broadcast_chunk_shared(&shared, chunk, except);
+    }
+
+    pub(crate) fn on_disconnect(&mut self, addr: SocketAddr, reason: &str) {
+        let Some(player) = self.players.remove(&addr) else {
+            self.pending_encryptions.remove(&addr);
+            self.encryptions.remove(&addr);
+            return;
+        };
+        self.pending_encryptions.remove(&addr);
+        self.encryptions.remove(&addr);
+        self.entities.forget_player(addr);
+        self.rak.remove(&addr);
+        if !player.completed_login {
+            return;
+        }
+        self.world.save_player(&player);
+        info!("{} left the game ({})", player.name, reason);
+        self.broadcast(
+            &[
+                packets::remove_entity(player.entity_id),
+                packets::player_list_remove(&[player.uuid_wire]),
+                packets::text_system(&format!("§e{} left the game", player.name)),
+            ],
+            None,
+        );
+    }
+
+    pub fn shutdown(&mut self, reason: &str) {
+        let addrs: Vec<SocketAddr> = self.players.keys().copied().collect();
+        for addr in addrs {
+            self.send_mcpe_one(addr, packets::disconnect(reason));
+        }
+        self.flush_outboxes();
+        for player in self.players.values() {
+            if player.is_logged_in() {
+                self.world.save_player(player);
+            }
+        }
+        for addr in self.players.keys().copied().collect::<Vec<_>>() {
+            self.rak.disconnect(&addr);
+        }
+        self.players.clear();
+        self.plugins.shutdown();
+        self.world.shutdown_storage();
+    }
+
+    pub fn query_info(&self) -> crate::server::query::QueryInfo {
+        crate::server::query::QueryInfo {
+            hostname: self.config.motd.clone(),
+            gametype: "SMP".to_string(),
+            map: "world".to_string(),
+            num_players: self.players.values().filter(|p| p.completed_login).count(),
+            max_players: self.config.max_players as usize,
+            hostport: self.config.port,
+            hostip: "0.0.0.0".to_string(),
+            version: protocol::ids::MINECRAFT_VERSION_NETWORK.to_string(),
+            server_engine: "PureLegacy".to_string(),
+            whitelist: if self.config.whitelist || self.admin.whitelist_enabled() {
+                "on".to_string()
+            } else {
+                "off".to_string()
+            },
+            plugins: self.plugins.query_plugins_string(),
+            players: self
+                .players
+                .values()
+                .filter(|p| p.completed_login)
+                .map(|p| p.name.clone())
+                .collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod outbox_tests {
+    use super::*;
+
+    #[test]
+    fn rejected_large_chunk_batch_falls_back_to_smaller_prefix() {
+        let packets = vec![vec![1u8; 8]; 8];
+        let mut attempted = Vec::new();
+        let sent = send_bulk_prefix(&packets, 8, |encoded| {
+            let count = batch::decode(encoded).unwrap().len();
+            attempted.push(count);
+            count <= 2
+        });
+        assert_eq!(attempted, [8, 4, 2]);
+        assert_eq!(sent, 2);
+    }
+
+    #[test]
+    fn accepted_chunk_batch_never_exceeds_configured_limit() {
+        let packets = vec![vec![1u8; 8]; 12];
+        let sent = send_bulk_prefix(&packets, 8, |_| true);
+        assert_eq!(sent, 8);
+    }
+}

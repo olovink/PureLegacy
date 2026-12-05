@@ -1,0 +1,286 @@
+use super::*;
+
+pub(super) struct PreparedLoadedWorld {
+    legacy_seed: Option<u32>,
+    populated: std::collections::HashSet<(i32, i32)>,
+    modifications: super::ModIndex,
+    bedrock_chunks: HashMap<(i32, i32), Arc<crate::worldgen::generator::GeneratedChunk>>,
+    populated_bedrock_chunks: std::collections::HashSet<(i32, i32)>,
+    metadata_installed: bool,
+    raw_chunk_count: usize,
+    valid_chunk_count: usize,
+    prepare_time: std::time::Duration,
+}
+
+fn prepare_loaded_world(
+    generator: Arc<dyn crate::worldgen::generator::ChunkGenerator>,
+    loaded: crate::world_storage::LoadedWorldData,
+) -> PreparedLoadedWorld {
+    let started = std::time::Instant::now();
+    let raw_chunk_count = loaded.bedrock_chunks.len();
+    let mut modifications = super::ModIndex::new();
+    for (pos, state) in loaded.modifications {
+        let (x, _, z) = pos;
+        let chunk = (x >> 4, z >> 4);
+        let bucket = modifications
+            .entry(chunk)
+            .or_insert_with(|| Arc::new(ModMap::default()));
+        Arc::make_mut(bucket).insert(pos, state);
+    }
+
+    let chunks = loaded.bedrock_chunks;
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    let mut converted: Vec<((i32, i32), (crate::worldgen::generator::GeneratedChunk, bool))> =
+        Vec::with_capacity(chunks.len());
+
+    if workers <= 1 || chunks.len() < 64 {
+        for chunk in chunks {
+            if let Some(item) = World::stored_chunk_to_generated(generator.as_ref(), chunk) {
+                converted.push(item);
+            }
+        }
+    } else {
+        let chunk_size = chunks.len().div_ceil(workers);
+        let mut it = chunks.into_iter();
+        let mut parts: Vec<Vec<crate::world_storage::RawBedrockChunk>> = Vec::new();
+        while let Some(first) = it.next() {
+            let mut part = Vec::with_capacity(chunk_size);
+            part.push(first);
+            for _ in 1..chunk_size {
+                let Some(v) = it.next() else {
+                    break;
+                };
+                part.push(v);
+            }
+            parts.push(part);
+        }
+
+        let mut out_parts: Vec<
+            Vec<((i32, i32), (crate::worldgen::generator::GeneratedChunk, bool))>,
+        > = Vec::with_capacity(parts.len());
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(parts.len());
+            for part in parts {
+                let gen = Arc::clone(&generator);
+                handles.push(scope.spawn(move || {
+                    let mut local = Vec::with_capacity(part.len());
+                    for chunk in part {
+                        if let Some(item) = World::stored_chunk_to_generated(gen.as_ref(), chunk) {
+                            local.push(item);
+                        }
+                    }
+                    local
+                }));
+            }
+            for handle in handles {
+                if let Ok(local) = handle.join() {
+                    out_parts.push(local);
+                }
+            }
+        });
+        for mut part in out_parts {
+            converted.append(&mut part);
+        }
+    }
+
+    let mut bedrock_chunks = HashMap::with_capacity(converted.len());
+    let mut populated_bedrock_chunks = std::collections::HashSet::with_capacity(converted.len());
+    for (coord, (generated, populated)) in converted {
+        bedrock_chunks.insert(coord, Arc::new(generated));
+        if populated {
+            populated_bedrock_chunks.insert(coord);
+        }
+    }
+    let valid_chunk_count = bedrock_chunks.len();
+    PreparedLoadedWorld {
+        legacy_seed: loaded.legacy_seed,
+        populated: loaded.populated,
+        modifications,
+        bedrock_chunks,
+        populated_bedrock_chunks,
+        metadata_installed: false,
+        raw_chunk_count,
+        valid_chunk_count,
+        prepare_time: started.elapsed(),
+    }
+}
+
+impl World {
+    pub(super) fn apply_loaded_world(&mut self, mut loaded: PreparedLoadedWorld) -> bool {
+        let apply_started = std::time::Instant::now();
+        if let Some(legacy_seed) = loaded.legacy_seed.take() {
+            if self.generator.seed() as u32 != legacy_seed && self.stored_chunks.is_empty() {
+                tracing::warn!(
+                    "Loaded legacy seed {} differs from startup seed {}; keeping startup seed",
+                    legacy_seed,
+                    self.generator.seed()
+                );
+            }
+        }
+
+        // Move loaded metadata into the live world once; expensive per-chunk
+        // installation below is deliberately capped per tick.
+        if !loaded.metadata_installed {
+            let runtime_mods = std::mem::take(&mut self.modifications);
+            self.modifications = std::mem::take(&mut loaded.modifications);
+            for (coord, bucket) in runtime_mods {
+                match self.modifications.entry(coord) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(bucket);
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        Arc::make_mut(entry.get_mut()).extend(bucket.iter().map(|(&k, &v)| (k, v)));
+                    }
+                }
+            }
+            loaded.metadata_installed = true;
+        }
+
+        const LOAD_INSTALL_CHUNKS_PER_TICK: usize = 64;
+        for _ in 0..LOAD_INSTALL_CHUNKS_PER_TICK {
+            let Some(coord) = loaded.bedrock_chunks.keys().next().copied() else {
+                break;
+            };
+            let chunk = loaded
+                .bedrock_chunks
+                .remove(&coord)
+                .expect("key came from map");
+            self.pipeline.mark_generated(coord.0, coord.1);
+            if loaded.populated_bedrock_chunks.remove(&coord) {
+                self.pipeline.mark_populated(coord.0, coord.1);
+            } else {
+                self.pipeline.clear_populated(coord.0, coord.1);
+            }
+            self.stored_chunks.insert(coord, chunk);
+        }
+        for _ in 0..LOAD_INSTALL_CHUNKS_PER_TICK {
+            let Some(coord) = loaded.populated.iter().next().copied() else {
+                break;
+            };
+            loaded.populated.remove(&coord);
+            if !self.stored_chunks.contains_key(&coord) {
+                self.pipeline.mark_generated(coord.0, coord.1);
+                self.pipeline.mark_populated(coord.0, coord.1);
+            }
+        }
+        let complete = loaded.bedrock_chunks.is_empty() && loaded.populated.is_empty();
+        let raw_chunk_count = loaded.raw_chunk_count;
+        let valid_chunk_count = loaded.valid_chunk_count;
+        let prepare_time = loaded.prepare_time;
+        if !complete {
+            self.load_install = Some(loaded);
+            return false;
+        }
+        self.world_loaded = true;
+        tracing::info!(
+            "World background load complete: {} raw / {} valid Bedrock chunks prepared in {:?}, installed in {:?}",
+            raw_chunk_count,
+            valid_chunk_count,
+            prepare_time,
+            apply_started.elapsed()
+        );
+        true
+    }
+
+    pub fn poll_world_load(&mut self) {
+        if let Some(loaded) = self.load_install.take() {
+            if self.apply_loaded_world(loaded) {
+                return;
+            }
+        }
+
+        if let Some(rx) = self.load_prepare_rx.take() {
+            match rx.try_recv() {
+                Ok(loaded) => {
+                    self.load_install = Some(loaded);
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.load_prepare_rx = Some(rx);
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    tracing::error!("World load preparation worker stopped unexpectedly");
+                    self.world_loaded = true;
+                    return;
+                }
+            }
+        }
+
+        let Some(rx) = self.load_rx.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(loaded) => {
+                let generator = Arc::clone(&self.generator);
+                let (tx, prepared_rx) = std::sync::mpsc::channel();
+                self.load_prepare_rx = Some(prepared_rx);
+                std::thread::Builder::new()
+                    .name("world-load-prepare".into())
+                    .spawn(move || {
+                        let _ = tx.send(prepare_loaded_world(generator, loaded));
+                    })
+                    .expect("spawn world load preparation worker");
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.load_rx = Some(rx),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.world_loaded = true,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn wait_for_load(&mut self) {
+        while !self.world_loaded {
+            self.poll_world_load();
+            if !self.world_loaded {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_chunks_are_installed_in_bounded_tick_slices() {
+        let mut world = World::new(1);
+        world.world_loaded = false;
+        let chunk = Arc::new(crate::worldgen::generator::GeneratedChunk {
+            blocks: vec![(0, 0); 256 * 128],
+            biomes: vec![0; 256],
+            heights: vec![0; 256],
+        });
+        let chunks = (0..130)
+            .map(|x| ((x, 0), Arc::clone(&chunk)))
+            .collect::<HashMap<_, _>>();
+        let mut prepared = PreparedLoadedWorld {
+            legacy_seed: None,
+            populated: std::collections::HashSet::new(),
+            modifications: super::ModIndex::new(),
+            bedrock_chunks: chunks,
+            populated_bedrock_chunks: std::collections::HashSet::new(),
+            metadata_installed: false,
+            raw_chunk_count: 130,
+            valid_chunk_count: 130,
+            prepare_time: std::time::Duration::ZERO,
+        };
+
+        assert!(!world.apply_loaded_world(prepared));
+        assert_eq!(world.stored_chunks.len(), 64);
+        assert!(!world.world_loaded);
+
+        prepared = world.load_install.take().unwrap();
+        assert!(!world.apply_loaded_world(prepared));
+        assert_eq!(world.stored_chunks.len(), 128);
+        assert!(!world.world_loaded);
+
+        prepared = world.load_install.take().unwrap();
+        assert!(world.apply_loaded_world(prepared));
+        assert_eq!(world.stored_chunks.len(), 130);
+        assert!(world.world_loaded);
+    }
+}

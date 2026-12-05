@@ -1,0 +1,17 @@
+# PureLegacy settings (pure.yml)
+# This file is the canonical home for PureLegacy-specific settings.
+
+chunk-sending:
+  per-tick: 32
+  spawn-radius: 4
+
+network:
+  encryption: false
+  query: true
+
+server:
+  whitelist: false
+  profile: false
+  max-players: 20
+  gamemode: 1
+  motd: "PureLegacy Server"

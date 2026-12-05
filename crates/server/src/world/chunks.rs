@@ -1,0 +1,490 @@
+use super::*;
+
+const WORKER_RESULTS_PER_POLL: usize = 256;
+const MAX_CHUNK_CACHE_ENTRIES: usize = 128;
+const CHUNK_CACHE_TARGET_PERCENT: usize = 75;
+const MAX_GENERATED_CACHE_ENTRIES: usize = 128;
+use crate::blocks::ids::{METADATA_MASK as BLOCK_METADATA_MASK, WATER};
+const CHUNK_HEIGHTMAP_BYTES: usize = 2 * CHUNK_COLUMN_COUNT;
+const BIOME_BYTES_OFFSET: usize = CHUNK_HEIGHTMAP_BYTES;
+const CHUNK_COLUMN_COUNT: usize = (CHUNK_SIZE as usize) * (CHUNK_SIZE as usize);
+
+impl World {
+    pub fn poll_chunk_generation(&mut self) {
+        self.poll_world_load();
+        let _prof = crate::profiler::scope("world.poll_chunk_generation");
+        for (cx, cz, chunk) in self.chunk_worker.drain_completed(WORKER_RESULTS_PER_POLL) {
+            let key = (cx, cz);
+            self.pending_generation.remove(&key);
+            if self.stored_chunks.contains_key(&key) {
+                continue;
+            }
+            let mut cache = self
+                .generated_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            // Generated chunks are deterministic; if already present, keep it.
+            if cache.len() >= MAX_GENERATED_CACHE_ENTRIES && !cache.contains_key(&key) {
+                // Bound memory hard; deterministic chunks can be regenerated.
+                cache.clear();
+            }
+            cache.entry(key).or_insert(chunk);
+        }
+        self.poll_population();
+        self.poll_chunk_data();
+    }
+
+    pub(super) fn evict_chunk_cache_if_needed(&mut self) {
+        if self.chunk_cache.len() < MAX_CHUNK_CACHE_ENTRIES {
+            return;
+        }
+        self.chunk_cache.retain(|k, _| {
+            self.save_dirty.contains_key(k)
+                || self.save_inflight.contains_key(k)
+                || self.dirty_chunks.contains(k)
+        });
+        if self.chunk_cache.len() < MAX_CHUNK_CACHE_ENTRIES {
+            return;
+        }
+        // Soft fallback: evict arbitrary non-protected entries, keep 75% capacity.
+        let target = MAX_CHUNK_CACHE_ENTRIES * CHUNK_CACHE_TARGET_PERCENT / 100;
+        if self.chunk_cache.len() <= target {
+            return;
+        }
+        let mut remove = Vec::with_capacity(self.chunk_cache.len().saturating_sub(target));
+        for k in self.chunk_cache.keys() {
+            if remove.len() + target >= self.chunk_cache.len() {
+                break;
+            }
+            if self.save_dirty.contains_key(k)
+                || self.save_inflight.contains_key(k)
+                || self.dirty_chunks.contains(k)
+            {
+                continue;
+            }
+            remove.push(*k);
+        }
+        for k in remove {
+            self.chunk_cache.remove(&k);
+            if self.chunk_cache.len() <= target {
+                break;
+            }
+        }
+        if self.chunk_cache.len() >= MAX_CHUNK_CACHE_ENTRIES {
+            self.chunk_cache.clear();
+        }
+    }
+
+    pub(super) fn poll_chunk_data(&mut self) {
+        for (cx, cz, ver, data) in self
+            .chunk_data_worker
+            .drain_completed(WORKER_RESULTS_PER_POLL)
+        {
+            let key = (cx, cz);
+            if self.chunk_data_ver.get(&key).copied().unwrap_or(0) != ver {
+                // Stale serialization result (chunk changed while job in flight).
+                // Always clear pending so a later `try_chunk_data` can re-enqueue
+                // for the current version instead of getting stuck on `pending`.
+                self.pending_chunk_data.remove(&key);
+                continue;
+            }
+            self.pending_chunk_data.remove(&key);
+            if self.chunk_cache.contains_key(&key) {
+                continue;
+            }
+            self.evict_chunk_cache_if_needed();
+            self.chunk_cache.insert(key, data);
+        }
+    }
+
+    pub(super) fn bump_chunk_data_ver(&mut self, key: (i32, i32)) {
+        let v = self.chunk_data_ver.entry(key).or_insert(0);
+        *v = v.wrapping_add(1);
+        self.pending_chunk_data.remove(&key);
+    }
+
+    pub(super) fn invalidate_chunk_light(&mut self, cx: i32, cz: i32) {
+        let key = (clamp_chunk(cx), clamp_chunk(cz));
+        self.chunk_cache.remove(&key);
+        self.bump_chunk_data_ver(key);
+        self.dirty_chunks.insert(key);
+    }
+
+    pub(super) fn try_ready_generated_chunk(
+        &mut self,
+        chunk_x: i32,
+        chunk_z: i32,
+    ) -> Option<Arc<GeneratedChunk>> {
+        let chunk_x = clamp_chunk(chunk_x);
+        let chunk_z = clamp_chunk(chunk_z);
+        let key = (chunk_x, chunk_z);
+        if let Some(chunk) = self.stored_chunks.get(&key) {
+            return Some(Arc::clone(chunk));
+        }
+        {
+            let cache = self
+                .generated_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(chunk) = cache.get(&key) {
+                return Some(Arc::clone(chunk));
+            }
+        }
+        if self.pending_generation.insert(key) && !self.chunk_worker.enqueue(chunk_x, chunk_z) {
+            self.pending_generation.remove(&key);
+        }
+        None
+    }
+
+    pub(super) fn generated_chunk(&self, chunk_x: i32, chunk_z: i32) -> Arc<GeneratedChunk> {
+        // Clamp + poison-tolerant locking: chunk streaming must never panic,
+        // and out-of-range coordinates must never overflow `chunk_x * 16`.
+        let chunk_x = clamp_chunk(chunk_x);
+        let chunk_z = clamp_chunk(chunk_z);
+        let key = (chunk_x, chunk_z);
+        if let Some(chunk) = self.stored_chunks.get(&key) {
+            return Arc::clone(chunk);
+        }
+        {
+            let cache = self
+                .generated_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(chunk) = cache.get(&key) {
+                return Arc::clone(chunk);
+            }
+        }
+        let chunk = Arc::new(self.generator.generate_chunk(chunk_x, chunk_z));
+        // Generation is deterministic, so evicting is always safe. Bound the
+        // cache to keep long exploration sessions from growing without limit.
+        let mut cache = self
+            .generated_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= MAX_GENERATED_CACHE_ENTRIES {
+            let target = MAX_GENERATED_CACHE_ENTRIES * CHUNK_CACHE_TARGET_PERCENT / 100;
+            let mut remove = Vec::with_capacity(cache.len().saturating_sub(target));
+            for k in cache.keys() {
+                if remove.len() + target >= cache.len() {
+                    break;
+                }
+                // Keep chunks that are currently stored/authoritative references.
+                if self.stored_chunks.contains_key(k) {
+                    continue;
+                }
+                remove.push(*k);
+            }
+            for k in remove {
+                cache.remove(&k);
+                if cache.len() <= target {
+                    break;
+                }
+            }
+            if cache.len() >= MAX_GENERATED_CACHE_ENTRIES {
+                cache.clear();
+            }
+        }
+        cache.insert(key, Arc::clone(&chunk));
+        chunk
+    }
+
+    /// Fast check for the stream hot path: chunk is populated and ready for payload.
+    #[inline]
+
+    pub fn is_chunk_populated(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        self.pipeline
+            .is_populated(clamp_chunk(chunk_x), clamp_chunk(chunk_z))
+    }
+
+    /// Drain all background chunk workers (gen/pop/data). Cheap when idle.
+
+    pub fn poll_chunk_workers(&mut self) {
+        self.poll_chunk_generation();
+    }
+
+    /// Run the staged pipeline for one chunk: generate its 3x3 neighbourhood,
+    /// then populate the centre on isolated copies and apply the result.
+    ///
+    /// This mirrors LiteCore's `Level::populateChunk` + `PopulationTask`:
+    /// population is serialised by a bounded queue and 3x3 locks, runs against
+    /// a local neighbourhood, and is only committed if the generation counters
+    /// captured at the start are still current.
+    ///
+    /// Returns `true` when the chunk is populated after this call.
+
+    pub fn prefetch_chunk_data(&mut self, chunk_x: i32, chunk_z: i32) {
+        let chunk_x = clamp_chunk(chunk_x);
+        let chunk_z = clamp_chunk(chunk_z);
+        let key = (chunk_x, chunk_z);
+        if self.chunk_cache.contains_key(&key) || self.pending_chunk_data.contains(&key) {
+            return;
+        }
+        if !self.pipeline.is_populated(chunk_x, chunk_z) {
+            return;
+        }
+        let chunk = if let Some(c) = self.stored_chunks.get(&key) {
+            Arc::clone(c)
+        } else {
+            let cache = self
+                .generated_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match cache.get(&key) {
+                Some(c) => Arc::clone(c),
+                None => return,
+            }
+        };
+        let ver = self.chunk_data_ver.get(&key).copied().unwrap_or(0);
+        let mods = self.collect_chunk_mods(chunk_x, chunk_z);
+        let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
+        let neighbor_payloads = self.neighbor_payloads_for_light(chunk_x, chunk_z);
+        self.pending_chunk_data.insert(key);
+        if !self
+            .chunk_data_worker
+            .enqueue(chunk_x, chunk_z, ver, chunk, mods, neighbors, neighbor_payloads)
+        {
+            self.pending_chunk_data.remove(&key);
+        }
+    }
+
+    /// Return serialized chunk payload only if it is already cached.
+    /// This never enqueues generation/serialization work.
+    pub fn try_cached_chunk_data(&self, chunk_x: i32, chunk_z: i32) -> Option<Arc<[u8]>> {
+        let chunk_x = clamp_chunk(chunk_x);
+        let chunk_z = clamp_chunk(chunk_z);
+        self.chunk_cache.get(&(chunk_x, chunk_z)).cloned()
+    }
+
+    /// Try to get serialized chunk payload. If not cached, enqueue background
+    /// serialization and return None. Caller should retry after polling.
+
+    pub fn try_chunk_data(&mut self, chunk_x: i32, chunk_z: i32) -> Option<Arc<[u8]>> {
+        let _prof = crate::profiler::scope("world.try_chunk_data");
+        let chunk_x = clamp_chunk(chunk_x);
+        let chunk_z = clamp_chunk(chunk_z);
+        let key = (chunk_x, chunk_z);
+
+        if let Some(data) = self.chunk_cache.get(&key) {
+            return Some(Arc::clone(data));
+        }
+        if self.pending_chunk_data.contains(&key) {
+            return None;
+        }
+        let Some(chunk) = self.try_ready_generated_chunk(chunk_x, chunk_z) else {
+            return None;
+        };
+        let ver = self.chunk_data_ver.get(&key).copied().unwrap_or(0);
+        let mods = self.collect_chunk_mods(chunk_x, chunk_z);
+        let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
+        let neighbor_payloads = self.neighbor_payloads_for_light(chunk_x, chunk_z);
+        self.pending_chunk_data.insert(key);
+        if !self
+            .chunk_data_worker
+            .enqueue(chunk_x, chunk_z, ver, chunk, mods, neighbors, neighbor_payloads)
+        {
+            self.pending_chunk_data.remove(&key);
+        }
+        None
+    }
+
+    pub fn chunk_data(&mut self, chunk_x: i32, chunk_z: i32) -> Arc<[u8]> {
+        let _prof = crate::profiler::scope("world.chunk_data");
+        // Clamp so arbitrary/untrusted coordinates can't overflow or blow up
+        // worldgen; the same key is used consistently for cache + output.
+        let chunk_x = clamp_chunk(chunk_x);
+        let chunk_z = clamp_chunk(chunk_z);
+        // NOTE: deliberately does not populate. Population writes into
+        // neighbouring chunks and marks them dirty; doing that here would
+        // mutate `save_dirty` while it is being drained (the save path calls
+        // this method), causing an endless save/populate cascade. Callers that
+        // need features (chunk streaming) call `ensure_populated` first.
+
+        if let Some(data) = self.chunk_cache.get(&(chunk_x, chunk_z)) {
+            return Arc::clone(data);
+        }
+
+        let chunk = self.generated_chunk(chunk_x, chunk_z);
+        let mods = self.collect_chunk_mods(chunk_x, chunk_z);
+        let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
+        let nrefs: [Option<&crate::worldgen::generator::GeneratedChunk>; 4] = [
+            neighbors[0].as_deref(),
+            neighbors[1].as_deref(),
+            neighbors[2].as_deref(),
+            neighbors[3].as_deref(),
+        ];
+        let np = self.neighbor_payloads_for_light(chunk_x, chunk_z);
+        let nprefs: [Option<&[u8]>; 4] = [
+            np[0].as_deref(),
+            np[1].as_deref(),
+            np[2].as_deref(),
+            np[3].as_deref(),
+        ];
+        let data = crate::worldgen::chunk_data_worker::build_chunk_payload_with_neighbors(
+            chunk_x, chunk_z, &chunk, &mods, nrefs, nprefs,
+        );
+        // Bound the rebuildable output cache; generated chunks/modifications
+        // are the source of truth, so clearing is always safe.
+        self.evict_chunk_cache_if_needed();
+        self.chunk_cache
+            .insert((chunk_x, chunk_z), Arc::clone(&data));
+        data
+    }
+
+    fn neighbor_chunks_for_light(&self, cx: i32, cz: i32) -> [Option<Arc<GeneratedChunk>>; 4] {
+        let coords = [
+            (clamp_chunk(cx - 1), clamp_chunk(cz)),
+            (clamp_chunk(cx + 1), clamp_chunk(cz)),
+            (clamp_chunk(cx), clamp_chunk(cz - 1)),
+            (clamp_chunk(cx), clamp_chunk(cz + 1)),
+        ];
+        let mut out: [Option<Arc<GeneratedChunk>>; 4] = [None, None, None, None];
+        let mut need_cache = false;
+        for (i, key) in coords.iter().copied().enumerate() {
+            if let Some(c) = self.stored_chunks.get(&key) {
+                out[i] = Some(Arc::clone(c));
+            } else {
+                need_cache = true;
+            }
+        }
+        if need_cache {
+            let cache = self
+                .generated_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for (i, key) in coords.iter().copied().enumerate() {
+                if out[i].is_none() {
+                    out[i] = cache.get(&key).cloned();
+                }
+            }
+        }
+        out
+    }
+
+    fn neighbor_payloads_for_light(&self, cx: i32, cz: i32) -> [Option<Arc<[u8]>>; 4] {
+        let get = |x: i32, z: i32| -> Option<Arc<[u8]>> {
+            let key = (clamp_chunk(x), clamp_chunk(z));
+            self.chunk_cache.get(&key).cloned()
+        };
+        [get(cx - 1, cz), get(cx + 1, cz), get(cx, cz - 1), get(cx, cz + 1)]
+    }
+
+    pub(super) fn collect_chunk_mods(&self, chunk_x: i32, chunk_z: i32) -> Vec<(u16, u8, u8)> {
+        let Some(chunk) = self.modifications.get(&(chunk_x, chunk_z)) else {
+            return Vec::new();
+        };
+        let base_x = chunk_x * CHUNK_SIZE;
+        let base_z = chunk_z * CHUNK_SIZE;
+        let mut mods = Vec::with_capacity(chunk.len());
+        for (&(x, y, z), &(id, meta)) in chunk.iter() {
+            if !(0..WORLD_HEIGHT).contains(&y) {
+                continue;
+            }
+            let lx = x - base_x;
+            let lz = z - base_z;
+            if !(0..16).contains(&lx) || !(0..16).contains(&lz) {
+                continue;
+            }
+            let column = ((lz as u16) * 16 + lx as u16) * WORLD_HEIGHT as u16;
+            mods.push((column + y as u16, id, meta & BLOCK_METADATA_MASK));
+        }
+        mods
+    }
+
+    /// Decode a stored Bedrock chunk into an authoritative in-memory base chunk.
+    ///
+    /// This avoids regenerating deterministic terrain just to diff stored chunks on
+    /// startup. Runtime player edits continue to live in `World::modifications` and
+    /// overlay this base.
+    pub(super) fn stored_chunk_to_generated(
+        generator: &dyn crate::worldgen::generator::ChunkGenerator,
+        chunk: crate::world_storage::RawBedrockChunk,
+    ) -> Option<((i32, i32), (GeneratedChunk, bool))> {
+        let coord = (chunk.cx, chunk.cz);
+        if chunk.cx.unsigned_abs() > MAX_CHUNK_COORD as u32
+            || chunk.cz.unsigned_abs() > MAX_CHUNK_COORD as u32
+        {
+            tracing::warn!(
+                cx = chunk.cx,
+                cz = chunk.cz,
+                "Skipping out-of-range stored chunk"
+            );
+            return None;
+        }
+
+        let mut biomes = vec![0u8; CHUNK_COLUMN_COUNT];
+        if let Some(data_2d) = chunk.data_2d.as_ref() {
+            if data_2d.len() >= 768 {
+                biomes.copy_from_slice(
+                    &data_2d[BIOME_BYTES_OFFSET..BIOME_BYTES_OFFSET + CHUNK_COLUMN_COUNT],
+                );
+            }
+        } else {
+            let base_x = chunk.cx * CHUNK_SIZE;
+            let base_z = chunk.cz * CHUNK_SIZE;
+            for lz in 0..16i32 {
+                for lx in 0..16i32 {
+                    let biome = generator.biome_at(base_x + lx, base_z + lz);
+                    biomes[(lz * 16 + lx) as usize] = biome.id();
+                }
+            }
+        }
+
+        let mut blocks = vec![(0u8, 0u8); CHUNK_COLUMN_COUNT * WORLD_HEIGHT as usize];
+        let mut heights = vec![0i32; CHUNK_COLUMN_COUNT];
+
+        for sub in chunk.subchunks {
+            let sub_y = sub.sub_y as i32;
+            if !(0..MAX_SUBCHUNKS as i32).contains(&sub_y) {
+                continue;
+            }
+            if sub.data.len() < 6145 {
+                continue;
+            }
+            let ids = &sub.data[1..4097];
+            let meta_arr = &sub.data[4097..6145];
+            let base_y = (sub_y * 16) as usize;
+            for lz in 0..16usize {
+                for lx in 0..16usize {
+                    let col_start = (lz * 16 + lx) * WORLD_HEIGHT as usize;
+                    for y in 0..16usize {
+                        let gy = base_y + y;
+                        if gy >= WORLD_HEIGHT as usize {
+                            continue;
+                        }
+                        let index = (lx << 8) | (lz << 4) | y;
+                        let id = ids[index];
+                        let packed = meta_arr[index >> 1];
+                        let meta = if y & 1 == 0 {
+                            packed & BLOCK_METADATA_MASK
+                        } else {
+                            packed >> 4
+                        };
+                        blocks[col_start + gy] = (id, meta);
+                    }
+                }
+            }
+        }
+
+        for lz in 0..16usize {
+            for lx in 0..16usize {
+                let col_start = (lz * 16 + lx) * WORLD_HEIGHT as usize;
+                let mut h = 0i32;
+                for y in (0..WORLD_HEIGHT as usize).rev() {
+                    let id = blocks[col_start + y].0;
+                    if id != BLOCK_AIR && id != WATER {
+                        h = y as i32 + 1;
+                        break;
+                    }
+                }
+                heights[lz * 16 + lx] = h;
+            }
+        }
+
+        let generated = GeneratedChunk {
+            blocks,
+            biomes,
+            heights,
+        };
+        Some((coord, (generated, chunk.populated)))
+    }
+}

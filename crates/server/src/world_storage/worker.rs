@@ -1,0 +1,339 @@
+use super::*;
+
+pub(super) enum SaveMsg {
+    Batch(Vec<ChunkSnapshot>),
+    SavePlayer {
+        key: Vec<u8>,
+        data: Vec<u8>,
+    },
+    LoadPlayer {
+        key: Vec<u8>,
+        resp: Sender<Option<Vec<u8>>>,
+    },
+    Flush(Sender<()>),
+    Shutdown,
+}
+
+pub(super) fn take_batch(msg: SaveMsg) -> Vec<ChunkSnapshot> {
+    match msg {
+        SaveMsg::Batch(batch) => batch,
+        SaveMsg::SavePlayer { .. }
+        | SaveMsg::LoadPlayer { .. }
+        | SaveMsg::Flush(_)
+        | SaveMsg::Shutdown => Vec::new(),
+    }
+}
+
+/// Write-behind LevelDB worker. The game tick only enqueues snapshots.
+pub struct StorageWorker {
+    tx: SyncSender<SaveMsg>,
+    done_rx: Receiver<Vec<SaveResult>>,
+    metrics: Arc<StorageMetrics>,
+    handle: Option<thread::JoinHandle<()>>,
+    closed: bool,
+}
+
+impl StorageWorker {
+    pub(super) fn spawn(mut db: DB, load_tx: Sender<LoadedWorldData>) -> Self {
+        let (tx, rx) = mpsc::sync_channel::<SaveMsg>(SAVE_QUEUE_BATCHES);
+        let (done_tx, done_rx) = mpsc::channel::<Vec<SaveResult>>();
+        let metrics = Arc::new(StorageMetrics::default());
+        let thread_metrics = Arc::clone(&metrics);
+
+        let handle = thread::Builder::new()
+            .name("world-storage".into())
+            .spawn(move || {
+                let load_started = Instant::now();
+                let (legacy_seed, populated, modifications, bedrock_chunks) = load_db(&mut db);
+                info!(
+                    "World DB scan: legacy_seed={:?} populated={} modifications={} bedrock_chunks={} in {:?}",
+                    legacy_seed,
+                    populated.len(),
+                    modifications.len(),
+                    bedrock_chunks.len(),
+                    load_started.elapsed()
+                );
+                let _ = load_tx.send(LoadedWorldData {
+                    legacy_seed,
+                    populated,
+                    modifications,
+                    bedrock_chunks,
+                });
+                worker_loop(&mut db, rx, done_tx, &thread_metrics);
+                if let Err(e) = db.flush() {
+                    warn!("LevelDB final flush failed: {e:?}");
+                }
+                info!("World storage worker stopped");
+            })
+            .expect("spawn world-storage thread");
+
+        Self {
+            tx,
+            done_rx,
+            metrics,
+            handle: Some(handle),
+            closed: false,
+        }
+    }
+
+    pub fn metrics(&self) -> Arc<StorageMetrics> {
+        Arc::clone(&self.metrics)
+    }
+
+    /// Queue a batch without blocking. On failure the batch is returned so the
+    /// caller can keep the chunks dirty and retry next tick.
+    pub fn try_save(&self, batch: Vec<ChunkSnapshot>) -> Result<(), Vec<ChunkSnapshot>> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let count = batch.len() as u64;
+        match self.tx.try_send(SaveMsg::Batch(batch)) {
+            Ok(()) => {
+                self.metrics.queued.fetch_add(count, Ordering::Relaxed);
+                Ok(())
+            }
+            Err(TrySendError::Full(msg)) => {
+                self.metrics.queue_full.fetch_add(1, Ordering::Relaxed);
+                Err(take_batch(msg))
+            }
+            Err(TrySendError::Disconnected(msg)) => {
+                warn!("World storage worker disconnected; keeping chunks dirty");
+                Err(take_batch(msg))
+            }
+        }
+    }
+
+    /// Queue a batch, blocking until the worker has room (shutdown path only).
+    pub fn save_blocking(&self, batch: Vec<ChunkSnapshot>) -> Result<(), Vec<ChunkSnapshot>> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let count = batch.len() as u64;
+        match self.tx.send(SaveMsg::Batch(batch)) {
+            Ok(()) => {
+                self.metrics.queued.fetch_add(count, Ordering::Relaxed);
+                Ok(())
+            }
+            Err(e) => Err(take_batch(e.0)),
+        }
+    }
+
+    pub fn poll_results(&self) -> Vec<SaveResult> {
+        let mut out = Vec::new();
+        while let Ok(mut batch) = self.done_rx.try_recv() {
+            out.append(&mut batch);
+        }
+        out
+    }
+
+    pub fn flush(&self) -> bool {
+        let (done_tx, done_rx) = mpsc::channel();
+        if self.tx.send(SaveMsg::Flush(done_tx)).is_err() {
+            warn!("Storage flush request could not be queued");
+            return false;
+        }
+        match done_rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(()) => true,
+            Err(e) => {
+                warn!("Storage flush did not complete: {e}");
+                false
+            }
+        }
+    }
+
+    pub fn save_player(&self, key: Vec<u8>, data: Vec<u8>) -> bool {
+        let key_len = key.len();
+        if self.tx.send(SaveMsg::SavePlayer { key, data }).is_err() {
+            warn!("Player save could not be queued (key len {})", key_len);
+            return false;
+        }
+        true
+    }
+
+    pub fn load_player(&self, key: Vec<u8>) -> Option<Vec<u8>> {
+        let (resp_tx, resp_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(SaveMsg::LoadPlayer { key, resp: resp_tx })
+            .is_err()
+        {
+            return None;
+        }
+        resp_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
+    }
+
+    pub fn shutdown(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        let _ = self.tx.send(SaveMsg::Shutdown);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for StorageWorker {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+pub(super) fn handle_player_save(db: &mut DB, key: Vec<u8>, data: Vec<u8>) {
+    let mut wb = WriteBatch::default();
+    wb.put(&key, &data);
+    if let Err(e) = db.write(wb, false) {
+        warn!("Player save failed for key len {}: {e:?}", key.len());
+    }
+}
+
+pub(super) fn handle_player_load(db: &mut DB, key: Vec<u8>) -> Option<Vec<u8>> {
+    db.get(&key)
+}
+
+pub(super) fn worker_loop(
+    db: &mut DB,
+    rx: Receiver<SaveMsg>,
+    done_tx: Sender<Vec<SaveResult>>,
+    metrics: &StorageMetrics,
+) {
+    let mut pending: Vec<ChunkSnapshot> = Vec::new();
+    loop {
+        let msg = match rx.recv() {
+            Ok(msg) => msg,
+            Err(_) => {
+                flush_pending(db, &mut pending, &done_tx, metrics);
+                return;
+            }
+        };
+
+        match msg {
+            SaveMsg::Shutdown => {
+                flush_pending(db, &mut pending, &done_tx, metrics);
+                if let Err(e) = db.flush() {
+                    warn!("LevelDB flush during shutdown failed: {e:?}");
+                }
+                return;
+            }
+            SaveMsg::Flush(done) => {
+                flush_pending(db, &mut pending, &done_tx, metrics);
+                if let Err(e) = db.flush() {
+                    warn!("LevelDB flush failed: {e:?}");
+                }
+                let _ = done.send(());
+            }
+            SaveMsg::SavePlayer { key, data } => {
+                handle_player_save(db, key, data);
+            }
+            SaveMsg::LoadPlayer { key, resp } => {
+                let _ = resp.send(handle_player_load(db, key));
+            }
+            SaveMsg::Batch(batch) => {
+                pending.extend(batch);
+                // Coalesce whatever is already queued, up to one write batch.
+                loop {
+                    if pending.len() >= MAX_SAVE_BATCH {
+                        flush_pending(db, &mut pending, &done_tx, metrics);
+                    }
+                    match rx.try_recv() {
+                        Ok(SaveMsg::Batch(batch)) => pending.extend(batch),
+                        Ok(SaveMsg::SavePlayer { key, data }) => handle_player_save(db, key, data),
+                        Ok(SaveMsg::LoadPlayer { key, resp }) => {
+                            let _ = resp.send(handle_player_load(db, key));
+                        }
+                        Ok(SaveMsg::Flush(done)) => {
+                            flush_pending(db, &mut pending, &done_tx, metrics);
+                            if let Err(e) = db.flush() {
+                                warn!("LevelDB flush failed: {e:?}");
+                            }
+                            let _ = done.send(());
+                        }
+                        Ok(SaveMsg::Shutdown) => {
+                            flush_pending(db, &mut pending, &done_tx, metrics);
+                            if let Err(e) = db.flush() {
+                                warn!("LevelDB flush during shutdown failed: {e:?}");
+                            }
+                            return;
+                        }
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            flush_pending(db, &mut pending, &done_tx, metrics);
+                            return;
+                        }
+                    }
+                }
+                flush_pending(db, &mut pending, &done_tx, metrics);
+            }
+        }
+    }
+}
+
+pub(super) fn flush_pending(
+    db: &mut DB,
+    pending: &mut Vec<ChunkSnapshot>,
+    done_tx: &Sender<Vec<SaveResult>>,
+    metrics: &StorageMetrics,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let chunks = std::mem::take(pending);
+    let started = Instant::now();
+    let mut batch = WriteBatch::default();
+    let mut results = Vec::with_capacity(chunks.len());
+    let mut bytes = 0u64;
+
+    let _prof_encode = crate::profiler::scope("storage.encode_chunk_batch");
+    for snap in &chunks {
+        match encode_chunk(snap, &mut batch) {
+            Ok(n) => {
+                bytes += n;
+                results.push(SaveResult {
+                    cx: snap.cx,
+                    cz: snap.cz,
+                    generation: snap.generation,
+                    ok: true,
+                });
+            }
+            Err(e) => {
+                warn!(cx = snap.cx, cz = snap.cz, error = %e, "Chunk encode failed");
+                results.push(SaveResult {
+                    cx: snap.cx,
+                    cz: snap.cz,
+                    generation: snap.generation,
+                    ok: false,
+                });
+            }
+        }
+    }
+
+    drop(_prof_encode);
+    let write_ok = {
+        let _prof = crate::profiler::scope("storage.db_write");
+        match db.write(batch, false) {
+            Ok(()) => true,
+            Err(e) => {
+                warn!("LevelDB batch write failed: {e:?}");
+                false
+            }
+        }
+    };
+    if !write_ok {
+        for result in &mut results {
+            result.ok = false;
+        }
+    }
+
+    let written = results.iter().filter(|r| r.ok).count() as u64;
+    let failed = results.len() as u64 - written;
+    metrics.batches.fetch_add(1, Ordering::Relaxed);
+    metrics.written.fetch_add(written, Ordering::Relaxed);
+    metrics.failed.fetch_add(failed, Ordering::Relaxed);
+    metrics.bytes.fetch_add(bytes, Ordering::Relaxed);
+    metrics
+        .last_batch_us
+        .store(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+
+    let _ = done_tx.send(results);
+}

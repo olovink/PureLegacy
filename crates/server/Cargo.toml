@@ -1,0 +1,28 @@
+﻿[package]
+name = "purelegacy-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minecraft Bedrock 1.1.5 (protocol 113) server"
+
+[[bin]]
+name = "purelegacy"
+path = "src/main.rs"
+
+[dependencies]
+protocol = { path = "../protocol" }
+raknet = { path = "../raknet" }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "time", "signal", "sync", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+rand = "0.8"
+sha2 = "0.10"
+rustyline = "14"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde_json = "1"
+rusty-leveldb = "3"
+flate2 = "1"
+p384 = { version = "0.13", features = ["ecdsa", "ecdh", "pem"] }
+aes = "0.8"
+cfb8 = "0.8"
+libloading = "0.8"

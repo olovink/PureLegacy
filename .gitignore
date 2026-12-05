@@ -1,0 +1,9 @@
+﻿/target/
+/plugins_src/*/target/
+/logs/
+/world/
+*.log
+*.log.gz
+/.idea/
+/.aiforopenide/
+server.properties

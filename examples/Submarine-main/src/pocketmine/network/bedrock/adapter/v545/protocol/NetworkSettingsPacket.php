@@ -1,0 +1,39 @@
+<?php
+
+/*
+ *
+ *                            __  __ _
+ *     /\                    |  \/  (_)
+ *    /  \   __ _ _   _  __ _| \  / |_ _ __   ___
+ *   / /\ \ / _` | | | |/ _` | |\/| | | '_ \ / _ \
+ *  / ____ \ (_| | |_| | (_| | |  | | | | | |  __/
+ * /_/    \_\__, |\__,_|\__,_|_|  |_|_|_| |_|\___|
+ *             | |
+ *             |_|
+ *
+ * This program is private software. No license required.
+ * Publication of this program is forbidden and will be punished.
+ *
+ * @author GreenWix Project
+ * @link https://www.greenwix.fun
+ *
+ *
+*/
+
+declare(strict_types=1);
+
+namespace pocketmine\network\bedrock\adapter\v545\protocol;
+
+#include <rules/DataPacket.h>
+
+
+class NetworkSettingsPacket extends \pocketmine\network\bedrock\protocol\NetworkSettingsPacket{
+
+	public function decodePayload(){
+		$this->compressionThreshold = $this->getLShort();;
+	}
+
+	public function encodePayload(){
+		$this->putLShort($this->compressionThreshold);
+	}
+}

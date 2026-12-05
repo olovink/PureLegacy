@@ -1,0 +1,579 @@
+use protocol::{packets, types::Item};
+use std::net::SocketAddr;
+
+use crate::server::player::face_offset;
+use crate::server::Server;
+use crate::world::BLOCK_AIR;
+
+const ACTION_START_BREAK: i32 = 0;
+const ACTION_ABORT_BREAK: i32 = 1;
+const ACTION_STOP_BREAK: i32 = 2;
+const ACTION_RELEASE_ITEM: i32 = 5;
+const ACTION_STOP_SLEEPING: i32 = 6;
+const ACTION_RESPAWN: i32 = 7;
+const ACTION_JUMP: i32 = 8;
+const ACTION_START_SPRINT: i32 = 9;
+const ACTION_STOP_SPRINT: i32 = 10;
+const ACTION_START_SNEAK: i32 = 11;
+const ACTION_STOP_SNEAK: i32 = 12;
+const ACTION_DIMENSION_CHANGE: i32 = 13;
+const ACTION_START_GLIDE: i32 = 15;
+const ACTION_STOP_GLIDE: i32 = 16;
+const ACTION_BUILD_DENIED: i32 = 17;
+const ACTION_CONTINUE_BREAK: i32 = 18;
+const EVENT_BLOCK_START_BREAK: i32 = 3600;
+const EVENT_BLOCK_STOP_BREAK: i32 = 3601;
+const BREAK_PROGRESS_SCALE: u32 = u16::MAX as u32;
+const BLOCK_CENTER_OFFSET: f32 = 0.5;
+const ITEM_DROP_VERTICAL_VELOCITY: f32 = 0.15;
+const UPDATE_BLOCK_LAYER: u8 = 0;
+// Send the authoritative block state with priority without forcing the client
+// to re-render neighboring block entities during drops/breaks.
+const UPDATE_BLOCK_FLAGS: u8 = 0x02 | 0x08;
+const MAX_INTERACTION_DISTANCE_SQ: f32 = 8.0 * 8.0;
+
+fn block_within_reach(player: &crate::server::player::Player, x: i32, y: i32, z: i32) -> bool {
+    let dx = player.x - (x as f32 + BLOCK_CENTER_OFFSET);
+    let dy = player.eye_y() - (y as f32 + BLOCK_CENTER_OFFSET);
+    let dz = player.z - (z as f32 + BLOCK_CENTER_OFFSET);
+    dx * dx + dy * dy + dz * dz <= MAX_INTERACTION_DISTANCE_SQ
+}
+
+impl Server {
+    pub(super) fn handle_player_action(
+        &mut self,
+        addr: SocketAddr,
+        body: &[u8],
+    ) -> Result<(), String> {
+        let i = packets::parse_player_action(body).map_err(|e| e.to_string())?;
+        {
+            let Some(p) = self.players.get(&addr) else {
+                return Ok(());
+            };
+            if !p.is_spawned() || i.entity_runtime_id != p.runtime_id {
+                return Ok(());
+            }
+            // Only respawn is allowed while dead.
+            if p.dead && i.action != ACTION_RESPAWN {
+                return Ok(());
+            }
+        }
+
+        // Clients can send block actions for positions below/above the world
+        // while their crosshair points into empty space. Ignore these normally
+        // instead of treating a wrapped unsigned Y as a malformed packet.
+        if matches!(
+            i.action,
+            ACTION_START_BREAK
+                | ACTION_ABORT_BREAK
+                | ACTION_STOP_BREAK
+                | ACTION_BUILD_DENIED
+                | ACTION_CONTINUE_BREAK
+        ) {
+            let (x, y, z) = i.position;
+            if !(0..crate::world::WORLD_HEIGHT).contains(&y)
+                || !(-crate::world::MAX_BLOCK_COORD..=crate::world::MAX_BLOCK_COORD).contains(&x)
+                || !(-crate::world::MAX_BLOCK_COORD..=crate::world::MAX_BLOCK_COORD).contains(&z)
+            {
+                return Ok(());
+            }
+        }
+
+        let mut metadata_packet = None;
+        match i.action {
+            // PlayerActionPacket::ACTION_START_BREAK
+            ACTION_START_BREAK => {
+                let (x, y, z) = i.position;
+                let (held, is_creative, in_reach) = {
+                    let Some(p) = self.players.get(&addr) else {
+                        return Ok(());
+                    };
+                    (
+                        p.held_item(),
+                        p.is_creative(),
+                        block_within_reach(p, x, y, z),
+                    )
+                };
+                if in_reach {
+                    let target = self.world.get_block(x, y, z);
+                    if crate::blocks::is_breakable(target.0) {
+                        let break_ticks =
+                            crate::blocks::block_info(target.0).break_time_ticks(&held);
+                        let progress = if !is_creative && break_ticks > 0 {
+                            BREAK_PROGRESS_SCALE / break_ticks
+                        } else {
+                            0
+                        };
+
+                        if let Some(p) = self.players.get_mut(&addr) {
+                            p.start_breaking(self.tick, (x, y, z));
+                        }
+                        if !is_creative && break_ticks > 0 {
+                            self.broadcast_particle_event(
+                                EVENT_BLOCK_START_BREAK,
+                                x as f32,
+                                y as f32,
+                                z as f32,
+                                progress as i32,
+                            );
+                        }
+                    }
+                }
+            }
+            // PlayerActionPacket::ACTION_ABORT_BREAK
+            ACTION_ABORT_BREAK => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    p.stop_breaking();
+                }
+                if let Some(p) = self.players.get(&addr) {
+                    if block_within_reach(p, i.position.0, i.position.1, i.position.2) {
+                        self.broadcast_particle_event(
+                            EVENT_BLOCK_STOP_BREAK,
+                            i.position.0 as f32,
+                            i.position.1 as f32,
+                            i.position.2 as f32,
+                            0,
+                        );
+                    }
+                }
+            }
+            // PlayerActionPacket::ACTION_STOP_BREAK: stop progress; RemoveBlock performs breaking.
+            ACTION_STOP_BREAK => {
+                // STOP_BREAK ends progress reporting; RemoveBlock performs the
+                // actual break and consumes `last_break_tick`.
+                self.broadcast_particle_event(
+                    EVENT_BLOCK_STOP_BREAK,
+                    i.position.0 as f32,
+                    i.position.1 as f32,
+                    i.position.2 as f32,
+                    0,
+                );
+            }
+            ACTION_RELEASE_ITEM => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    if p.using_item {
+                        p.using_item = false;
+                        metadata_packet = Some(p.metadata_packet());
+                    }
+                }
+            }
+            ACTION_STOP_SLEEPING => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    let changed = p.sneaking;
+                    p.input_motion = (0.0, 0.0);
+                    p.jumping = false;
+                    p.sneaking = false;
+                    if changed {
+                        metadata_packet = Some(p.metadata_packet());
+                    }
+                }
+            }
+            // PlayerActionPacket::ACTION_RESPAWN
+            ACTION_RESPAWN => {
+                self.respawn_player(addr);
+            }
+            ACTION_JUMP => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    p.jumping = true;
+                }
+            }
+            ACTION_START_SPRINT => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    if !p.sprinting {
+                        p.sprinting = true;
+                        metadata_packet = Some(p.metadata_packet());
+                    }
+                }
+            }
+            ACTION_STOP_SPRINT => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    if p.sprinting {
+                        p.sprinting = false;
+                        metadata_packet = Some(p.metadata_packet());
+                    }
+                }
+            }
+            ACTION_START_SNEAK => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    if !p.sneaking {
+                        p.sneaking = true;
+                        metadata_packet = Some(p.metadata_packet());
+                    }
+                }
+            }
+            ACTION_STOP_SNEAK => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    if p.sneaking {
+                        p.sneaking = false;
+                        metadata_packet = Some(p.metadata_packet());
+                    }
+                }
+            }
+            ACTION_DIMENSION_CHANGE => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    p.reset_movement_state();
+                    metadata_packet = Some(p.metadata_packet());
+                }
+            }
+            ACTION_START_GLIDE => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    if !p.gliding {
+                        p.gliding = true;
+                        metadata_packet = Some(p.metadata_packet());
+                    }
+                }
+            }
+            ACTION_STOP_GLIDE => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    if p.gliding {
+                        p.gliding = false;
+                        metadata_packet = Some(p.metadata_packet());
+                    }
+                }
+            }
+            // The client refuses a build (usually protected area/gamemode).
+            // Cancel local break progress and tell peers to stop the animation.
+            ACTION_BUILD_DENIED => {
+                if let Some(p) = self.players.get_mut(&addr) {
+                    p.stop_breaking();
+                }
+                self.broadcast_particle_event(
+                    EVENT_BLOCK_STOP_BREAK,
+                    i.position.0 as f32,
+                    i.position.1 as f32,
+                    i.position.2 as f32,
+                    0,
+                );
+            }
+            // PlayerActionPacket::ACTION_CONTINUE_BREAK
+            ACTION_CONTINUE_BREAK => {
+                let (x, y, z) = i.position;
+                let in_reach = self
+                    .players
+                    .get(&addr)
+                    .map(|p| block_within_reach(p, x, y, z))
+                    .unwrap_or(false);
+                if in_reach {
+                    let target = self.world.get_block(x, y, z);
+                    let data = target.0 as i32 | ((target.1 as i32) << 8) | ((i.face & 0xff) << 16);
+                    self.broadcast_particle_event(
+                        protocol::particles::EVENT_PARTICLE_PUNCH_BLOCK,
+                        x as f32,
+                        y as f32,
+                        z as f32,
+                        data,
+                    );
+                }
+            }
+            _ => {}
+        }
+        if let Some(pkt) = metadata_packet {
+            self.broadcast(&[pkt], None);
+        }
+        Ok(())
+    }
+
+    fn break_block(&mut self, x: i32, y: i32, z: i32, drop_item: bool, tool: &Item) {
+        let old = self.world.get_block(x, y, z);
+        if old.0 == BLOCK_AIR || !crate::blocks::is_breakable(old.0) {
+            return;
+        }
+        self.world.set_block(x, y, z, BLOCK_AIR, 0);
+        if drop_item {
+            for item in crate::blocks::drops_with_tool(old.0, old.1, tool) {
+                self.spawn_item_entity(
+                    item,
+                    x as f32 + BLOCK_CENTER_OFFSET,
+                    y as f32 + BLOCK_CENTER_OFFSET,
+                    z as f32 + BLOCK_CENTER_OFFSET,
+                    0.0,
+                    ITEM_DROP_VERTICAL_VELOCITY,
+                    0.0,
+                );
+            }
+        }
+        self.broadcast_chunk(
+            &[
+                packets::update_block(
+                    x,
+                    y,
+                    z,
+                    BLOCK_AIR as u32,
+                    UPDATE_BLOCK_LAYER,
+                    UPDATE_BLOCK_FLAGS,
+                ),
+                packets::destroy_block_particle(
+                    // LiteCore's DestroyBlockParticle uses the block's integer
+                    // position directly; the client derives the particle
+                    // origin from that block coordinate.
+                    x as f32, y as f32, z as f32, old.0, old.1,
+                ),
+            ],
+            (x >> 4, z >> 4),
+            None,
+        );
+    }
+
+    pub(super) fn handle_remove_block(
+        &mut self,
+        addr: SocketAddr,
+        body: &[u8],
+    ) -> Result<(), String> {
+        let (x, y, z) = packets::parse_remove_block(body).map_err(|e| e.to_string())?;
+
+        let Some(p) = self.players.get(&addr) else {
+            return Ok(());
+        };
+        if !p.is_spawned() || p.is_spectator() || p.dead {
+            return Ok(());
+        }
+        let held = p.held_item();
+        let position = (x, y, z);
+        let in_world = (-crate::world::MAX_BLOCK_COORD..=crate::world::MAX_BLOCK_COORD)
+            .contains(&x)
+            && (0..crate::world::WORLD_HEIGHT).contains(&y)
+            && (-crate::world::MAX_BLOCK_COORD..=crate::world::MAX_BLOCK_COORD).contains(&z);
+        let in_reach = block_within_reach(p, x, y, z);
+        let started_here = p.last_break_position == Some(position);
+
+        let target = self.world.get_block(x, y, z);
+        // Creative is instant-break; some clients don't send a matching START_BREAK
+        // before RemoveBlock, so don't require a recorded break start there.
+        if !in_world || !in_reach || (!started_here && !p.is_creative()) || !crate::blocks::is_breakable(target.0) {
+            return Ok(());
+        }
+
+        // `World::useBreakOn()` break-time check. Creative has `instaBreak`.
+        if !p.is_creative() {
+            let break_ticks = crate::blocks::block_info(target.0).break_time_ticks(&held);
+            if let Some(started) = p.last_break_tick {
+                let ready_tick = started.saturating_add(break_ticks.saturating_sub(1) as i64);
+                if ready_tick > self.tick {
+                    return Ok(());
+                }
+            } else {
+                return Ok(());
+            }
+        }
+
+        let target_info = crate::blocks::block_info(target.0);
+        let survival = self
+            .players
+            .get(&addr)
+            .map(|p| p.is_survival())
+            .unwrap_or(false);
+        let changed_tool = if survival {
+            self.players
+                .get_mut(&addr)
+                .and_then(|p| p.apply_tool_durability(target_info))
+        } else {
+            None
+        };
+
+        if let Some(p) = self.players.get_mut(&addr) {
+            p.stop_breaking();
+        }
+        if let Some((slot, item)) = changed_tool {
+            let slot = slot as i32;
+            self.send_mcpe_one(
+                addr,
+                protocol::packets::container_set_slot(0, slot, slot, &item, slot),
+            );
+        }
+        self.break_block(x, y, z, survival, &held);
+        Ok(())
+    }
+
+    pub(super) fn handle_use_item(&mut self, addr: SocketAddr, body: &[u8]) -> Result<(), String> {
+        let i = packets::parse_use_item(body).map_err(|e| e.to_string())?;
+        let (held_hotbar, held_inv_slot, held, runtime_id, creative, px, py, pz, in_reach) = {
+            let Some(p) = self.players.get(&addr) else {
+                return Ok(());
+            };
+            if !p.is_spawned() || p.dead || p.is_spectator() {
+                return Ok(());
+            }
+            if !(-1..=5).contains(&i.face) {
+                return Ok(());
+            }
+            if !i.click.0.is_finite()
+                || !i.click.1.is_finite()
+                || !i.click.2.is_finite()
+                || !i.player.0.is_finite()
+                || !i.player.1.is_finite()
+                || !i.player.2.is_finite()
+            {
+                return Ok(());
+            }
+            // Face clicks are normalised to the clicked block face.
+            if ![i.click.0, i.click.1, i.click.2]
+                .iter()
+                .all(|v| (-0.01..=1.01).contains(v))
+            {
+                return Ok(());
+            }
+            let (bx, by, bz) = i.position;
+            let dx = i.player.0 - p.x;
+            let dy = i.player.1 - p.eye_y();
+            let dz = i.player.2 - p.z;
+            if dx * dx + dy * dy + dz * dz > MAX_INTERACTION_DISTANCE_SQ {
+                return Ok(());
+            }
+            (
+                p.held_slot,
+                p.held_inventory_slot(),
+                p.held_item(),
+                p.runtime_id,
+                p.is_creative(),
+                p.x,
+                p.y,
+                p.z,
+                block_within_reach(p, bx, by, bz),
+            )
+        };
+
+        // PMMP ignores `UseItem.slot` and compares the packet stack with the
+        // server's held stack. Never apply the client copy; resynchronise the
+        // authoritative held item when it is stale.
+        let item_matches = i.item.id == held.id
+            && i.item.damage == held.damage
+            && (held.is_air() || (i.item.count > 0 && i.item.count <= held.count));
+        if !item_matches {
+            let mut resync = vec![packets::mob_equipment(
+                runtime_id,
+                &held,
+                held_inv_slot.map_or(255, |slot| (slot as u8) + 9),
+                held_hotbar,
+                0,
+            )];
+            if let Some(slot) = held_inv_slot {
+                resync.push(packets::container_set_slot(
+                    0,
+                    slot as i32,
+                    held_hotbar as i32,
+                    &held,
+                    held_hotbar as i32,
+                ));
+            }
+            self.send_mcpe(addr, &resync);
+            return Ok(());
+        }
+
+        let (bx, by, bz) = i.position;
+        if !(0..crate::world::WORLD_HEIGHT).contains(&by) || !in_reach {
+            return Ok(());
+        }
+        if i.block_id > 255 {
+            return Ok(());
+        }
+        let clicked = self.world.get_block(bx, by, bz);
+        if i.block_id != 0 && clicked.0 != i.block_id as u8 {
+            // Client targeted a block that has already changed; ignore the
+            // stale placement instead of building at the old face.
+            return Ok(());
+        }
+
+        // Face -1 means "use the held item" rather than "use on a block".
+        if i.face == -1 {
+            if held.is_air() {
+                return Ok(());
+            }
+            let pkt = {
+                let Some(p) = self.players.get_mut(&addr) else {
+                    return Ok(());
+                };
+                if p.using_item {
+                    None
+                } else {
+                    p.using_item = true;
+                    Some(p.metadata_packet())
+                }
+            };
+            if let Some(pkt) = pkt {
+                self.broadcast(&[pkt], None);
+            }
+            return Ok(());
+        }
+
+        let (ox, oy, oz) = face_offset(i.face);
+        // saturating: a hostile client can't overflow block coordinates.
+        let (tx, ty, tz) = (
+            bx.saturating_add(ox),
+            by.saturating_add(oy),
+            bz.saturating_add(oz),
+        );
+        if ty < 0 || ty >= crate::world::WORLD_HEIGHT {
+            return Ok(());
+        }
+        // Only actual block items can be placed; tools/other items must not
+        // fall back to a default block.
+        if held.is_air() || held.id <= 0 || held.id >= 256 {
+            return Ok(());
+        }
+        let bid = held.id as u8;
+        let bdata = (held.damage & 0x0f) as u8;
+        // `Block::canBePlaced()` and target `Block::canBeReplaced()`.
+        if !crate::blocks::can_be_placed(bid) {
+            return Ok(());
+        }
+        let target = self.world.get_block(tx, ty, tz);
+        if !crate::blocks::is_replaceable(target.0) {
+            return Ok(());
+        }
+        if (px - 0.3) < (tx as f32 + 1.0)
+            && (px + 0.3) > tx as f32
+            && py < (ty as f32 + 1.0)
+            && (py + 1.8) > ty as f32
+            && (pz - 0.3) < (tz as f32 + 1.0)
+            && (pz + 0.3) > tz as f32
+        {
+            return Ok(());
+        }
+        if let Some(p) = self.players.get_mut(&addr) {
+            p.using_item = false;
+        }
+        self.world.set_block(tx, ty, tz, bid, bdata);
+        self.broadcast_chunk(
+            &[packets::update_block(
+                tx,
+                ty,
+                tz,
+                bid as u32,
+                bdata,
+                UPDATE_BLOCK_FLAGS,
+            )],
+            (tx >> 4, tz >> 4),
+            None,
+        );
+        // Survival consumes one block from the authoritative held stack.
+        let consumed = if creative {
+            None
+        } else {
+            held_inv_slot.and_then(|slot| {
+                let p = self.players.get_mut(&addr)?;
+                let stack = p.inventory.get_mut(slot)?;
+                if stack.count == 0 {
+                    return None;
+                }
+                stack.count -= 1;
+                if stack.count == 0 {
+                    *stack = Item::AIR;
+                }
+                Some((slot, stack.clone()))
+            })
+        };
+        if let Some((slot, item)) = consumed {
+            self.send_mcpe_one(
+                addr,
+                packets::container_set_slot(
+                    0,
+                    slot as i32,
+                    held_hotbar as i32,
+                    &item,
+                    held_hotbar as i32,
+                ),
+            );
+        }
+        Ok(())
+    }
+}

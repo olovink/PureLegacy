@@ -1,67 +1,122 @@
 # PureLegacy
 
-Сервер **Minecraft Bedrock 1.1.5** (протокол **113**) на Rust.
+Лёгкий сервер **Minecraft: Bedrock Edition 1.1.5** (протокол **113**) на Rust.
 
-## Что реализовано
+> Проект ориентирован на простую и быструю базу для классического Bedrock 1.1.5: сеть, генерация мира, базовый геймплей и нативные плагины.
 
-- RakNet 6, MCPE 113, login/resource-pack flow, спавн игрока.
-- Java 1.12.2-like worldgen: биомы protocol 113, пещеры, руды, деревья,
-  decoration и структуры; LiteCore-подобный chunk pipeline с population.
-- Асинхронная генерация/population/сборка чанков и write-behind сохранение.
-- Bedrock LevelDB (`0x2f`, `0x2d`, `0x76` v4, `0x36` FinalizedState) и
-  сохранение игроков.
-- Chunk streaming с prefetch, backpressure и dirty-resend; базовый sky/block
-  light в network payload.
-- Движение, teleport/respawn через единый authoritative-путь, ломание и
-  установка блоков, прочность инструментов, inventory/hotbar sync.
-- Entity core и dropped item entities: дроп из инвентаря/блоков, гравитация,
-  коллизия, merge неотправленных стаков, авто-подбор,
-  `TakeItemEntity`/`RemoveEntity`, despawn по таймеру.
-- Health/damage/death: fall/lava/void урон, `SetHealth`, hurt/death `EntityEvent`,
-  блокировка действий после смерти, дроп инвентаря и respawn на spawn-точке.
-- Команды, permissions/op, gamemode, чат/консоль, query, RCON.
-- Файловые списки администратора: `/op`, `/deop`, `/perm`, `/ban`, `/pardon`,
-  `/ban-ip`, `/pardon-ip`, `/banlist`, `/whitelist` (проверка при входе).
-- Профилирование: `PURELEGACY_PROFILE=1` и команда `/profiler`.
+## Возможности
 
-## Логирование
+- **Сеть / протокол**
+  - RakNet 6 + MCPE protocol 113
+  - Login / resource-pack flow
+  - Batch/packet handling, базовая синхронизация игроков
+- **Мир**
+  - Генерация мира в стиле Java 1.12.2 (биомы/шумы/декорации) с конвейером, совместимым с LiteCore-подходом
+  - Сохранение чанков в Bedrock LevelDB (`0x2f`, `0x2d`, `0x76` v4, `0x36` FinalizedState)
+  - Фоновая загрузка/запись мира (write-behind)
+  - Стриминг чанков с prefetch/backpressure/dirty-resend
+  - Расчёт sky/block light и передача light-данных в chunk payload
+- **Геймплей (база)**
+  - Движение/телепорт/respawn с authoritative-проверками
+  - Блоки, инвентарь/хотбар, базовые взаимодействия
+  - Entity core + dropped item entities (спавн/подбор/merge/despawn)
+  - Здоровье/урон/смерть (падение/лава/void), death/respawn flow
+  - Команды, permissions/op, gamemode, query, RCON
+- **Администрирование**
+  - `/op`, `/deop`, `/perm`, `/ban`, `/pardon`, `/ban-ip`, `/pardon-ip`, `/banlist`, `/whitelist`
+  - Профилирование: `PURELEGACY_PROFILE=1` и команда `/profiler`
+- **Плагины**
+  - Нативная загрузка плагинов (`.dll`/`.so`/`.dylib`) через C ABI
+  - Lifecycle: `on_load` / `on_enable` / `on_disable` / `on_tick`
+  - Host API: логирование, онлайн/TPS/MSPT/пинг, broadcast tip/popup
 
-Логи пишутся в `logs/latest.log`; предыдущий файл при старте с непустым
-журналом сжимается в `logs/<дата-время>.log.gz`. Уровень по умолчанию — `info`;
-переменная `RUST_LOG` имеет приоритет над `log-level`. Вывод на консоль и в файл,
-цвет, timestamp, target и информацию о потоках можно настраивать ключами
-`log-console`, `log-file`, `log-file-path`, `log-color`, `log-timestamp`,
-`log-target`, `log-threads` и `log-thread-ids` в `server.properties`.
-Те же основные параметры доступны через CLI, например
-`--log-level debug --no-log-color --log-file-path logs/server.log`.
+## Быстрый старт
 
-События `tracing` проходят через ограниченную очередь и записываются отдельным
-потоком; при переполнении logger сообщает количество потерянных записей.
-Ответы локальных команд отображаются независимо от фильтра уровня логирования.
+### Требования
 
-## Сборка
+- Rust toolchain (stable, edition 2021)
+- Windows/Linux/macOS
+
+### Сборка и запуск
 
 ```powershell
 cargo build -p purelegacy-server
 cargo run -p purelegacy-server
 ```
 
-Быстрая сборка для тестов/итераций:
+Быстрый release-профиль (без LTO):
 
 ```powershell
 cargo build --profile release-fast -p purelegacy-server
 ```
 
-## Проверка
+## Конфигурация
+
+Сервер использует `server.properties` и/или `pure.yml` (в зависимости от настроек/параметров).  
+Логи пишутся в `logs/latest.log` (ротация в `logs/<дата-время>.log.gz`).
+
+Полезные параметры логирования:
+- `--log-level debug`
+- `--no-log-color`
+- `--log-file-path logs/server.log`
+
+Переменная окружения `RUST_LOG` также поддерживается.
+
+## Плагины
+
+Папка по умолчанию: `plugins/` (настраивается через `plugins.directory` / `plugins-directory`).
+
+Документация по ABI и lifecycle: [`docs/plugins.md`](docs/plugins.md)
+
+### Пример: StatusTip
+
+В репозитории есть пример плагина-скорборда в виде tipboard (hotbar tip):
+- исходники: `plugins_src/status_tip/`
+- собранный Windows DLL: `plugins/purelegacy_status_tip.dll`
+
+Что показывает:
+- онлайн / максимум
+- средний пинг
+- TPS
+- нагрузку сервера (MSPT / 50ms)
+
+Сборка примера:
+
+```powershell
+cd plugins_src/status_tip
+cargo build --release
+```
+
+После сборки скопируйте библиотеку в `plugins/`.
+
+## Структура проекта
+
+```text
+crates/
+  protocol/   # MCPE protocol 113 (packets/types/reader/writer)
+  raknet/     # RakNet implementation
+  server/     # Сервер, мир, геймплей, команды, плагины
+docs/         # Документация по протоколу/геймплею/плагинам
+plugins_src/  # Исходники плагинов (пример StatusTip)
+plugins/      # Плагины для загрузки сервером
+```
+
+## Документация
+
+- [`docs/protocol-113.md`](docs/protocol-113.md) — заметки по протоколу 113
+- [`docs/gameplay-roadmap.md`](docs/gameplay-roadmap.md) — roadmap по геймплею
+- [`docs/plugins.md`](docs/plugins.md) — нативные плагины (C ABI)
+
+## Тесты
 
 ```powershell
 cargo test --workspace
 ```
 
-## Документация
+## Статус
 
-- [`docs/protocol-113.md`](docs/protocol-113.md) — формат протокола 113 и
-  текущие особенности реализации.
-- [`docs/gameplay-roadmap.md`](docs/gameplay-roadmap.md) — состояние
-  gameplay-слоя и план по сущностям, item entities, combat, инвентарю и мобам.
-- [`docs/plugins.md`](docs/plugins.md) - native plugin loading (C ABI).
+Проект находится в активной разработке. API/поведение и часть протокольных деталей могут меняться.
+
+## Лицензия
+
+MIT — см. [`LICENSE`](LICENSE).

@@ -315,7 +315,7 @@ impl Server {
                             use std::fmt::Write as _;
                             let _ = write!(&mut hex, "{:02x}", b);
                         }
-                        tracing::debug!(%addr, payload_len=encoded.len(), first_byte=encoded.first().copied().unwrap_or(0), preview_len, preview_hex=%hex, packets=critical.len(), "flush outbox critical");
+                        tracing::trace!(%addr, payload_len=encoded.len(), first_byte=encoded.first().copied().unwrap_or(0), preview_len, preview_hex=%hex, packets=critical.len(), "flush outbox critical");
                     }
                     let ok = if let Some(session) = encryptions.get_mut(addr) {
                         let encrypted = session.encrypt(&encoded);
@@ -737,4 +737,5 @@ mod outbox_tests {
         assert_eq!(sent, 8);
     }
 }
+
 

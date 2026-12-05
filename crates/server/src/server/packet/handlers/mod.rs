@@ -1,4 +1,4 @@
-//! MCPE packet dispatch and handlers (protocol 113 / 1.1.0.55).
+﻿//! MCPE packet dispatch and handlers (protocol 113 / 1.1.0.55).
 
 use protocol::{batch, ids};
 use std::net::SocketAddr;
@@ -25,7 +25,7 @@ impl Server {
                 use std::fmt::Write as _;
                 let _ = write!(&mut hex, "{:02x}", b);
             }
-            debug!(
+            tracing::trace!(
                 %addr,
                 payload_len = payload.len(),
                 first_byte = payload.first().copied().unwrap_or(0),
@@ -132,7 +132,7 @@ impl Server {
                 continue;
             }
             let id = pkt[0];
-            debug!(%addr, id, name=ids::name(id), len=pkt.len(), "game packet");
+            tracing::trace!(%addr, id, name=ids::name(id), len=pkt.len(), "game packet");
             if let Err(e) = self.handle_mcpe(addr, id, &pkt[1..]) {
                 let body_len = pkt.len().saturating_sub(1);
                 // Parsing behavior is unchanged; this only enriches the log line.
@@ -210,7 +210,7 @@ impl Server {
             ids::SPAWN_EXPERIENCE_ORB => self.handle_spawn_experience_orb(addr, body),
             ids::SHOW_CREDITS => self.handle_show_credits(addr, body),
             ids::BOSS_EVENT => self.handle_boss_event(addr, body),
-            // Only explicitly verified server→client packet ids may be accepted
+            // Only explicitly verified serverв†’client packet ids may be accepted
             // without inbound parsing. Every serverbound packet above has a
             // dedicated parser and handler.
             _ if ids::is_clientbound_only(id) => {
@@ -227,3 +227,4 @@ impl Server {
         }
     }
 }
+

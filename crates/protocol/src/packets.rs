@@ -119,7 +119,7 @@ pub fn text_chat(source:&str,message:&str)->Vec<u8>{ let mut w=Writer::with_id(i
 pub fn text_system(message:&str)->Vec<u8>{ let mut w=Writer::with_id(ids::TEXT); w.u8(5); w.string(message); w.into_vec() }
 pub const TEXT_RAW:u8=0; pub const TEXT_CHAT:u8=1; pub const TEXT_TRANSLATION:u8=2; pub const TEXT_POPUP:u8=3; pub const TEXT_TIP:u8=4; pub const TEXT_SYSTEM:u8=5; pub const TEXT_WHISPER:u8=6; pub const TEXT_ANNOUNCEMENT:u8=7;
 pub fn text_tip(message:&str)->Vec<u8>{ let mut w=Writer::with_id(ids::TEXT); w.u8(TEXT_TIP); w.string(message); w.into_vec() }
-pub fn text_popup(message:&str)->Vec<u8>{ let mut w=Writer::with_id(ids::TEXT); w.u8(TEXT_POPUP); w.string(message); w.into_vec() }
+pub fn text_popup(message:&str)->Vec<u8>{ let mut w=Writer::with_id(ids::TEXT); w.u8(TEXT_POPUP); w.string(""); w.string(message); w.into_vec() }
 pub fn full_chunk_data(chunk_x:i32, chunk_z:i32, data:&[u8])->Vec<u8>{
     let mut w=Writer::with_id(ids::FULL_CHUNK_DATA); w.varint(chunk_x); w.varint(chunk_z); w.blob(data); w.into_vec()
 }

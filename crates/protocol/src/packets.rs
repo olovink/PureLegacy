@@ -220,8 +220,7 @@ pub fn add_item_entity(entity_unique_id:i64, entity_runtime_id:u64, item:&Item, 
     w.varlong(entity_unique_id); w.uvarlong(entity_runtime_id);
     item.write(&mut w);
     w.vec3f(x,y,z); w.vec3f(vx,vy,vz);
-    let meta: types::Metadata = Vec::new();
-    types::write_metadata(&mut w, &meta);
+    // 1.1.5 AddItemEntity has no metadata tail (LiteCore reference)
     w.into_vec()
 }
 pub fn take_item_entity(target_runtime_id:u64, item_runtime_id:u64)->Vec<u8>{ let mut w=Writer::with_id(ids::TAKE_ITEM_ENTITY); w.uvarlong(target_runtime_id); w.uvarlong(item_runtime_id); w.into_vec() }

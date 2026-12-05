@@ -258,10 +258,17 @@ impl AdventureSettingsInput {
     pub fn muted(&self) -> bool { (self.flags & 0x400) != 0 }
 }
 pub fn parse_adventure_settings(payload:&[u8])->Result<AdventureSettingsInput>{
-    let mut r=Reader::new(payload);
     // Protocol 113 uses varuints; be tolerant to short payloads.
-    let flags = r.uvarint().or_else(|_| r.le_u32())?;
-    let permission = r.uvarint().or_else(|_| r.le_u32()).unwrap_or(0);
+    // First try varuint on a fresh reader; on fallback, try u32-LE on a fresh reader
+    // (don't reuse a partially-consumed reader from a failed uvarint attempt).
+    let mut r = Reader::new(payload);
+    if let Ok(flags) = r.uvarint() {
+        let permission = r.uvarint().unwrap_or(0);
+        return Ok(AdventureSettingsInput{flags,permission});
+    }
+    let mut r = Reader::new(payload);
+    let flags = r.le_u32()?;
+    let permission = r.le_u32().unwrap_or(0);
     Ok(AdventureSettingsInput{flags,permission})
 }
 pub fn parse_set_player_game_type(payload:&[u8])->Result<i32>{ let mut r=Reader::new(payload); r.varint() }

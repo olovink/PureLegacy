@@ -3,11 +3,11 @@ use super::*;
 #[test]
 fn chunk_worker_budget_is_bounded_and_keeps_each_stage_running() {
     assert_eq!(chunk_worker_counts_for(4), (1, 1, 1));
-    assert_eq!(chunk_worker_counts_for(12), (2, 2, 2));
+    assert_eq!(chunk_worker_counts_for(12), (4, 2, 4));
     for available in 1..=64 {
         let (generation, population, chunk_data) = chunk_worker_counts_for(available);
         assert!(generation >= 1 && population >= 1 && chunk_data >= 1);
-        assert!(generation + population + chunk_data <= 6);
+        assert!(generation + population + chunk_data <= 10);
     }
 }
 

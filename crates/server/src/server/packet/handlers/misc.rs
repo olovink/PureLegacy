@@ -173,27 +173,13 @@ impl Server {
         body: &[u8],
     ) -> Result<(), String> {
         let i = packets::parse_player_input(body).map_err(|e| e.to_string())?;
-        if !i.motion_x.is_finite() || !i.motion_y.is_finite() {
-            return Ok(());
-        }
-        let motion_x = i.motion_x.clamp(-1.0, 1.0);
-        let motion_y = i.motion_y.clamp(-1.0, 1.0);
         let metadata_packet = {
             let Some(player) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
-            if !player.is_spawned() || player.dead {
-                return Ok(());
-            }
-            let sneaking_changed = player.sneaking != i.sneaking;
-            player.input_motion = (motion_x, motion_y);
-            player.jumping = i.jumping;
-            player.sneaking = i.sneaking;
-            if sneaking_changed {
-                Some(packets::set_entity_data(
-                    player.runtime_id,
-                    &player.metadata(),
-                ))
+            // Server-authoritative application lives in `Player`.
+            if player.apply_player_input(i) {
+                Some(packets::set_entity_data(player.runtime_id, &player.metadata()))
             } else {
                 None
             }

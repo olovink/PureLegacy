@@ -2,7 +2,7 @@
 
 use protocol::{batch, ids, packets, Reader};
 use raknet::{RakEvent, RakNet, RELIABILITY_RELIABLE_ORDERED};
-use rand::Rng;
+use rand::random;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -122,7 +122,7 @@ impl Server {
     pub fn new(config: Config, rak: RakNet) -> Self {
         let seed: i64 = config
             .world_seed
-            .unwrap_or_else(|| rand::thread_rng().gen());
+            .unwrap_or_else(|| random());
         let world_name = config.world_name.clone();
         let world_dir = config
             .world_directory

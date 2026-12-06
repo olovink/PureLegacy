@@ -54,4 +54,24 @@ impl Player {
             0.0
         }
     }
+
+    /// Apply a `PlayerInputPacket`, server-side. Returns `sneaking_changed`.
+    ///
+    /// Non-finite motion is ignored; motion is clamped to `[-1,1]`; only
+    /// applies when spawned and not dead.
+    pub fn apply_player_input(&mut self, i: protocol::packets::PlayerInputInput) -> bool {
+        if !i.motion_x.is_finite() || !i.motion_y.is_finite() {
+            return false;
+        }
+        if !self.is_spawned() || self.dead {
+            return false;
+        }
+        let motion_x = i.motion_x.clamp(-1.0, 1.0);
+        let motion_y = i.motion_y.clamp(-1.0, 1.0);
+        let sneaking_changed = self.sneaking != i.sneaking;
+        self.input_motion = (motion_x, motion_y);
+        self.jumping = i.jumping;
+        self.sneaking = i.sneaking;
+        sneaking_changed
+    }
 }

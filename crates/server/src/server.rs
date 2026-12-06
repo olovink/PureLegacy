@@ -212,13 +212,18 @@ impl Server {
             self.spawn_prewarm_pending = crate::server::player::build_chunk_queue(cx, cz, r);
         }
         if !self.spawn_prewarm_pending.is_empty() {
-            let budget = self.config.chunk_sending_per_tick.saturating_mul(2).max(32);
-            for _ in 0..budget {
-                let Some((cx, cz)) = self.spawn_prewarm_pending.pop_front() else {
-                    break;
-                };
-                self.world.ensure_populated_after_poll(cx, cz);
-                self.world.prefetch_chunk_data(cx, cz);
+            // Don't block first-join/login: let stream_chunks() prioritize the
+            // connecting player instead of prewarming spawn in the foreground.
+            let has_joining_player = self.players.values().any(|p| p.completed_login && !p.spawned);
+            if !has_joining_player {
+                let budget = (self.config.chunk_sending_per_tick / 2).clamp(1, 8);
+                for _ in 0..budget {
+                    let Some((cx, cz)) = self.spawn_prewarm_pending.pop_front() else {
+                        break;
+                    };
+                    self.world.ensure_populated_after_poll(cx, cz);
+                    self.world.prefetch_chunk_data(cx, cz);
+                }
             }
         }
         self.stream_chunks();

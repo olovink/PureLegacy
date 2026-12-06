@@ -1,4 +1,4 @@
-﻿//! Batch packet (id `0xfe`) encoding and decoding.
+//! Batch packet (id `0xfe`) encoding and decoding.
 
 use std::io::{Read, Write};
 
@@ -12,7 +12,7 @@ use crate::reader::{ProtoError, Reader, Result};
 const MAX_BATCH_UNCOMPRESSED: usize = 4 * 1024 * 1024;
 const MAX_BATCH_PACKETS: usize = 4096;
 const BATCH_THRESHOLD: usize = 256;
-pub const DEFAULT_COMPRESSION_LEVEL: u8 = 0;
+pub const DEFAULT_COMPRESSION_LEVEL: u8 = 9;
 pub const MAX_COMPRESSION_LEVEL: u8 = 9;
 static COMPRESSION_LEVEL: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(DEFAULT_COMPRESSION_LEVEL);

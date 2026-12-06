@@ -30,7 +30,10 @@ fn send_bulk_prefix<P: AsRef<[u8]>>(
 ) -> usize {
     let mut count = packets.len().min(max_packets);
     while count > 0 {
-        let encoded = batch::encode(&packets[..count]);
+        let encoded = {
+            let _e = crate::profiler::scope("net.batch_encode_bulk");
+            batch::encode(&packets[..count])
+        };
         if send(&encoded) {
             return count;
         }

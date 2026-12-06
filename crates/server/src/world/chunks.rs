@@ -171,15 +171,21 @@ impl World {
 
     /// Read one indexed chunk from LevelDB and convert it to the in-memory form.
     fn load_stored_chunk(&self, key: (i32, i32)) -> Option<Arc<GeneratedChunk>> {
+        let _prof = crate::profiler::scope("world.stored_load");
         let meta = self.stored_index.get(&key)?;
         let storage = self.storage.as_ref()?;
-        let raw = storage.load_chunk(key.0, key.1, &meta.subchunk_ys, meta.has_data_2d)?;
-        let (_, (generated, _populated)) =
-            Self::stored_chunk_to_generated(self.generator.as_ref(), raw)?;
+        let raw = {
+            let _db = crate::profiler::scope("world.stored_load.db");
+            storage.load_chunk(key.0, key.1, &meta.subchunk_ys, meta.has_data_2d)?
+        };
+        let (_, (generated, _populated)) = {
+            let _conv = crate::profiler::scope("world.stored_load.convert");
+            Self::stored_chunk_to_generated(self.generator.as_ref(), raw)?
+        };
         Some(Arc::new(generated))
     }
 
-    fn stored_meta_populated(&self, key: &(i32, i32)) -> bool {
+    pub(super) fn stored_meta_populated(&self, key: &(i32, i32)) -> bool {
         self.stored_index
             .get(key)
             .map(|m| m.populated)

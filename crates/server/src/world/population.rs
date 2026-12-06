@@ -51,6 +51,18 @@ impl World {
             return true;
         }
 
+        // Persisted chunks are authoritative: never run population over them
+        // again (that would rewrite identical data and mark them dirty).
+        let center = (chunk_x, chunk_z);
+        if self.stored_index.contains_key(&center)
+            && self.stored_get(center).is_some()
+            && self.stored_meta_populated(&center)
+        {
+            self.pipeline.mark_generated(chunk_x, chunk_z);
+            self.pipeline.mark_populated(chunk_x, chunk_z);
+            return true;
+        }
+
         // Stage 1: terrain generation. Neighbours must exist before population
         // so features can read and write across all eight borders. Base
         // generation runs on background workers; if any neighbour is not ready,

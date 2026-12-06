@@ -72,6 +72,8 @@ impl StorageWorker {
 
         let handle = thread::Builder::new()
             .name("world-storage".into())
+            // Full-world startup scan can use deep storage decode stacks on large worlds.
+            .stack_size(16 * 1024 * 1024)
             .spawn(move || {
                 let load_started = Instant::now();
                 let mut pending: Vec<ChunkSnapshot> = Vec::new();

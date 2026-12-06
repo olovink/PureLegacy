@@ -175,6 +175,7 @@ impl World {
         let raw_chunk_count = loaded.raw_chunk_count;
         let valid_chunk_count = loaded.valid_chunk_count;
         let prepare_time = loaded.prepare_time;
+        self.load_total = valid_chunk_count;
         if !complete {
             self.load_install = Some(loaded);
             return false;
@@ -235,14 +236,114 @@ impl World {
         }
     }
 
-    #[cfg(test)]
+    /// Block until the full world database has been scanned, prepared and
+    /// installed, before the server is enabled. Bukkit-style preload: no
+    /// first-join terrain-generation stall.
     pub fn wait_for_load(&mut self) {
+        let started = std::time::Instant::now();
+        tracing::info!("World preload: waiting for world database scan...");
+        let mut last_status: Option<(usize, usize)> = None;
+        let mut last_report = started;
         while !self.world_loaded {
             self.poll_world_load();
             if !self.world_loaded {
+                let status = (self.stored_chunks.len(), self.load_total);
+                if last_status != Some(status)
+                    && last_report.elapsed() >= std::time::Duration::from_millis(250)
+                {
+                    if status.1 > 0 {
+                        let pct = (status.0 as f64 / status.1.max(1) as f64 * 100.0).min(100.0);
+                        tracing::info!(
+                            "World preload: {}/{} chunks installed ({:.0}%)",
+                            status.0,
+                            status.1,
+                            pct
+                        );
+                    } else {
+                        tracing::info!("World preload: preparing chunks...");
+                    }
+                    last_status = Some(status);
+                    last_report = std::time::Instant::now();
+                }
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
+        // Drain any chunk-generation work before enabling the server.
+        self.poll_chunk_workers();
+        tracing::info!(
+            "World preload complete: {} persisted chunks, {} stored chunks in {:?}",
+            self.load_total,
+            self.stored_chunks.len(),
+            started.elapsed()
+        );
+
+        // Rockstar/vanilla-style spawn area preparation before enabling server.
+        self.initial_world_chunk_load();
+    }
+
+    /// Prepare spawn-area chunks before enabling the server (rockstar-style
+    /// `Preparing spawn area`). Vanilla preloads 25x25 chunks around spawn
+    /// (-192..=192 blocks, 16-block steps = 625 chunks).
+    #[allow(dead_code)]
+    pub fn initial_world_chunk_load(&mut self) {
+        const START_REGION_BLOCKS: i32 = 192;
+        const CHUNK_SIZE: i32 = 16;
+        const TOTAL_CHUNKS: usize = 625;
+
+        let (sx, _sy, sz) = self.spawn_point();
+        let spawn_x = sx.floor() as i32;
+        let spawn_z = sz.floor() as i32;
+
+        let started = std::time::Instant::now();
+        tracing::info!("Preparing start region for level 0");
+        tracing::info!("Preparing spawn area 0%");
+
+        let mut done = 0usize;
+        let mut last_report = started;
+        let mut lx = -START_REGION_BLOCKS;
+        while lx <= START_REGION_BLOCKS {
+            let mut lz = -START_REGION_BLOCKS;
+            while lz <= START_REGION_BLOCKS {
+                let cx = (spawn_x + lx) >> 4;
+                let cz = (spawn_z + lz) >> 4;
+
+                // `provideChunk` in rockstar/vanilla; prepare synchronously
+                // enough by draining workers until ready.
+                let mut spins = 0usize;
+                while !self.ensure_populated_after_poll(cx, cz) {
+                    self.poll_chunk_workers();
+                    self.poll_population();
+                    spins += 1;
+                    if spins > 10_000 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                self.poll_chunk_workers();
+                self.poll_population();
+                self.prefetch_chunk_data(cx, cz);
+
+                done += 1;
+                if last_report.elapsed() >= std::time::Duration::from_millis(1000) {
+                    tracing::info!(
+                        "Preparing spawn area {}%",
+                        (done * 100 / TOTAL_CHUNKS).min(100)
+                    );
+                    last_report = std::time::Instant::now();
+                }
+
+                lz += CHUNK_SIZE;
+            }
+            lx += CHUNK_SIZE;
+        }
+
+        self.poll_chunk_workers();
+        self.poll_population();
+        tracing::info!(
+            "Preparing spawn area 100% ({} chunks in {:?})",
+            done,
+            started.elapsed()
+        );
     }
 }
 

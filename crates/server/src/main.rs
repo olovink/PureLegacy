@@ -1,4 +1,4 @@
-pub mod blocks;
+﻿pub mod blocks;
 mod cli;
 mod logging;
 pub mod profiler;
@@ -28,7 +28,6 @@ async fn main() {
     if config.profile {
         profiler::set_enabled(true);
     }
-    protocol::batch::set_compression_level(config.compression_level);
 
     // Create console editor+printer before logging init so tracing can own the printer.
     let console = server::console::create();
@@ -95,6 +94,9 @@ async fn main() {
         info!("Interactive TTY unavailable; using line-based console input");
         server::console::spawn_stdin_readloop(console_tx);
     }
+    // Preload the whole world before enabling the server (Bukkit-style):
+    // wait for LevelDB scan + prepared chunks to be fully installed first.
+    server.world.wait_for_load();
     server.tick();
     info!("PureLegacy listening on {bind} (protocol 113, MCPE 1.1.0.55)");
     let mut buf = vec![0u8; 2048];

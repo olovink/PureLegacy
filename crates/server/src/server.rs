@@ -15,7 +15,8 @@ pub(crate) const DAY_LENGTH_TICKS: i32 = 24_000;
 const MOTD_REFRESH_INTERVAL_TICKS: i64 = TICKS_PER_SECOND;
 const STORAGE_METRICS_INTERVAL_TICKS: i64 = TICKS_PER_SECOND * 30;
 const STORAGE_METRICS_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
-const MAX_BULK_PACKETS_PER_FLUSH: usize = 64;
+// Keep bulk batches small: large zlib batches block the tick (especially in debug).
+const MAX_BULK_PACKETS_PER_FLUSH: usize = 4;
 const MAX_OUTBOX_PACKETS: usize = 512;
 const MAX_OUTBOX_BYTES: usize = 4 * 1024 * 1024;
 const OUTBOX_PRESSURE_CHUNK_DROP_INCREMENT: u8 = 4;

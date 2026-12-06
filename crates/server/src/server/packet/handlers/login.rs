@@ -452,10 +452,12 @@ impl Server {
             // Prefetch a small lookahead from the queue. The current `to_send`
             // batch is handled immediately below (and will enqueue on miss there),
             // so prefetching it here would duplicate expensive neighbor/mod work.
-            let mut prefetch = [(0i32, 0i32); 16];
+            // During join keep this tiny to avoid extra generation pressure.
+            let prefetch_limit = if has_joining_player { 2 } else { 8 };
+            let mut prefetch = [(0i32, 0i32); 8];
             let mut prefetch_n = 0usize;
             if let Some(p) = self.players.get(&addr) {
-                for &ch in p.chunk_queue.iter().take(prefetch.len()) {
+                for &ch in p.chunk_queue.iter().take(prefetch_limit.min(prefetch.len())) {
                     prefetch[prefetch_n] = ch;
                     prefetch_n += 1;
                 }

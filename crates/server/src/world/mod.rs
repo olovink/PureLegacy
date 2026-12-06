@@ -180,6 +180,8 @@ pub struct World {
     load_prepare_rx: Option<std::sync::mpsc::Receiver<load::PreparedLoadedWorld>>,
     load_install: Option<load::PreparedLoadedWorld>,
     world_loaded: bool,
+    /// Total chunks in the persisted world being preloaded (for status output).
+    load_total: usize,
     /// Chunks whose serialized data changed after being cached/sent.
     /// Populators can write into adjacent chunks; those must be re-sent.
     dirty_chunks: std::collections::HashSet<(i32, i32)>,
@@ -230,6 +232,7 @@ impl World {
             load_prepare_rx: None,
             load_install: None,
             world_loaded: true,
+            load_total: 0,
             dirty_chunks: std::collections::HashSet::new(),
             save_dirty: HashMap::new(),
             save_inflight: HashMap::new(),
@@ -276,6 +279,7 @@ impl World {
                     load_prepare_rx: None,
                     load_install: None,
                     world_loaded: false,
+                    load_total: 0,
                     dirty_chunks: std::collections::HashSet::new(),
                     save_dirty: HashMap::new(),
                     save_inflight: HashMap::new(),

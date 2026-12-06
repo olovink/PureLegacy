@@ -1,4 +1,4 @@
-//! `server.properties` loading for PureLegacy (Bedrock 1.1.5 / protocol 113).
+﻿//! `server.properties` loading for PureLegacy (Bedrock 1.1.5 / protocol 113).
 //!
 //! Simple `key=value` format with `#`/`!` comments. Existing files are never
 //! rewritten; a default `server.properties` is created only when missing.
@@ -101,7 +101,7 @@ impl Default for Config {
             world_name: "world".into(),
             world_seed: None,
             world_directory: None,
-            compression_level: protocol::batch::DEFAULT_COMPRESSION_LEVEL,
+            compression_level: 0,
             plugins_dir: "plugins".into(),
         }
     }

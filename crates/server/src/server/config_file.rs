@@ -28,13 +28,6 @@ network:
   query: true
   compression-level: 6
 
-server:
-  whitelist: false
-  profile: false
-  max-players: 20
-  gamemode: 1
-  motd: "PureLegacy Server"
-
 plugins:
   directory: "plugins"
 "#;

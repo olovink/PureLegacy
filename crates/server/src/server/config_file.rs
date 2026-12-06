@@ -691,7 +691,7 @@ unknown-key=ignored
     #[test]
     fn pure_yml_applies_network_compression_level() {
         let mut c = Config::default();
-        assert_eq!(c.compression_level, 6);
+        assert_eq!(c.compression_level, 0);
         apply_pure_config_text(&mut c, "network:\n  compression-level: 1\n");
         assert_eq!(c.compression_level, 1);
         apply_pure_config_text(&mut c, "network:\n  compression-level: 99\n");
@@ -732,8 +732,8 @@ world:
         assert!(c.profile);
         assert_eq!(c.max_players, 10);
         assert_eq!(c.gamemode, 1);
-        // network.compression-level not set here; default 6 retained.
-        assert_eq!(c.compression_level, 6);
+        // network.compression-level not set here; default 0 retained.
+        assert_eq!(c.compression_level, 0);
         assert_eq!(c.motd, "Hello");
         assert_eq!(c.name, "MyName");
         assert_eq!(c.world_name, "testworld");

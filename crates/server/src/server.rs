@@ -26,6 +26,7 @@ const OUTBOX_PRESSURE_PACKET_DROP_INCREMENT: u8 = 1;
 // Production `flush_outboxes` bulk now uses `net_compress::NetCompress`
 // (ordered + sync drained + `rak_full`->requeue, no shrink re-encode).
 // `send_bulk_prefix` is retained for ordered shrink-retry callers/tests.
+#[cfg(test)]
 fn send_bulk_prefix<P: AsRef<[u8]>>(
     packets: &[P],
     max_packets: usize,
@@ -132,7 +133,8 @@ impl Server {
             world_name, world_dir, seed
         );
         let world = World::open_named(&world_dir, seed, &world_name, config.gamemode);
-        let world_time = crate::world_storage::read_level_dat_time(std::path::Path::new(&world_dir));
+        let world_time =
+            crate::world_storage::read_level_dat_time(std::path::Path::new(&world_dir));
         let mut admin = admin::AdminLists::load(".");
         admin.set_whitelist_enabled(config.whitelist);
         let mut plugins = plugin::PluginManager::new(config.plugins_dir.clone());
@@ -267,7 +269,10 @@ impl Server {
         let min_ping_ms = if sessions.is_empty() {
             0.0
         } else {
-            sessions.iter().map(|s| s.srtt_ms).fold(f64::INFINITY, f64::min)
+            sessions
+                .iter()
+                .map(|s| s.srtt_ms)
+                .fold(f64::INFINITY, f64::min)
         };
 
         let online_players = self.players.values().filter(|p| p.completed_login).count() as u32;
@@ -275,7 +280,14 @@ impl Server {
 
         // Feed the strong profiler.
         crate::profiler::gauge("net.avg_ping_ms", avg_ping_ms);
-        crate::profiler::gauge("net.min_ping_ms", if sessions.is_empty() { 0.0 } else { min_ping_ms });
+        crate::profiler::gauge(
+            "net.min_ping_ms",
+            if sessions.is_empty() {
+                0.0
+            } else {
+                min_ping_ms
+            },
+        );
         crate::profiler::gauge("net.max_ping_ms", max_ping_ms);
         crate::profiler::gauge("net.sessions", sessions.len() as f64);
         crate::profiler::gauge("net.online_players", online_players as f64);

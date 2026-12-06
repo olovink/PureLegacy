@@ -1,5 +1,8 @@
 //! Player/session state and small gameplay helpers.
 
+pub mod config;
+pub use config::{AuthTrustMode, Config};
+
 use protocol::types::{self, Item, Metadata};
 use std::collections::{HashSet, VecDeque};
 use std::hash::BuildHasherDefault;
@@ -15,105 +18,6 @@ pub const MAX_HEALTH: i32 = 20;
 pub const VOID_DAMAGE_Y: f32 = -8.0;
 /// PMMP's `SimpleTransactionGroup` lifetime before it is discarded.
 const TRANSACTION_GROUP_TIMEOUT_SECS: f64 = 8.0;
-
-/// Explicit trust mode for login identity.
-///
-/// NOTE: this does NOT perform cryptographic Mojang/Xbox chain verification.
-/// `RequireXboxIdentity` enforces strict *shape* of `identity`/`XUID`
-/// (valid UUID + numeric XUID) in addition to presence, for protocol-113
-/// online-style mode. Offline/1.1.5 compatibility remains default.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AuthTrustMode {
-    Offline,
-    RequireXboxIdentity,
-}
-
-impl AuthTrustMode {
-    pub fn requires_xbox_identity(self) -> bool {
-        matches!(self, AuthTrustMode::RequireXboxIdentity)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Config {
-    pub name: String,
-    pub max_players: u32,
-    pub motd: String,
-    pub gamemode: i32,
-    pub port: u16,
-    pub query_enabled: bool,
-    pub rcon_enabled: bool,
-    pub rcon_port: u16,
-    pub rcon_password: String,
-    pub log_level: String,
-    pub log_console: bool,
-    pub log_file: bool,
-    pub log_file_path: String,
-    pub log_target: bool,
-    pub log_threads: bool,
-    pub log_thread_ids: bool,
-    pub log_color: bool,
-    pub log_timestamp: bool,
-    /// Legacy alias for online-style Xbox identity requirement.
-    /// If true, effective trust is `RequireXboxIdentity`.
-    pub xbox_auth: bool,
-    /// Explicit trust mode. `xbox_auth=true` OR `auth_mode=RequireXboxIdentity` require strict identity shape.
-    pub auth_mode: AuthTrustMode,
-    pub whitelist: bool,
-    pub profile: bool,
-    /// LiteCore's `chunk-sending.per-tick`, bounded to keep tick work finite.
-    pub chunk_sending_per_tick: usize,
-    /// LiteCore's `chunk-sending.spawn-radius`.
-    pub chunk_sending_spawn_radius: i32,
-    /// World directory and initial LevelName metadata (`world-name`).
-    pub world_name: String,
-    /// Seed used only when creating a world without saved seed metadata.
-    pub world_seed: Option<i64>,
-    /// Optional explicit world directory (`world-directory`).
-    pub world_directory: Option<String>,
-
-    /// zlib compression level for protocol batch packets (`network.compression-level`),
-    /// `0..=9`, default 6 (LiteCore). `0` = stored zlib; small batches below the
-    /// 256-byte threshold are always stored. Forwarded to `protocol::batch`.
-    pub compression_level: u8,
-    /// Directory to load dynamic plugins from.
-    pub plugins_dir: String,
-}
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            name: "PureLegacy".into(),
-            max_players: 20,
-            motd: "PureLegacy Server".into(),
-            gamemode: 1,
-            port: 19132,
-            query_enabled: true,
-            rcon_enabled: false,
-            rcon_port: 19132,
-            rcon_password: String::new(),
-            log_level: "info".into(),
-            log_console: true,
-            log_file: true,
-            log_file_path: "logs/latest.log".into(),
-            log_target: true,
-            log_threads: false,
-            log_thread_ids: false,
-            log_color: true,
-            log_timestamp: true,
-            xbox_auth: false,
-            auth_mode: AuthTrustMode::Offline,
-            whitelist: false,
-            profile: false,
-            chunk_sending_per_tick: 32,
-            chunk_sending_spawn_radius: 4,
-            world_name: "world".into(),
-            world_seed: None,
-            world_directory: None,
-            compression_level: protocol::batch::DEFAULT_COMPRESSION_LEVEL,
-            plugins_dir: "plugins".into(),
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingInventoryTransaction {
@@ -1495,7 +1399,9 @@ mod tests {
     fn adventure_flags(p: &Player) -> u32 {
         let pkt = p.adventure_settings_packet();
         assert_eq!(pkt[0], protocol::ids::ADVENTURE_SETTINGS);
-        protocol::packets::parse_adventure_settings(&pkt[1..]).unwrap().flags()
+        protocol::packets::parse_adventure_settings(&pkt[1..])
+            .unwrap()
+            .flags()
     }
 
     #[test]
@@ -1505,8 +1411,14 @@ mod tests {
         // Survival, not op, auto-jump on, not flying.
         let p = player();
         let flags = adventure_flags(&p);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_AUTO_JUMP, pk::ADVENTURE_FLAG_AUTO_JUMP);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_BUILDER, pk::ADVENTURE_FLAG_WORLD_BUILDER);
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_AUTO_JUMP,
+            pk::ADVENTURE_FLAG_AUTO_JUMP
+        );
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_WORLD_BUILDER,
+            pk::ADVENTURE_FLAG_WORLD_BUILDER
+        );
         assert_eq!(flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT, 0);
         assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_IMMUTABLE, 0);
         assert_eq!(flags & pk::ADVENTURE_FLAG_IS_FLYING, 0);
@@ -1518,8 +1430,14 @@ mod tests {
         let mut p = player();
         p.gamemode = 1;
         let flags = adventure_flags(&p);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT, pk::ADVENTURE_FLAG_ALLOW_FLIGHT);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_BUILDER, pk::ADVENTURE_FLAG_WORLD_BUILDER);
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT,
+            pk::ADVENTURE_FLAG_ALLOW_FLIGHT
+        );
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_WORLD_BUILDER,
+            pk::ADVENTURE_FLAG_WORLD_BUILDER
+        );
 
         // Adventure: worldBuilder off.
         let mut p = player();
@@ -1530,11 +1448,23 @@ mod tests {
         let mut p = player();
         p.set_gamemode(3);
         let flags = adventure_flags(&p);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_IMMUTABLE, pk::ADVENTURE_FLAG_WORLD_IMMUTABLE);
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_WORLD_IMMUTABLE,
+            pk::ADVENTURE_FLAG_WORLD_IMMUTABLE
+        );
         assert_eq!(flags & pk::ADVENTURE_FLAG_NO_PVP, pk::ADVENTURE_FLAG_NO_PVP);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_NO_CLIP, pk::ADVENTURE_FLAG_NO_CLIP);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT, pk::ADVENTURE_FLAG_ALLOW_FLIGHT);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_IS_FLYING, pk::ADVENTURE_FLAG_IS_FLYING);
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_NO_CLIP,
+            pk::ADVENTURE_FLAG_NO_CLIP
+        );
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT,
+            pk::ADVENTURE_FLAG_ALLOW_FLIGHT
+        );
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_IS_FLYING,
+            pk::ADVENTURE_FLAG_IS_FLYING
+        );
         assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_BUILDER, 0);
 
         // auto_jump reflects the stored client preference.
@@ -1546,7 +1476,10 @@ mod tests {
         let mut p = player();
         p.flying = true;
         p.gamemode = 1;
-        assert_eq!(adventure_flags(&p) & pk::ADVENTURE_FLAG_IS_FLYING, pk::ADVENTURE_FLAG_IS_FLYING);
+        assert_eq!(
+            adventure_flags(&p) & pk::ADVENTURE_FLAG_IS_FLYING,
+            pk::ADVENTURE_FLAG_IS_FLYING
+        );
 
         // Operator permission.
         let mut p = player();

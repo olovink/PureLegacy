@@ -23,6 +23,9 @@ const OUTBOX_PRESSURE_PACKET_DROP_INCREMENT: u8 = 1;
 
 /// Send the largest prefix that fits the transport, reducing the batch on
 /// failure so one oversized chunk batch cannot permanently block the outbox.
+// Production `flush_outboxes` bulk now uses `net_compress::NetCompress`
+// (ordered + sync drained + `rak_full`->requeue, no shrink re-encode).
+// `send_bulk_prefix` is retained for ordered shrink-retry callers/tests.
 fn send_bulk_prefix<P: AsRef<[u8]>>(
     packets: &[P],
     max_packets: usize,
@@ -32,7 +35,6 @@ fn send_bulk_prefix<P: AsRef<[u8]>>(
     while count > 0 {
         let encoded = {
             let _e = crate::profiler::scope("net.batch_encode_bulk");
-            // zlib level from pure.yml `network.compression-level`.
             batch::encode(&packets[..count])
         };
         if send(&encoded) {
@@ -55,6 +57,7 @@ pub mod config_file;
 pub mod console;
 
 pub mod entity;
+pub(crate) mod net_compress;
 pub mod packet;
 pub mod player;
 pub mod plugin;
@@ -111,6 +114,8 @@ pub struct Server {
     pub(crate) spawn_prewarmed: bool,
     pub(crate) spawn_prewarm_pending: std::collections::VecDeque<(i32, i32)>,
     pub(crate) plugins: plugin::PluginManager,
+    /// `net-compress` ordered + sync-drained batch-compression worker.
+    pub(crate) net_compress: net_compress::NetCompress,
 }
 impl Server {
     pub fn new(config: Config, rak: RakNet) -> Self {
@@ -153,6 +158,7 @@ impl Server {
             spawn_prewarmed: false,
             spawn_prewarm_pending: std::collections::VecDeque::new(),
             plugins,
+            net_compress: net_compress::NetCompress::new(),
         }
     }
     pub fn handle_datagram(&mut self, data: &[u8], addr: SocketAddr) {
@@ -368,22 +374,33 @@ impl Server {
                     }
                 }
                 if !bulk.is_empty() {
-                    let sent = if rak_full {
-                        0
-                    } else {
-                        send_bulk_prefix(&bulk, MAX_BULK_PACKETS_PER_FLUSH, |packet| {
-                            let _s = crate::profiler::scope("net.rak_send");
-                            rak.send(addr, packet, RELIABILITY_RELIABLE_ORDERED)
-                        })
-                    };
+                    // `net-compress` ordered + sync drained + `rak.send` sync;
+                    // `critical` already sent; `rak_full`/!ok -> requeue on tick.
+                    // No async shrink-retry `send_bulk_prefix` (div_ceil(2)).
+                    let bulk_len = bulk.len();
+                    let mut sent = 0usize;
+                    if !rak_full {
+                        // Preserve `MAX_BULK_PACKETS_PER_FLUSH`, ordered; no shrink retry.
+                        for chunk in bulk.chunks(MAX_BULK_PACKETS_PER_FLUSH) {
+                            let packets = chunk; // `&[Arc<[u8]>]`, ordered FULL_CHUNK_DATA
+                            let encoded = self.net_compress.encode(packets);
+                            let ok = {
+                                let _s = crate::profiler::scope("net.rak_send");
+                                rak.send(addr, &encoded, RELIABILITY_RELIABLE_ORDERED)
+                            };
+                            if ok {
+                                sent += packets.len();
+                            } else {
+                                // `rak_full`/`!ok`: stop; requeue remaining on tick.
+                                break;
+                            }
+                        }
+                    }
                     // `bulk` is exclusively FULL_CHUNK_DATA chunks.
                     crate::profiler::counter("net.chunks_sent", sent as u64);
                     crate::profiler::counter("net.packets_sent", sent as u64);
                     crate::profiler::counter("net.bulk_packets_sent", sent as u64);
-                    crate::profiler::counter(
-                        "net.frames_requeued",
-                        (bulk.len() - sent) as u64,
-                    );
+                    crate::profiler::counter("net.frames_requeued", (bulk_len - sent) as u64);
                     requeue.extend(bulk.into_iter().skip(sent));
                 }
                 if !requeue.is_empty() {

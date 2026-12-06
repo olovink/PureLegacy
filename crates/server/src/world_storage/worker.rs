@@ -79,8 +79,11 @@ impl StorageWorker {
                     let _prof = crate::profiler::scope("world_storage.load_db");
                     load_db(&mut db, &rx, &done_tx, &thread_metrics, &mut pending)
                 };
+                let scan_ms = load_started.elapsed().as_secs_f64() * 1000.0;
                 crate::profiler::counter("world_storage.bedrock_chunks_scanned", scan.bedrock_chunks.len() as u64);
                 crate::profiler::counter("world_storage.modifications_scanned", scan.modifications.len() as u64);
+                crate::profiler::gauge("world_storage.last_load_db_ms", scan_ms);
+                crate::profiler::gauge("world_storage.last_scan_chunks", scan.bedrock_chunks.len() as f64);
                 info!(
                     "World DB scan: legacy_seed={:?} populated={} modifications={} bedrock_chunks={} in {:?}{}",
                     scan.legacy_seed,

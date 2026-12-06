@@ -268,28 +268,8 @@ impl Server {
             if !player.is_spawned() || player.dead || i.window_id != 0 {
                 return Ok(());
             }
-            let recipe = Self::match_crafting_recipe(&i.input, &i.output);
-            let crafted = recipe.is_some_and(|(ingredients, result)| {
-                let enough = ingredients
-                    .iter()
-                    .all(|(id, damage, count)| player.count_items(*id, *damage) >= *count);
-                if !enough {
-                    return false;
-                }
-                for &(id, damage, count) in &ingredients {
-                    player.take_items(id, damage, count);
-                }
-                if player.add_item(result.clone()) {
-                    true
-                } else {
-                    // The ingredient removal and result insertion form one
-                    // atomic operation from the client's point of view.
-                    for &(id, damage, count) in &ingredients {
-                        let _ = player.add_item(Item::new(id, damage, count as u8));
-                    }
-                    false
-                }
-            });
+            // authoritative recipe table + atomic apply in `Player::apply_crafting`.
+            let crafted = player.apply_crafting(&i);
             (
                 packets::container_set_content(
                     0,
@@ -314,47 +294,6 @@ impl Server {
         Ok(())
     }
 
-    fn match_crafting_recipe(
-        input: &[Item],
-        output: &[Item],
-    ) -> Option<(Vec<(i32, i16, u32)>, Item)> {
-        let candidates: &[(i32, i16, u32, i32, i16, u8)] = &[
-            (17, 0, 1, 5, 0, 4),
-            (5, 0, 2, 280, 0, 4),
-            (5, 0, 4, 58, 0, 1),
-        ];
-        let mut supplied = Vec::new();
-        for item in input {
-            if item.is_air() {
-                continue;
-            }
-            let entry = supplied
-                .iter_mut()
-                .find(|(id, damage, _)| *id == item.id && *damage == item.damage);
-            if let Some((_, _, count)) = entry {
-                *count += item.count.max(1) as u32;
-            } else {
-                supplied.push((item.id, item.damage, item.count.max(1) as u32));
-            }
-        }
-        for &(id, damage, needed, out_id, out_damage, out_count) in candidates {
-            if supplied != vec![(id, damage, needed)] {
-                continue;
-            }
-            if output.len() != 1
-                || output[0].id != out_id
-                || output[0].damage != out_damage
-                || output[0].count != out_count
-            {
-                continue;
-            }
-            return Some((
-                vec![(id, damage, needed)],
-                Item::new(out_id, out_damage, out_count),
-            ));
-        }
-        None
-    }
 
     /// `PurchaseReceipt`: store purchases are not implemented. Validate and log
     /// instead of silently discarding the decoded receipts.

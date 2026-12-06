@@ -3,6 +3,7 @@
 pub mod adventure;
 pub mod chunks;
 pub mod combat;
+pub mod crafting;
 pub mod gamemode;
 pub mod inventory;
 pub mod metadata;
@@ -122,6 +123,19 @@ pub struct Player {
 }
 
 impl Player {
+    /// Authoritative crafting (`CraftingEvent`). Server owns recipe table;
+    /// client-selected output only matches; ingredients + result atomic;
+    /// returns `true` if a recipe applied. `window_id==0`, spawned, not dead.
+    pub fn apply_crafting(&mut self, i: &protocol::packets::CraftingEventInput) -> bool {
+        if !self.is_spawned() || self.dead || i.window_id != 0 {
+            return false;
+        }
+        let Some(recipe) = crafting::match_recipe(&i.input, &i.output, i.window_id) else {
+            return false;
+        };
+        crafting::apply_recipe(self, recipe)
+    }
+
     pub fn new(
         name: String,
         uuid_wire: [u8; 16],
@@ -856,5 +870,35 @@ mod tests {
         assert_eq!(fall_damage_with_landing(d, ids::BED), 3); // 7*0.5 floor=3
         assert_eq!(fall_damage_with_landing(d, ids::BED), 3);
         assert_eq!(fall_damage_with_landing(2.0, ids::AIR), 0); // <=3
+    }
+
+    #[test]
+    fn apply_crafting_authoritative_table_atomic() {
+        let mut p = player();
+        p.spawned = true;
+        p.inventory[0] = Item::new(17, 0, 1); // log
+        let out = vec![Item::new(5, 0, 4)]; // planks
+        let input = vec![Item::new(17, 0, 1)];
+        let ev = protocol::packets::CraftingEventInput {
+            window_id: 0,
+            recipe_type: 0,
+            recipe_id: 0,
+            uuid: [0; 16],
+            input: input.clone(),
+            output: out.clone(),
+        };
+        assert!(p.apply_crafting(&ev));
+        assert_eq!(p.count_items(5, 0), 4);
+        assert_eq!(p.count_items(17, 0), 0);
+        // no ingredients -> no-op
+        assert!(!p.apply_crafting(&ev));
+        assert_eq!(p.count_items(5, 0), 4);
+        // client-selected result not in table -> reject
+        let mut ev2 = ev.clone();
+        ev2.input = vec![Item::new(17, 0, 1)];
+        p.add_item(Item::new(17, 0, 1));
+        ev2.output = vec![Item::new(5, 0, 99)];
+        assert!(!p.apply_crafting(&ev2));
+        assert_eq!(p.count_items(17, 0), 1); // not consumed
     }
 }

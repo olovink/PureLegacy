@@ -128,35 +128,21 @@ impl Server {
         body: &[u8],
     ) -> Result<(), String> {
         let i = packets::parse_entity_fall(body).map_err(|e| e.to_string())?;
-        if !i.fall_distance.is_finite() || i.fall_distance < 0.0 {
-            return Ok(());
-        }
         debug!(
             %addr,
             client_distance = i.fall_distance,
             unknown = i.unknown,
             "entity fall"
         );
-        let (server_distance, can_fall) = {
-            let Some(player) = self.players.get(&addr) else {
+        // Server-authoritative fall accounting lives in `Player`.
+        let damage = {
+            let Some(player) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
-            if !player.is_spawned() || player.dead || i.entity_runtime_id != player.runtime_id {
-                return Ok(());
-            }
-            (
-                player.fall_distance,
-                player.is_survival() || player.gamemode == 2,
-            )
+            player.apply_entity_fall(i.entity_runtime_id, i.fall_distance)
         };
-        if let Some(player) = self.players.get_mut(&addr) {
-            player.fall_distance = 0.0;
-        }
-        if can_fall {
-            let damage = crate::server::player::fall_damage(server_distance);
-            if damage > 0 {
-                self.damage_player(addr, damage);
-            }
+        if let Some(damage) = damage {
+            self.damage_player(addr, damage);
         }
         Ok(())
     }

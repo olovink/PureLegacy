@@ -199,3 +199,33 @@ pub fn apply_recipe(player: &mut super::Player, recipe: &Recipe) -> bool {
         false
     }
 }
+
+/// Build `CraftingData` (protocol-113 `crafting_data_full`) from `RECIPES`.
+///
+/// Shapeless entries; server-authoritative table also used by `apply_crafting`.
+/// UUIDs deterministic per recipe; `clean_recipes=true`.
+pub fn crafting_data_packet() -> Vec<u8> {
+    use protocol::packets::CraftingRecipe;
+    let recipes: Vec<CraftingRecipe> = RECIPES
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (out_id, out_damage, out_count) = r.result;
+            let mut uuid = [0u8; 16];
+            uuid[0] = b'P';
+            uuid[1] = b'L';
+            let n = (i as u32).to_le_bytes();
+            uuid[4..8].copy_from_slice(&n);
+            CraftingRecipe::Shapeless {
+                input: r
+                    .ingredients
+                    .iter()
+                    .map(|(id, damage, count)| Item::new(*id, *damage, *count as u8))
+                    .collect(),
+                output: vec![Item::new(out_id, out_damage, out_count)],
+                uuid,
+            }
+        })
+        .collect();
+    protocol::packets::crafting_data_full(&recipes, true)
+}

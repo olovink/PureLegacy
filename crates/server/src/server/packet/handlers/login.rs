@@ -221,7 +221,7 @@ impl Server {
                 held_slot,
                 0,
             ),
-            packets::crafting_data(),
+            crate::server::player::crafting::crafting_data_packet(),
         ];
         let cmds = self
             .players

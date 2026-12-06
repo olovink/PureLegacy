@@ -1,0 +1,22 @@
+// Generated block definition: StandingSign
+define_block_class!(
+    StandingSign,
+    BlockInfo::new(
+        ids::BLOCK_ID_STANDING_SIGN,
+        "standing_sign",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

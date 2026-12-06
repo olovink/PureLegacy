@@ -1,0 +1,22 @@
+// Generated block definition: ChainCommandBlock
+define_block_class!(
+    ChainCommandBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_CHAIN_COMMAND_BLOCK,
+        "chain_command_block",
+        -1.0,
+        3600000.0,
+        false,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

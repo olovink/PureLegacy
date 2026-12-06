@@ -1,0 +1,22 @@
+// Generated block definition: Torch
+define_block_class!(
+    Torch,
+    BlockInfo::new(
+        ids::BLOCK_ID_TORCH,
+        "torch",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        14,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

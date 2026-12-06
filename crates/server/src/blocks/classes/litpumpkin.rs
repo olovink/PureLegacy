@@ -1,0 +1,22 @@
+// Generated block definition: LitPumpkin
+define_block_class!(
+    LitPumpkin,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIT_PUMPKIN,
+        "lit_pumpkin",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        15,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

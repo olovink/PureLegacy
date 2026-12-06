@@ -1,0 +1,22 @@
+// Generated block definition: Beetroots
+define_block_class!(
+    Beetroots,
+    BlockInfo::new(
+        ids::BLOCK_ID_BEETROOTS,
+        "beetroots",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: Cocoa
+define_block_class!(
+    Cocoa,
+    BlockInfo::new(
+        ids::BLOCK_ID_COCOA,
+        "cocoa",
+        0.2,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

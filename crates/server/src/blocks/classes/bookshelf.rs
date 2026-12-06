@@ -1,0 +1,22 @@
+// Generated block definition: Bookshelf
+define_block_class!(
+    Bookshelf,
+    BlockInfo::new(
+        ids::BLOCK_ID_BOOKSHELF,
+        "bookshelf",
+        1.5,
+        1.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

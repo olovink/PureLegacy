@@ -1,0 +1,22 @@
+// Generated block definition: WallSign
+define_block_class!(
+    WallSign,
+    BlockInfo::new(
+        ids::BLOCK_ID_WALL_SIGN,
+        "wall_sign",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

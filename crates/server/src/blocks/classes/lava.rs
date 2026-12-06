@@ -1,0 +1,22 @@
+// Generated block definition: Lava
+define_block_class!(
+    Lava,
+    BlockInfo::new(
+        ids::BLOCK_ID_LAVA,
+        "lava",
+        100.0,
+        100.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

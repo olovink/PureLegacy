@@ -1,0 +1,22 @@
+// Generated block definition: GlassPane
+define_block_class!(
+    GlassPane,
+    BlockInfo::new(
+        ids::BLOCK_ID_GLASS_PANE,
+        "glass_pane",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: Tnt
+define_block_class!(
+    Tnt,
+    BlockInfo::new(
+        ids::BLOCK_ID_TNT,
+        "tnt",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

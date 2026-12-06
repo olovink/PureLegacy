@@ -1,0 +1,22 @@
+// Generated block definition: UnpoweredComparator
+define_block_class!(
+    UnpoweredComparator,
+    BlockInfo::new(
+        ids::BLOCK_ID_UNPOWERED_COMPARATOR,
+        "unpowered_comparator",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

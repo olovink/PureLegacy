@@ -1,0 +1,22 @@
+// Generated block definition: CyanShulkerBox
+define_block_class!(
+    CyanShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_CYAN_SHULKER_BOX,
+        "cyan_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

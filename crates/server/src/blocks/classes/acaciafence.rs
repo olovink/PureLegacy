@@ -1,0 +1,22 @@
+// Generated block definition: AcaciaFence
+define_block_class!(
+    AcaciaFence,
+    BlockInfo::new(
+        ids::BLOCK_ID_ACACIA_FENCE,
+        "acacia_fence",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

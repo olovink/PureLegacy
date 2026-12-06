@@ -1,0 +1,22 @@
+// Generated block definition: EndRod
+define_block_class!(
+    EndRod,
+    BlockInfo::new(
+        ids::BLOCK_ID_END_ROD,
+        "end_rod",
+        0.0,
+        0.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        14,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

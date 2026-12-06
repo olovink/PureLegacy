@@ -1,0 +1,22 @@
+// Generated block definition: JungleDoor
+define_block_class!(
+    JungleDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_JUNGLE_DOOR,
+        "jungle_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

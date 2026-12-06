@@ -1,0 +1,22 @@
+// Generated block definition: Mycelium
+define_block_class!(
+    Mycelium,
+    BlockInfo::new(
+        ids::BLOCK_ID_MYCELIUM,
+        "mycelium",
+        0.6,
+        0.6,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

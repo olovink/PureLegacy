@@ -1,0 +1,22 @@
+// Generated block definition: RedstoneLamp
+define_block_class!(
+    RedstoneLamp,
+    BlockInfo::new(
+        ids::BLOCK_ID_REDSTONE_LAMP,
+        "redstone_lamp",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

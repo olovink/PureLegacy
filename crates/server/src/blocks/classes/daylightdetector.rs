@@ -1,0 +1,22 @@
+// Generated block definition: DaylightDetector
+define_block_class!(
+    DaylightDetector,
+    BlockInfo::new(
+        ids::BLOCK_ID_DAYLIGHT_DETECTOR,
+        "daylight_detector",
+        0.2,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

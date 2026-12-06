@@ -1,0 +1,22 @@
+// Generated block definition: Cactus
+define_block_class!(
+    Cactus,
+    BlockInfo::new(
+        ids::BLOCK_ID_CACTUS,
+        "cactus",
+        0.4,
+        0.4,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

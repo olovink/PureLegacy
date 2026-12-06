@@ -1,0 +1,22 @@
+// Generated block definition: Pumpkin
+define_block_class!(
+    Pumpkin,
+    BlockInfo::new(
+        ids::BLOCK_ID_PUMPKIN,
+        "pumpkin",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

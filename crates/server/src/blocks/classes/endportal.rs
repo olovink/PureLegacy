@@ -1,0 +1,22 @@
+// Generated block definition: EndPortal
+define_block_class!(
+    EndPortal,
+    BlockInfo::new(
+        ids::BLOCK_ID_END_PORTAL,
+        "end_portal",
+        -1.0,
+        3600000.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        15,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

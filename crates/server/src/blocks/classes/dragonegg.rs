@@ -1,0 +1,22 @@
+// Generated block definition: DragonEgg
+define_block_class!(
+    DragonEgg,
+    BlockInfo::new(
+        ids::BLOCK_ID_DRAGON_EGG,
+        "dragon_egg",
+        3.0,
+        9.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

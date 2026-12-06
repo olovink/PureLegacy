@@ -1,0 +1,22 @@
+// Generated block definition: StoneButton
+define_block_class!(
+    StoneButton,
+    BlockInfo::new(
+        ids::BLOCK_ID_STONE_BUTTON,
+        "stone_button",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: Bedrock
+define_block_class!(
+    Bedrock,
+    BlockInfo::new(
+        ids::BLOCK_ID_BEDROCK,
+        "bedrock",
+        -1.0,
+        3600000.0,
+        false,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

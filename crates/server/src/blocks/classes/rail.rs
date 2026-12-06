@@ -1,0 +1,22 @@
+// Generated block definition: Rail
+define_block_class!(
+    Rail,
+    BlockInfo::new(
+        ids::BLOCK_ID_RAIL,
+        "rail",
+        0.7,
+        0.7,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: WallBanner
+define_block_class!(
+    WallBanner,
+    BlockInfo::new(
+        ids::BLOCK_ID_WALL_BANNER,
+        "wall_banner",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

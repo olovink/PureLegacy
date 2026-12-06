@@ -1,0 +1,22 @@
+// Generated block definition: WoodenPressurePlate
+define_block_class!(
+    WoodenPressurePlate,
+    BlockInfo::new(
+        ids::BLOCK_ID_WOODEN_PRESSURE_PLATE,
+        "wooden_pressure_plate",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

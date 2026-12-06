@@ -1,0 +1,22 @@
+// Generated block definition: DaylightDetectorInverted
+define_block_class!(
+    DaylightDetectorInverted,
+    BlockInfo::new(
+        ids::BLOCK_ID_DAYLIGHT_DETECTOR_INVERTED,
+        "daylight_detector_inverted",
+        0.2,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: PinkShulkerBox
+define_block_class!(
+    PinkShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_PINK_SHULKER_BOX,
+        "pink_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: Tripwire
+define_block_class!(
+    Tripwire,
+    BlockInfo::new(
+        ids::BLOCK_ID_TRIPWIRE,
+        "tripwire",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

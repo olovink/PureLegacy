@@ -1,0 +1,22 @@
+// Generated block definition: BirchStairs
+define_block_class!(
+    BirchStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_BIRCH_STAIRS,
+        "birch_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

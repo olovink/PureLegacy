@@ -1,0 +1,22 @@
+// Generated block definition: FlowingWater
+define_block_class!(
+    FlowingWater,
+    BlockInfo::new(
+        ids::BLOCK_ID_FLOWING_WATER,
+        "flowing_water",
+        100.0,
+        100.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        0,
+        2,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

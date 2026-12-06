@@ -1,0 +1,22 @@
+// Generated block definition: StructureVoid
+define_block_class!(
+    StructureVoid,
+    BlockInfo::new(
+        ids::BLOCK_ID_STRUCTURE_VOID,
+        "structure_void",
+        0.0,
+        0.0,
+        true,
+        false,
+        false,
+        true,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

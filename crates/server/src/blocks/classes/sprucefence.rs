@@ -1,0 +1,22 @@
+// Generated block definition: SpruceFence
+define_block_class!(
+    SpruceFence,
+    BlockInfo::new(
+        ids::BLOCK_ID_SPRUCE_FENCE,
+        "spruce_fence",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

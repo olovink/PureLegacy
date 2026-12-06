@@ -1,0 +1,22 @@
+// Generated block definition: FlowingLava
+define_block_class!(
+    FlowingLava,
+    BlockInfo::new(
+        ids::BLOCK_ID_FLOWING_LAVA,
+        "flowing_lava",
+        100.0,
+        100.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

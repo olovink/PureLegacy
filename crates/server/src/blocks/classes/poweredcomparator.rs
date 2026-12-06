@@ -1,0 +1,22 @@
+// Generated block definition: PoweredComparator
+define_block_class!(
+    PoweredComparator,
+    BlockInfo::new(
+        ids::BLOCK_ID_POWERED_COMPARATOR,
+        "powered_comparator",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

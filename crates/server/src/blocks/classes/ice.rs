@@ -1,0 +1,23 @@
+// Generated block definition: Ice
+define_block_class!(
+    Ice,
+    BlockInfo::new(
+        ids::BLOCK_ID_ICE,
+        "ice",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);

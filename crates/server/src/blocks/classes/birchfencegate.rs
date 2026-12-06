@@ -1,0 +1,22 @@
+// Generated block definition: BirchFenceGate
+define_block_class!(
+    BirchFenceGate,
+    BlockInfo::new(
+        ids::BLOCK_ID_BIRCH_FENCE_GATE,
+        "birch_fence_gate",
+        0.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

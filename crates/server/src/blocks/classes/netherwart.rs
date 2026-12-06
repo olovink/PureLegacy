@@ -1,0 +1,22 @@
+// Generated block definition: NetherWart
+define_block_class!(
+    NetherWart,
+    BlockInfo::new(
+        ids::BLOCK_ID_NETHER_WART,
+        "nether_wart",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

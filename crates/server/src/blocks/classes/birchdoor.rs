@@ -1,0 +1,22 @@
+// Generated block definition: BirchDoor
+define_block_class!(
+    BirchDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_BIRCH_DOOR,
+        "birch_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

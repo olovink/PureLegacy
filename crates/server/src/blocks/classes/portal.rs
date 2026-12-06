@@ -1,0 +1,23 @@
+// Generated block definition: Portal
+define_block_class!(
+    Portal,
+    BlockInfo::new(
+        ids::BLOCK_ID_PORTAL,
+        "portal",
+        -1.0,
+        -1.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        11,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);

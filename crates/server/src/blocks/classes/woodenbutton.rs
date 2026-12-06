@@ -1,0 +1,22 @@
+// Generated block definition: WoodenButton
+define_block_class!(
+    WoodenButton,
+    BlockInfo::new(
+        ids::BLOCK_ID_WOODEN_BUTTON,
+        "wooden_button",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

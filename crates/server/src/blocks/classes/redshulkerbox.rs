@@ -1,0 +1,22 @@
+// Generated block definition: RedShulkerBox
+define_block_class!(
+    RedShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_SHULKER_BOX,
+        "red_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

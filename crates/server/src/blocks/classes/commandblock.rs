@@ -1,0 +1,22 @@
+// Generated block definition: CommandBlock
+define_block_class!(
+    CommandBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_COMMAND_BLOCK,
+        "command_block",
+        -1.0,
+        3600000.0,
+        false,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

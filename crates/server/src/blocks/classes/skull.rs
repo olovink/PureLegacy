@@ -1,0 +1,22 @@
+// Generated block definition: Skull
+define_block_class!(
+    Skull,
+    BlockInfo::new(
+        ids::BLOCK_ID_SKULL,
+        "skull",
+        1.0,
+        1.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

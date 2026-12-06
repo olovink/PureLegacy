@@ -1,0 +1,22 @@
+// Generated block definition: JungleFence
+define_block_class!(
+    JungleFence,
+    BlockInfo::new(
+        ids::BLOCK_ID_JUNGLE_FENCE,
+        "jungle_fence",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,23 @@
+// Generated block definition: PistonHead
+define_block_class!(
+    PistonHead,
+    BlockInfo::new(
+        ids::BLOCK_ID_PISTON_HEAD,
+        "piston_head",
+        0.5,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);

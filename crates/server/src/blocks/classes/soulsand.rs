@@ -1,0 +1,22 @@
+// Generated block definition: SoulSand
+define_block_class!(
+    SoulSand,
+    BlockInfo::new(
+        ids::BLOCK_ID_SOUL_SAND,
+        "soul_sand",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

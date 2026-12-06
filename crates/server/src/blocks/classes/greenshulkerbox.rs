@@ -1,0 +1,22 @@
+// Generated block definition: GreenShulkerBox
+define_block_class!(
+    GreenShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_GREEN_SHULKER_BOX,
+        "green_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: ConcretePowder
+define_block_class!(
+    ConcretePowder,
+    BlockInfo::new(
+        ids::BLOCK_ID_CONCRETE_POWDER,
+        "concrete_powder",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,23 @@
+// Generated block definition: Air
+define_block_class!(
+    Air,
+    BlockInfo::new(
+        ids::BLOCK_ID_AIR,
+        "air",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);

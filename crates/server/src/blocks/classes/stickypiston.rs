@@ -1,0 +1,22 @@
+// Generated block definition: StickyPiston
+define_block_class!(
+    StickyPiston,
+    BlockInfo::new(
+        ids::BLOCK_ID_STICKY_PISTON,
+        "sticky_piston",
+        0.5,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

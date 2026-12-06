@@ -1,0 +1,22 @@
+// Generated block definition: DarkOakFenceGate
+define_block_class!(
+    DarkOakFenceGate,
+    BlockInfo::new(
+        ids::BLOCK_ID_DARK_OAK_FENCE_GATE,
+        "dark_oak_fence_gate",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

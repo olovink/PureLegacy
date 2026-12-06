@@ -1,0 +1,22 @@
+// Generated block definition: Noteblock
+define_block_class!(
+    Noteblock,
+    BlockInfo::new(
+        ids::BLOCK_ID_NOTEBLOCK,
+        "noteblock",
+        0.8,
+        0.8,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: Sponge
+define_block_class!(
+    Sponge,
+    BlockInfo::new(
+        ids::BLOCK_ID_SPONGE,
+        "sponge",
+        0.6,
+        0.6,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

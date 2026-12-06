@@ -1,0 +1,22 @@
+// Generated block definition: BlackShulkerBox
+define_block_class!(
+    BlackShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_BLACK_SHULKER_BOX,
+        "black_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

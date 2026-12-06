@@ -1,0 +1,22 @@
+// Generated block definition: Chest
+define_block_class!(
+    Chest,
+    BlockInfo::new(
+        ids::BLOCK_ID_CHEST,
+        "chest",
+        2.5,
+        2.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: LightBlueShulkerBox
+define_block_class!(
+    LightBlueShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIGHT_BLUE_SHULKER_BOX,
+        "light_blue_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

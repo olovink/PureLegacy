@@ -1,0 +1,22 @@
+// Generated block definition: Jukebox
+define_block_class!(
+    Jukebox,
+    BlockInfo::new(
+        ids::BLOCK_ID_JUKEBOX,
+        "jukebox",
+        2.0,
+        6.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

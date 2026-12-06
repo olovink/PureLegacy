@@ -1,0 +1,22 @@
+// Generated block definition: WhiteShulkerBox
+define_block_class!(
+    WhiteShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_WHITE_SHULKER_BOX,
+        "white_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

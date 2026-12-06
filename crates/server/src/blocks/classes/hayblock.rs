@@ -1,0 +1,22 @@
+// Generated block definition: HayBlock
+define_block_class!(
+    HayBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_HAY_BLOCK,
+        "hay_block",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

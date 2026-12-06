@@ -1,0 +1,22 @@
+// Generated block definition: SpruceDoor
+define_block_class!(
+    SpruceDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_SPRUCE_DOOR,
+        "spruce_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

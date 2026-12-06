@@ -1,0 +1,22 @@
+// Generated block definition: PackedIce
+define_block_class!(
+    PackedIce,
+    BlockInfo::new(
+        ids::BLOCK_ID_PACKED_ICE,
+        "packed_ice",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

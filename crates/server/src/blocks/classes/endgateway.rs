@@ -1,0 +1,22 @@
+// Generated block definition: EndGateway
+define_block_class!(
+    EndGateway,
+    BlockInfo::new(
+        ids::BLOCK_ID_END_GATEWAY,
+        "end_gateway",
+        -1.0,
+        3600000.0,
+        false,
+        false,
+        false,
+        true,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

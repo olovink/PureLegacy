@@ -1,0 +1,22 @@
+// Generated block definition: RedMushroomBlock
+define_block_class!(
+    RedMushroomBlock,
+    BlockInfo::new(
+        ids::BLOCK_ID_RED_MUSHROOM_BLOCK,
+        "red_mushroom_block",
+        0.0,
+        0.2,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

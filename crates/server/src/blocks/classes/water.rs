@@ -1,0 +1,22 @@
+// Generated block definition: Water
+define_block_class!(
+    Water,
+    BlockInfo::new(
+        ids::BLOCK_ID_WATER,
+        "water",
+        100.0,
+        100.0,
+        false,
+        false,
+        true,
+        true,
+        true,
+        0,
+        2,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

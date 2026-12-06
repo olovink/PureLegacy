@@ -1,0 +1,22 @@
+// Generated block definition: Trapdoor
+define_block_class!(
+    Trapdoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_TRAPDOOR,
+        "trapdoor",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

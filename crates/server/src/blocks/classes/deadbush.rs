@@ -1,0 +1,22 @@
+// Generated block definition: Deadbush
+define_block_class!(
+    Deadbush,
+    BlockInfo::new(
+        ids::BLOCK_ID_DEADBUSH,
+        "deadbush",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

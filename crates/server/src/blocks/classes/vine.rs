@@ -1,0 +1,22 @@
+// Generated block definition: Vine
+define_block_class!(
+    Vine,
+    BlockInfo::new(
+        ids::BLOCK_ID_VINE,
+        "vine",
+        0.2,
+        0.2,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

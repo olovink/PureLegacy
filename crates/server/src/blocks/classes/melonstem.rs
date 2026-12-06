@@ -1,0 +1,22 @@
+// Generated block definition: MelonStem
+define_block_class!(
+    MelonStem,
+    BlockInfo::new(
+        ids::BLOCK_ID_MELON_STEM,
+        "melon_stem",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: Beacon
+define_block_class!(
+    Beacon,
+    BlockInfo::new(
+        ids::BLOCK_ID_BEACON,
+        "beacon",
+        3.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        15,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: RedstoneTorch
+define_block_class!(
+    RedstoneTorch,
+    BlockInfo::new(
+        ids::BLOCK_ID_REDSTONE_TORCH,
+        "redstone_torch",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        7,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

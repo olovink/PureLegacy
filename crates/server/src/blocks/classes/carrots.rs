@@ -1,0 +1,22 @@
+// Generated block definition: Carrots
+define_block_class!(
+    Carrots,
+    BlockInfo::new(
+        ids::BLOCK_ID_CARROTS,
+        "carrots",
+        0.0,
+        0.0,
+        true,
+        false,
+        false,
+        true,
+        true,
+        0,
+        15,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

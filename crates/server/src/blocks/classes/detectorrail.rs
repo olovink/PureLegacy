@@ -1,0 +1,22 @@
+// Generated block definition: DetectorRail
+define_block_class!(
+    DetectorRail,
+    BlockInfo::new(
+        ids::BLOCK_ID_DETECTOR_RAIL,
+        "detector_rail",
+        0.7,
+        0.7,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

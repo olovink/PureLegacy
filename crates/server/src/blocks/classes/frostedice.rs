@@ -1,0 +1,22 @@
+// Generated block definition: FrostedIce
+define_block_class!(
+    FrostedIce,
+    BlockInfo::new(
+        ids::BLOCK_ID_FROSTED_ICE,
+        "frosted_ice",
+        0.5,
+        0.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        2,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

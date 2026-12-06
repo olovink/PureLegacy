@@ -1,0 +1,22 @@
+// Generated block definition: FenceGate
+define_block_class!(
+    FenceGate,
+    BlockInfo::new(
+        ids::BLOCK_ID_FENCE_GATE,
+        "fence_gate",
+        2.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

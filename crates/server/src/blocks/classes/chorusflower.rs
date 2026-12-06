@@ -1,0 +1,22 @@
+// Generated block definition: ChorusFlower
+define_block_class!(
+    ChorusFlower,
+    BlockInfo::new(
+        ids::BLOCK_ID_CHORUS_FLOWER,
+        "chorus_flower",
+        0.4,
+        0.4,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

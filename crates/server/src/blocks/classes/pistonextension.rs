@@ -1,0 +1,23 @@
+// Generated block definition: PistonExtension
+define_block_class!(
+    PistonExtension,
+    BlockInfo::new(
+        ids::BLOCK_ID_PISTON_EXTENSION,
+        "piston_extension",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);

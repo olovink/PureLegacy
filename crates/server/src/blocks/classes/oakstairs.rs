@@ -1,0 +1,22 @@
+// Generated block definition: OakStairs
+define_block_class!(
+    OakStairs,
+    BlockInfo::new(
+        ids::BLOCK_ID_OAK_STAIRS,
+        "oak_stairs",
+        2.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

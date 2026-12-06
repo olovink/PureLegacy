@@ -1,0 +1,22 @@
+// Generated block definition: MonsterEgg
+define_block_class!(
+    MonsterEgg,
+    BlockInfo::new(
+        ids::BLOCK_ID_MONSTER_EGG,
+        "monster_egg",
+        0.75,
+        0.75,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: Barrier
+define_block_class!(
+    Barrier,
+    BlockInfo::new(
+        ids::BLOCK_ID_BARRIER,
+        "barrier",
+        -1.0,
+        0.0,
+        false,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

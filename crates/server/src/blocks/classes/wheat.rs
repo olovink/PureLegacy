@@ -1,0 +1,22 @@
+// Generated block definition: Wheat
+define_block_class!(
+    Wheat,
+    BlockInfo::new(
+        ids::BLOCK_ID_WHEAT,
+        "wheat",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

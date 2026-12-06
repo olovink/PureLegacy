@@ -1,0 +1,22 @@
+// Generated block definition: YellowFlower
+define_block_class!(
+    YellowFlower,
+    BlockInfo::new(
+        ids::BLOCK_ID_YELLOW_FLOWER,
+        "yellow_flower",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Plant,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

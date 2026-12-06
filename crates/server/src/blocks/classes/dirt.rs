@@ -1,0 +1,22 @@
+// Generated block definition: Dirt
+define_block_class!(
+    Dirt,
+    BlockInfo::new(
+        ids::BLOCK_ID_DIRT,
+        "dirt",
+        0.5,
+        0.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Dirt,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

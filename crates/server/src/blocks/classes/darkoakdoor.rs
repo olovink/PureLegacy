@@ -1,0 +1,22 @@
+// Generated block definition: DarkOakDoor
+define_block_class!(
+    DarkOakDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_DARK_OAK_DOOR,
+        "dark_oak_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

@@ -1,0 +1,22 @@
+// Generated block definition: Slime
+define_block_class!(
+    Slime,
+    BlockInfo::new(
+        ids::BLOCK_ID_SLIME,
+        "slime",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

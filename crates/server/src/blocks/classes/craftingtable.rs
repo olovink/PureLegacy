@@ -1,0 +1,22 @@
+// Generated block definition: CraftingTable
+define_block_class!(
+    CraftingTable,
+    BlockInfo::new(
+        ids::BLOCK_ID_CRAFTING_TABLE,
+        "crafting_table",
+        2.5,
+        2.5,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

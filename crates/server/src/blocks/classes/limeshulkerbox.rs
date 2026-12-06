@@ -1,0 +1,22 @@
+// Generated block definition: LimeShulkerBox
+define_block_class!(
+    LimeShulkerBox,
+    BlockInfo::new(
+        ids::BLOCK_ID_LIME_SHULKER_BOX,
+        "lime_shulker_box",
+        2.0,
+        2.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

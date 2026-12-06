@@ -1,0 +1,22 @@
+// Generated block definition: Obsidian
+define_block_class!(
+    Obsidian,
+    BlockInfo::new(
+        ids::BLOCK_ID_OBSIDIAN,
+        "obsidian",
+        50.0,
+        1200.0,
+        true,
+        true,
+        false,
+        false,
+        true,
+        0,
+        15,
+        BlockMaterial::Rock,
+        BlockTool::Pickaxe,
+        &[278],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

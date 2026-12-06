@@ -1,0 +1,22 @@
+// Generated block definition: TrappedChest
+define_block_class!(
+    TrappedChest,
+    BlockInfo::new(
+        ids::BLOCK_ID_TRAPPED_CHEST,
+        "trapped_chest",
+        2.5,
+        2.5,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

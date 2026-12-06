@@ -1,0 +1,23 @@
+// Generated block definition: Fire
+define_block_class!(
+    Fire,
+    BlockInfo::new(
+        ids::BLOCK_ID_FIRE,
+        "fire",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        true,
+        true,
+        15,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);

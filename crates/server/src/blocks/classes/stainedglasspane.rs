@@ -1,0 +1,23 @@
+// Generated block definition: StainedGlassPane
+define_block_class!(
+    StainedGlassPane,
+    BlockInfo::new(
+        ids::BLOCK_ID_STAINED_GLASS_PANE,
+        "stained_glass_pane",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);

@@ -1,0 +1,22 @@
+// Generated block definition: AcaciaDoor
+define_block_class!(
+    AcaciaDoor,
+    BlockInfo::new(
+        ids::BLOCK_ID_ACACIA_DOOR,
+        "acacia_door",
+        3.0,
+        3.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Wood,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

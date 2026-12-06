@@ -1,0 +1,22 @@
+// Generated block definition: UnpoweredRepeater
+define_block_class!(
+    UnpoweredRepeater,
+    BlockInfo::new(
+        ids::BLOCK_ID_UNPOWERED_REPEATER,
+        "unpowered_repeater",
+        0.0,
+        0.0,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

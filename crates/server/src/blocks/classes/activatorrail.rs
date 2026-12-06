@@ -1,0 +1,22 @@
+// Generated block definition: ActivatorRail
+define_block_class!(
+    ActivatorRail,
+    BlockInfo::new(
+        ids::BLOCK_ID_ACTIVATOR_RAIL,
+        "activator_rail",
+        0.7,
+        0.7,
+        true,
+        false,
+        true,
+        true,
+        true,
+        0,
+        0,
+        BlockMaterial::Rock,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    )
+);

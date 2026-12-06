@@ -1,0 +1,23 @@
+// Generated block definition: Glass
+define_block_class!(
+    Glass,
+    BlockInfo::new(
+        ids::BLOCK_ID_GLASS,
+        "glass",
+        0.3,
+        0.3,
+        true,
+        false,
+        true,
+        false,
+        true,
+        0,
+        0,
+        BlockMaterial::Other,
+        BlockTool::None,
+        &[],
+        DEFAULT_FRICTION_FACTOR,
+        false
+    ),
+    DropRule::None
+);

@@ -130,6 +130,33 @@ pub fn set_difficulty(difficulty: u32) -> Vec<u8> {
     w.uvarint(difficulty);
     w.into_vec()
 }
+/// `AdventureSettingsPacket` (0x37) ability flag bits, protocol 113.
+///
+/// Wire layout is `unsigned varint flags` + `unsigned varint userPermission`.
+/// Bit 4 (`0x10`) is unused in 1.1.5; the layout is otherwise identical to the
+/// PocketMine/LiteCore/Submarine reference implementations for protocol 113.
+pub const ADVENTURE_FLAG_WORLD_IMMUTABLE: u32 = 1 << 0;
+pub const ADVENTURE_FLAG_NO_PVP: u32 = 1 << 1;
+pub const ADVENTURE_FLAG_NO_PVM: u32 = 1 << 2;
+pub const ADVENTURE_FLAG_NO_MVP: u32 = 1 << 3;
+pub const ADVENTURE_FLAG_AUTO_JUMP: u32 = 1 << 5;
+pub const ADVENTURE_FLAG_ALLOW_FLIGHT: u32 = 1 << 6;
+pub const ADVENTURE_FLAG_NO_CLIP: u32 = 1 << 7;
+pub const ADVENTURE_FLAG_WORLD_BUILDER: u32 = 1 << 8;
+pub const ADVENTURE_FLAG_IS_FLYING: u32 = 1 << 9;
+pub const ADVENTURE_FLAG_MUTED: u32 = 1 << 10;
+
+/// `AdventureSettingsPacket` (0x37) `userPermission` values, protocol 113.
+pub const ADVENTURE_PERMISSION_NORMAL: u32 = 0;
+pub const ADVENTURE_PERMISSION_OPERATOR: u32 = 1;
+pub const ADVENTURE_PERMISSION_HOST: u32 = 2;
+pub const ADVENTURE_PERMISSION_AUTOMATION: u32 = 3;
+pub const ADVENTURE_PERMISSION_ADMIN: u32 = 4;
+
+/// Build an `AdventureSettingsPacket` (0x37) for protocol 113.
+///
+/// `flags` is a bitmask of `ADVENTURE_FLAG_*`, `permission` one of
+/// `ADVENTURE_PERMISSION_*`. Both are unsigned varints; nothing else is sent.
 pub fn adventure_settings(flags: u32, permission: u32) -> Vec<u8> {
     let mut w = Writer::with_id(ids::ADVENTURE_SETTINGS);
     w.uvarint(flags);
@@ -930,58 +957,79 @@ pub fn parse_event(payload: &[u8]) -> Result<EventInput> {
         event_data: r.varint()?,
     })
 }
-#[derive(Debug, Clone, Copy, Default)]
+/// `AdventureSettingsPacket` (0x37), protocol 113.
+///
+/// Raw `flags` bitmask (see `ADVENTURE_FLAG_*`) plus `userPermission` (one of
+/// `ADVENTURE_PERMISSION_*`); convenience getters expose each named ability.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AdventureSettingsInput {
     pub flags: u32,
     pub permission: u32,
 }
 impl AdventureSettingsInput {
+    pub fn new(flags: u32, permission: u32) -> Self {
+        Self { flags, permission }
+    }
+    /// Construct from a raw `flags` bitmask and `permission`.
+    pub fn from_flags(flags: u32, permission: u32) -> Self {
+        Self::new(flags, permission)
+    }
+    pub fn flags(&self) -> u32 {
+        self.flags
+    }
+    pub fn permission(&self) -> u32 {
+        self.permission
+    }
+    /// Re-encode this packet for protocol 113.
+    pub fn encode(&self) -> Vec<u8> {
+        adventure_settings(self.flags, self.permission)
+    }
+    fn has_flag(&self, flag: u32) -> bool {
+        (self.flags & flag) != 0
+    }
     pub fn world_immutable(&self) -> bool {
-        (self.flags & 0x01) != 0
+        self.has_flag(ADVENTURE_FLAG_WORLD_IMMUTABLE)
     }
     pub fn no_pvp(&self) -> bool {
-        (self.flags & 0x02) != 0
+        self.has_flag(ADVENTURE_FLAG_NO_PVP)
     }
     pub fn no_pvm(&self) -> bool {
-        (self.flags & 0x04) != 0
+        self.has_flag(ADVENTURE_FLAG_NO_PVM)
     } // alias/legacy
     pub fn no_mvp(&self) -> bool {
-        (self.flags & 0x08) != 0
+        self.has_flag(ADVENTURE_FLAG_NO_MVP)
     }
     pub fn auto_jump(&self) -> bool {
-        (self.flags & 0x20) != 0
+        self.has_flag(ADVENTURE_FLAG_AUTO_JUMP)
     }
     pub fn allow_flight(&self) -> bool {
-        (self.flags & 0x40) != 0
+        self.has_flag(ADVENTURE_FLAG_ALLOW_FLIGHT)
     }
     pub fn no_clip(&self) -> bool {
-        (self.flags & 0x80) != 0
+        self.has_flag(ADVENTURE_FLAG_NO_CLIP)
     }
     pub fn world_builder(&self) -> bool {
-        (self.flags & 0x100) != 0
+        self.has_flag(ADVENTURE_FLAG_WORLD_BUILDER)
     }
     pub fn flying(&self) -> bool {
-        (self.flags & 0x200) != 0
+        self.has_flag(ADVENTURE_FLAG_IS_FLYING)
     }
     pub fn is_flying(&self) -> bool {
         self.flying()
     }
     pub fn muted(&self) -> bool {
-        (self.flags & 0x400) != 0
+        self.has_flag(ADVENTURE_FLAG_MUTED)
     }
 }
+/// Parse a protocol-113 `AdventureSettingsPacket` body.
+///
+/// The body is exactly two unsigned LEB128 varints: `flags` then
+/// `userPermission`. No u32-LE fallback; truncated, empty or overflowing
+/// inputs are rejected.
 pub fn parse_adventure_settings(payload: &[u8]) -> Result<AdventureSettingsInput> {
-    // Protocol 113 uses varuints; be tolerant to short payloads.
-    // First try varuint on a fresh reader; on fallback, try u32-LE on a fresh reader
-    // (don't reuse a partially-consumed reader from a failed uvarint attempt).
     let mut r = Reader::new(payload);
-    if let Ok(flags) = r.uvarint() {
-        let permission = r.uvarint().unwrap_or(0);
-        return Ok(AdventureSettingsInput { flags, permission });
-    }
-    let mut r = Reader::new(payload);
-    let flags = r.le_u32()?;
-    let permission = r.le_u32().unwrap_or(0);
+    let flags = r.uvarint()?;
+    let permission = r.uvarint()?;
     Ok(AdventureSettingsInput { flags, permission })
 }
 pub fn parse_set_player_game_type(payload: &[u8]) -> Result<i32> {
@@ -3150,6 +3198,113 @@ mod tests {
         );
         // A truncated body is rejected instead of being read as zeros.
         assert!(parse_respawn(&pkt[1..pkt.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn adventure_settings_wire_layout_is_protocol_113_varints() {
+        let flags = ADVENTURE_FLAG_WORLD_IMMUTABLE
+            | ADVENTURE_FLAG_NO_PVP
+            | ADVENTURE_FLAG_NO_PVM
+            | ADVENTURE_FLAG_NO_MVP
+            | ADVENTURE_FLAG_AUTO_JUMP
+            | ADVENTURE_FLAG_ALLOW_FLIGHT
+            | ADVENTURE_FLAG_NO_CLIP
+            | ADVENTURE_FLAG_WORLD_BUILDER
+            | ADVENTURE_FLAG_IS_FLYING
+            | ADVENTURE_FLAG_MUTED;
+        let pkt = adventure_settings(flags, ADVENTURE_PERMISSION_OPERATOR);
+        assert_eq!(pkt[0], ids::ADVENTURE_SETTINGS);
+        // id + uvarint(flags) + uvarint(permission); flags needs 2 bytes here.
+        assert_eq!(pkt.len(), 1 + 2 + 1);
+        let parsed = parse_adventure_settings(&pkt[1..]).unwrap();
+        assert_eq!(parsed.flags(), flags);
+        assert_eq!(parsed.permission(), ADVENTURE_PERMISSION_OPERATOR);
+        assert!(parsed.world_immutable());
+        assert!(parsed.no_pvp());
+        assert!(parsed.no_pvm());
+        assert!(parsed.no_mvp());
+        assert!(parsed.auto_jump());
+        assert!(parsed.allow_flight());
+        assert!(parsed.no_clip());
+        assert!(parsed.world_builder());
+        assert!(parsed.is_flying());
+        assert!(parsed.flying());
+        assert!(parsed.muted());
+    }
+
+    #[test]
+    fn adventure_settings_named_constants_match_reference_bitmask() {
+        assert_eq!(ADVENTURE_FLAG_WORLD_IMMUTABLE, 1 << 0);
+        assert_eq!(ADVENTURE_FLAG_NO_PVP, 1 << 1);
+        assert_eq!(ADVENTURE_FLAG_NO_PVM, 1 << 2);
+        assert_eq!(ADVENTURE_FLAG_NO_MVP, 1 << 3);
+        assert_eq!(ADVENTURE_FLAG_AUTO_JUMP, 1 << 5);
+        assert_eq!(ADVENTURE_FLAG_ALLOW_FLIGHT, 1 << 6);
+        assert_eq!(ADVENTURE_FLAG_NO_CLIP, 1 << 7);
+        assert_eq!(ADVENTURE_FLAG_WORLD_BUILDER, 1 << 8);
+        assert_eq!(ADVENTURE_FLAG_IS_FLYING, 1 << 9);
+        assert_eq!(ADVENTURE_FLAG_MUTED, 1 << 10);
+        assert_eq!(ADVENTURE_PERMISSION_NORMAL, 0);
+        assert_eq!(ADVENTURE_PERMISSION_OPERATOR, 1);
+        assert_eq!(ADVENTURE_PERMISSION_HOST, 2);
+        assert_eq!(ADVENTURE_PERMISSION_AUTOMATION, 3);
+        assert_eq!(ADVENTURE_PERMISSION_ADMIN, 4);
+    }
+
+    #[test]
+    fn adventure_settings_from_flags_encode_roundtrip() {
+        let input = AdventureSettingsInput::from_flags(
+            ADVENTURE_FLAG_AUTO_JUMP | ADVENTURE_FLAG_ALLOW_FLIGHT | ADVENTURE_FLAG_WORLD_BUILDER,
+            ADVENTURE_PERMISSION_NORMAL,
+        );
+        assert_eq!(input, AdventureSettingsInput::new(input.flags(), input.permission()));
+        let pkt = input.encode();
+        assert_eq!(pkt, adventure_settings(input.flags(), input.permission()));
+        assert_eq!(parse_adventure_settings(&pkt[1..]).unwrap(), input);
+    }
+
+    #[test]
+    fn adventure_settings_all_permissions_roundtrip() {
+        for permission in [
+            ADVENTURE_PERMISSION_NORMAL,
+            ADVENTURE_PERMISSION_OPERATOR,
+            ADVENTURE_PERMISSION_HOST,
+            ADVENTURE_PERMISSION_AUTOMATION,
+            ADVENTURE_PERMISSION_ADMIN,
+        ] {
+            let pkt = adventure_settings(0, permission);
+            assert_eq!(parse_adventure_settings(&pkt[1..]).unwrap().permission(), permission);
+        }
+    }
+
+    #[test]
+    fn adventure_settings_each_flag_bit_roundtrips_alone() {
+        let flags = [
+            ADVENTURE_FLAG_WORLD_IMMUTABLE,
+            ADVENTURE_FLAG_NO_PVP,
+            ADVENTURE_FLAG_NO_PVM,
+            ADVENTURE_FLAG_NO_MVP,
+            ADVENTURE_FLAG_AUTO_JUMP,
+            ADVENTURE_FLAG_ALLOW_FLIGHT,
+            ADVENTURE_FLAG_NO_CLIP,
+            ADVENTURE_FLAG_WORLD_BUILDER,
+            ADVENTURE_FLAG_IS_FLYING,
+            ADVENTURE_FLAG_MUTED,
+        ];
+        for flag in flags {
+            let pkt = adventure_settings(flag, ADVENTURE_PERMISSION_NORMAL);
+            assert_eq!(parse_adventure_settings(&pkt[1..]).unwrap().flags(), flag);
+        }
+    }
+
+    #[test]
+    fn adventure_settings_rejects_truncated_or_empty_body() {
+        assert!(parse_adventure_settings(&[]).is_err()); // empty
+        assert!(parse_adventure_settings(&[0x20]).is_err()); // missing permission
+        assert!(parse_adventure_settings(&[0x20, 0x01]).is_ok()); // flags + permission
+        assert!(parse_adventure_settings(&[0x80]).is_err()); // truncated uvarint
+        assert!(parse_adventure_settings(&[0x80, 0x00, 0x00]).is_ok()); // 0x00 0x00 == flag 0 + perm 0
+        assert!(parse_adventure_settings(&[0xff, 0xff, 0xff, 0xff, 0x7f]).is_err()); // overflow
     }
 
     #[test]

@@ -530,7 +530,10 @@ impl Server {
 
     /// `AdventureSettings`: the server owns abilities. Flight is only honoured
     /// for creative/spectator, noclip only for spectators, and any mismatch is
-    /// corrected with the authoritative settings packet.
+    /// corrected with the authoritative settings packet. `autoJump` is a pure
+    /// client preference (PocketMine parity): it is stored, echoed back, and
+    /// never treated as a violation. Permission/flight/noclip stay
+    /// server-authoritative.
     pub(super) fn handle_adventure_settings(
         &mut self,
         addr: SocketAddr,
@@ -549,7 +552,7 @@ impl Server {
             world_builder = i.world_builder(),
             flying = i.is_flying(),
             muted = i.muted(),
-            permission = i.permission,
+            permission = i.permission(),
             "adventure settings"
         );
         let (settings, resend) = {
@@ -561,25 +564,18 @@ impl Server {
             }
             // Permission and restrictive flags are server-authoritative. A
             // client may report them, but cannot grant itself abilities.
-            let permission_mismatch = i.permission != player.adventure_permission();
+            let permission_mismatch = i.permission() != player.adventure_permission();
             let may_fly = player.is_creative() || player.is_spectator();
             let requested_flying = i.is_flying() && may_fly;
             let flying_changed = player.flying != requested_flying;
             player.flying = requested_flying;
             let no_clip_violation = i.no_clip() && !player.is_spectator();
-            let restrictive_flag_mismatch = i.world_immutable()
-                || i.no_pvp()
-                || i.no_pvm()
-                || i.no_mvp()
-                || !i.auto_jump()
-                || (i.allow_flight() != may_fly)
-                || i.world_builder()
-                || i.muted();
+            // autoJump is a client-side preference; remember it, do not resend.
+            player.auto_jump = i.auto_jump();
             let resend = permission_mismatch
                 || flying_changed
                 || no_clip_violation
-                || (i.is_flying() && !may_fly)
-                || restrictive_flag_mismatch;
+                || (i.is_flying() && !may_fly);
             (player.adventure_settings_packet(), resend)
         };
         if resend {

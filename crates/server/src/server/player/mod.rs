@@ -164,6 +164,9 @@ pub struct Player {
     pub using_item: bool,
     /// Client-requested flight state; only honoured in creative/spectator.
     pub flying: bool,
+    /// Client preference toggling automatic jumping; default on (PocketMine parity).
+    /// Reported in `AdventureSettings`, not a server-authoritative ability.
+    pub auto_jump: bool,
     /// Last `ShowCredits` status sent by the client.
     pub credits_status: i32,
     /// Per-player title animation timings, set by `/title <player> times`.
@@ -250,7 +253,8 @@ impl Player {
             sprinting: false,
             gliding: false,
             using_item: false,
-            flying: false,
+            flying: gamemode == 3, // spectators are always flying (PocketMine parity)
+            auto_jump: true,
             credits_status: 0,
             title_fade_in: 10,
             title_stay: 70,
@@ -476,7 +480,10 @@ impl Player {
 
     pub fn set_gamemode(&mut self, mode: i32) {
         self.gamemode = mode.clamp(0, 3);
-        if !self.is_creative() && !self.is_spectator() {
+        if self.is_spectator() {
+            // Spectators are always flying (PocketMine parity).
+            self.flying = true;
+        } else if !self.is_creative() {
             self.flying = false;
         }
     }
@@ -933,39 +940,39 @@ impl Player {
 
     pub fn adventure_permission(&self) -> u32 {
         if self.is_op {
-            1
+            protocol::packets::ADVENTURE_PERMISSION_OPERATOR
         } else {
-            0
+            protocol::packets::ADVENTURE_PERMISSION_NORMAL
         }
     }
 
+    /// Build a protocol-113 `AdventureSettingsPacket` reflecting server-owned
+    /// abilities, matching PocketMine `Player::sendSettings()`:
+    /// spectators lock the world, block pvp, fly and noclip; flight is allowed
+    /// for creative/spectator; worldBuilder is off in adventure/spectator.
     pub fn adventure_settings_packet(&self) -> Vec<u8> {
+        use protocol::packets;
         let is_creative = self.is_creative();
         let is_spectator = self.is_spectator();
         let mut flags: u32 = 0;
         if is_spectator {
-            flags |= 1;
+            flags |= packets::ADVENTURE_FLAG_WORLD_IMMUTABLE
+                | packets::ADVENTURE_FLAG_NO_PVP
+                | packets::ADVENTURE_FLAG_NO_CLIP;
         }
-        if is_spectator {
-            flags |= 1 << 1;
+        if self.auto_jump {
+            flags |= packets::ADVENTURE_FLAG_AUTO_JUMP;
         }
-        if is_spectator {
-            flags |= 1 << 2;
-        }
-        if is_spectator {
-            flags |= 1 << 3;
-        }
-        flags |= 1 << 5; // autoJump
         if is_creative || is_spectator {
-            flags |= 1 << 6;
+            flags |= packets::ADVENTURE_FLAG_ALLOW_FLIGHT;
         }
-        if is_spectator {
-            flags |= 1 << 7;
+        if !self.is_adventure() && !is_spectator {
+            flags |= packets::ADVENTURE_FLAG_WORLD_BUILDER;
         }
-        if is_spectator || self.flying {
-            flags |= 1 << 9;
+        if self.flying {
+            flags |= packets::ADVENTURE_FLAG_IS_FLYING;
         }
-        protocol::packets::adventure_settings(flags, self.adventure_permission())
+        packets::adventure_settings(flags, self.adventure_permission())
     }
 
     pub fn has_permission(&self, perm: &str) -> bool {
@@ -1480,5 +1487,83 @@ mod tests {
         assert!(!p.can_take_damage());
         p.gamemode = 2;
         assert!(p.can_take_damage());
+    }
+
+    fn adventure_flags(p: &Player) -> u32 {
+        let pkt = p.adventure_settings_packet();
+        assert_eq!(pkt[0], protocol::ids::ADVENTURE_SETTINGS);
+        protocol::packets::parse_adventure_settings(&pkt[1..]).unwrap().flags()
+    }
+
+    #[test]
+    fn adventure_settings_packet_matches_reference_send_settings() {
+        use protocol::packets as pk;
+
+        // Survival, not op, auto-jump on, not flying.
+        let p = player();
+        let flags = adventure_flags(&p);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_AUTO_JUMP, pk::ADVENTURE_FLAG_AUTO_JUMP);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_BUILDER, pk::ADVENTURE_FLAG_WORLD_BUILDER);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT, 0);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_IMMUTABLE, 0);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_IS_FLYING, 0);
+        let pkt = p.adventure_settings_packet();
+        let parsed = protocol::packets::parse_adventure_settings(&pkt[1..]).unwrap();
+        assert_eq!(parsed.permission(), pk::ADVENTURE_PERMISSION_NORMAL);
+
+        // Creative: may fly; still not flying until told.
+        let mut p = player();
+        p.gamemode = 1;
+        let flags = adventure_flags(&p);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT, pk::ADVENTURE_FLAG_ALLOW_FLIGHT);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_BUILDER, pk::ADVENTURE_FLAG_WORLD_BUILDER);
+
+        // Adventure: worldBuilder off.
+        let mut p = player();
+        p.gamemode = 2;
+        assert_eq!(adventure_flags(&p) & pk::ADVENTURE_FLAG_WORLD_BUILDER, 0);
+
+        // Spectator: locked world, no pvp, noclip, may fly, flying, no worldBuilder.
+        let mut p = player();
+        p.set_gamemode(3);
+        let flags = adventure_flags(&p);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_IMMUTABLE, pk::ADVENTURE_FLAG_WORLD_IMMUTABLE);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_NO_PVP, pk::ADVENTURE_FLAG_NO_PVP);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_NO_CLIP, pk::ADVENTURE_FLAG_NO_CLIP);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT, pk::ADVENTURE_FLAG_ALLOW_FLIGHT);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_IS_FLYING, pk::ADVENTURE_FLAG_IS_FLYING);
+        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_BUILDER, 0);
+
+        // auto_jump reflects the stored client preference.
+        let mut p = player();
+        p.auto_jump = false;
+        assert_eq!(adventure_flags(&p) & pk::ADVENTURE_FLAG_AUTO_JUMP, 0);
+
+        // is_flying reflects the authoritative flying state.
+        let mut p = player();
+        p.flying = true;
+        p.gamemode = 1;
+        assert_eq!(adventure_flags(&p) & pk::ADVENTURE_FLAG_IS_FLYING, pk::ADVENTURE_FLAG_IS_FLYING);
+
+        // Operator permission.
+        let mut p = player();
+        p.set_op(true);
+        let pkt = p.adventure_settings_packet();
+        let parsed = protocol::packets::parse_adventure_settings(&pkt[1..]).unwrap();
+        assert_eq!(parsed.permission(), pk::ADVENTURE_PERMISSION_OPERATOR);
+    }
+
+    #[test]
+    fn spectator_set_gamemode_starts_flying() {
+        let mut p = player();
+        p.set_gamemode(3);
+        assert!(p.is_spectator());
+        assert!(p.flying);
+        p.set_gamemode(0);
+        assert!(!p.flying);
+        p.set_gamemode(1);
+        p.flying = true;
+        p.set_gamemode(2);
+        assert!(!p.flying);
     }
 }

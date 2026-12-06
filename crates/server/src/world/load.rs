@@ -317,6 +317,34 @@ impl World {
         self.initial_world_chunk_load();
     }
 
+    /// Synchronously prepare the chunks around a block position before moving
+    /// a client there (teleport), so it never lands in an unstreamed chunk.
+    /// Bounded: `radius` chunks in each direction, at most ~50ms of waiting.
+    pub fn prepare_area(&mut self, block_x: i32, block_z: i32, radius: i32) {
+        let _prof = crate::profiler::scope("world.prepare_area");
+        let cx = block_x >> 4;
+        let cz = block_z >> 4;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
+        for dz in -radius..=radius {
+            for dx in -radius..=radius {
+                let (x, z) = (cx + dx, cz + dz);
+                loop {
+                    if self.ensure_populated_after_poll(x, z) {
+                        break;
+                    }
+                    self.poll_chunk_workers();
+                    self.poll_population();
+                    if std::time::Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                self.prefetch_chunk_data(x, z);
+            }
+        }
+        self.poll_chunk_workers();
+    }
+
     /// Prepare spawn-area chunks before enabling the server (rockstar-style
     /// `Preparing spawn area`). Vanilla preloads 25x25 chunks around spawn
     /// (-192..=192 blocks, 16-block steps = 625 chunks).

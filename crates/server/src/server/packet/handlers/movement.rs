@@ -15,6 +15,19 @@ impl Server {
         yaw: f32,
         pitch: f32,
     ) {
+        // Prepare the destination chunks before moving the client, otherwise it
+        // can end up stuck inside an unstreamed chunk after /tp.
+        if x.is_finite() && z.is_finite() {
+            let bx = x.clamp(
+                -crate::world::MAX_BLOCK_COORD as f32,
+                crate::world::MAX_BLOCK_COORD as f32,
+            ) as i32;
+            let bz = z.clamp(
+                -crate::world::MAX_BLOCK_COORD as f32,
+                crate::world::MAX_BLOCK_COORD as f32,
+            ) as i32;
+            self.world.prepare_area(bx, bz, 1);
+        }
         let (pkt, respawn_pkt, spawned) = {
             let Some(p) = self.players.get_mut(&addr) else {
                 return;

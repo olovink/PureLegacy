@@ -1631,6 +1631,91 @@ pub fn add_entity(
     w.into_vec()
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddEntityInput {
+    pub entity_unique_id: i64,
+    pub entity_runtime_id: u64,
+    pub entity_type: u32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub speed_x: f32,
+    pub speed_y: f32,
+    pub speed_z: f32,
+    pub pitch: f32,
+    pub yaw: f32,
+    pub attributes: Vec<AttributeOwned>,
+    pub metadata: crate::Metadata,
+    pub links: Vec<EntityLink>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttributeOwned {
+    pub name: String,
+    pub min: f32,
+    pub value: f32,
+    pub max: f32,
+}
+
+/// Parse `AddEntityPacket` (0x0d), protocol-113 layout.
+pub fn parse_add_entity(payload: &[u8]) -> Result<AddEntityInput> {
+    let mut r = Reader::new(payload);
+    let entity_unique_id = r.varlong()?;
+    let entity_runtime_id = r.uvarlong()?;
+    let entity_type = r.uvarint()?;
+    let (x, y, z) = r.vec3f()?;
+    let (speed_x, speed_y, speed_z) = r.vec3f()?;
+    let pitch = r.le_f32()?;
+    let yaw = r.le_f32()?;
+
+    let attr_count = r.uvarint()? as usize;
+    let mut attributes = Vec::with_capacity(attr_count);
+    for _ in 0..attr_count {
+        let name = r.string()?;
+        let min = r.le_f32()?;
+        let value = r.le_f32()?;
+        let max = r.le_f32()?;
+        attributes.push(AttributeOwned {
+            name,
+            min,
+            value,
+            max,
+        });
+    }
+
+    let metadata = crate::types::read_metadata(&mut r)?;
+
+    let link_count = r.uvarint()? as usize;
+    let mut links = Vec::with_capacity(link_count);
+    for _ in 0..link_count {
+        let from = r.varlong()?;
+        let to = r.varlong()?;
+        let link_type = r.u8()?;
+        links.push(EntityLink {
+            from,
+            to,
+            link_type,
+        });
+    }
+
+    Ok(AddEntityInput {
+        entity_unique_id,
+        entity_runtime_id,
+        entity_type,
+        x,
+        y,
+        z,
+        speed_x,
+        speed_y,
+        speed_z,
+        pitch,
+        yaw,
+        attributes,
+        metadata,
+        links,
+    })
+}
+
 /// `AddHangingEntityPacket` (0x10). Block position uses unsigned Y like the reference `putBlockCoords`.
 pub fn add_hanging_entity(
     entity_unique_id: i64,
@@ -2770,29 +2855,119 @@ mod tests {
     }
 
     #[test]
+    fn add_entity_roundtrip_full() {
+        let attrs = vec![Attribute {
+            name: "minecraft:health",
+            min: 0.0,
+            value: 20.0,
+            max: 20.0,
+        }];
+        let meta: Metadata = vec![
+            (types::DATA_FLAGS, types::MetaValue::Long(0)),
+            (
+                types::DATA_NAMETAG,
+                types::MetaValue::String("test".to_string()),
+            ),
+        ];
+        let links = vec![EntityLink {
+            from: 10,
+            to: 20,
+            link_type: LINK_TYPE_RIDE,
+        }];
+        let pkt = add_entity(
+            10,
+            20,
+            93,
+            (1.0, 2.0, 3.0),
+            (0.1, 0.2, 0.3),
+            5.0,
+            6.0,
+            &attrs,
+            &meta,
+            &links,
+        );
+        let p = parse_add_entity(payload_id(&pkt, ids::ADD_ENTITY)).unwrap();
+        assert_eq!(p.entity_unique_id, 10);
+        assert_eq!(p.entity_runtime_id, 20);
+        assert_eq!(p.entity_type, 93);
+        assert!(
+            (p.x - 1.0).abs() < 0.001 && (p.y - 2.0).abs() < 0.001 && (p.z - 3.0).abs() < 0.001
+        );
+        assert!(
+            (p.speed_x - 0.1).abs() < 0.001
+                && (p.speed_y - 0.2).abs() < 0.001
+                && (p.speed_z - 0.3).abs() < 0.001
+        );
+        assert!((p.pitch - 5.0).abs() < 0.001 && (p.yaw - 6.0).abs() < 0.001);
+        assert_eq!(p.attributes.len(), 1);
+        assert_eq!(p.attributes[0].name, "minecraft:health");
+        assert!((p.attributes[0].min - 0.0).abs() < 0.001);
+        assert!((p.attributes[0].value - 20.0).abs() < 0.001);
+        assert!((p.attributes[0].max - 20.0).abs() < 0.001);
+        assert_eq!(p.metadata.len(), 2);
+        assert_eq!(p.links, links);
+    }
+
+    #[test]
     fn more_simple_packet_parsers_roundtrip() {
-        assert_eq!(parse_container_close(payload_id(&container_close(5), ids::CONTAINER_CLOSE)).unwrap().window_id, 5);
+        assert_eq!(
+            parse_container_close(payload_id(&container_close(5), ids::CONTAINER_CLOSE))
+                .unwrap()
+                .window_id,
+            5
+        );
         let a = parse_animate(payload_id(&animate_with_float(2, 9, None), ids::ANIMATE)).unwrap();
         assert_eq!((a.action, a.entity_runtime_id, a.float), (2, 9, None));
-        let a = parse_animate(payload_id(&animate_with_float(0x80, 9, Some(1.5)), ids::ANIMATE)).unwrap();
+        let a = parse_animate(payload_id(
+            &animate_with_float(0x80, 9, Some(1.5)),
+            ids::ANIMATE,
+        ))
+        .unwrap();
         assert_eq!((a.action, a.entity_runtime_id), (0x80, 9));
         assert!((a.float.unwrap() - 1.5).abs() < 0.001);
         let r = parse_respawn(payload_id(&respawn(1.0, 2.0, 3.0), ids::RESPAWN)).unwrap();
-        assert!((r.x - 1.0).abs() < 0.001 && (r.y - 2.0).abs() < 0.001 && (r.z - 3.0).abs() < 0.001);
+        assert!(
+            (r.x - 1.0).abs() < 0.001 && (r.y - 2.0).abs() < 0.001 && (r.z - 3.0).abs() < 0.001
+        );
         let sc = parse_show_credits(payload_id(&show_credits(7, 1), ids::SHOW_CREDITS)).unwrap();
         assert_eq!((sc.player_eid, sc.status), (7, 1));
-        assert_eq!(parse_camera(payload_id(&camera(42), ids::CAMERA)).unwrap(), (42, 42));
+        assert_eq!(
+            parse_camera(payload_id(&camera(42), ids::CAMERA)).unwrap(),
+            (42, 42)
+        );
         let e = parse_entity_event(payload_id(&entity_event(7, 3, 99), ids::ENTITY_EVENT)).unwrap();
         assert_eq!((e.entity_runtime_id, e.event, e.data), (7, 3, 99));
-        let (ev, x, y, z, d) = parse_level_event(payload_id(&level_event(2001, 1.0, 2.0, 3.0, 4), ids::LEVEL_EVENT)).unwrap();
+        let (ev, x, y, z, d) = parse_level_event(payload_id(
+            &level_event(2001, 1.0, 2.0, 3.0, 4),
+            ids::LEVEL_EVENT,
+        ))
+        .unwrap();
         assert_eq!((ev, d), (2001, 4));
         assert!((x - 1.0).abs() < 0.001 && (y - 2.0).abs() < 0.001 && (z - 3.0).abs() < 0.001);
-        assert_eq!(parse_set_entity_link(payload_id(&set_entity_link(1, 2, 3), ids::SET_ENTITY_LINK)).unwrap(), (1, 2, 3));
-        assert_eq!(parse_container_set_data(payload_id(&container_set_data(2, 0, 50), ids::CONTAINER_SET_DATA)).unwrap(), (2, 0, 50));
-        let (dim, x, y, z, respawned) = parse_change_dimension(payload_id(&change_dimension(1, 10.0, 64.0, 20.0, true), ids::CHANGE_DIMENSION)).unwrap();
+        assert_eq!(
+            parse_set_entity_link(payload_id(&set_entity_link(1, 2, 3), ids::SET_ENTITY_LINK))
+                .unwrap(),
+            (1, 2, 3)
+        );
+        assert_eq!(
+            parse_container_set_data(payload_id(
+                &container_set_data(2, 0, 50),
+                ids::CONTAINER_SET_DATA
+            ))
+            .unwrap(),
+            (2, 0, 50)
+        );
+        let (dim, x, y, z, respawned) = parse_change_dimension(payload_id(
+            &change_dimension(1, 10.0, 64.0, 20.0, true),
+            ids::CHANGE_DIMENSION,
+        ))
+        .unwrap();
         assert_eq!((dim, respawned), (1, true));
         assert!((x - 10.0).abs() < 0.001 && (y - 64.0).abs() < 0.001 && (z - 20.0).abs() < 0.001);
-        assert_eq!(parse_simple_event(payload_id(&simple_event(7), ids::SIMPLE_EVENT)).unwrap(), 7);
+        assert_eq!(
+            parse_simple_event(payload_id(&simple_event(7), ids::SIMPLE_EVENT)).unwrap(),
+            7
+        );
     }
 
     #[test]

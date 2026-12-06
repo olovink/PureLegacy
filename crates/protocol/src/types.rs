@@ -204,6 +204,39 @@ pub fn write_metadata(w: &mut Writer, meta: &Metadata) {
     }
 }
 
+pub fn read_metadata(r: &mut Reader<'_>) -> Result<Metadata> {
+    let count = r.uvarint()? as usize;
+    let mut meta = Vec::with_capacity(count);
+    for _ in 0..count {
+        let key = r.uvarint()?;
+        let ty = r.uvarint()?;
+        let val = match ty {
+            META_TYPE_BYTE => MetaValue::Byte(r.i8()?),
+            META_TYPE_SHORT => MetaValue::Short(r.le_i16()?),
+            META_TYPE_INT => MetaValue::Int(r.varint()?),
+            META_TYPE_FLOAT => MetaValue::Float(r.le_f32()?),
+            META_TYPE_STRING => MetaValue::String(r.string()?),
+            META_TYPE_SLOT => MetaValue::Slot(Item::read(r)?),
+            META_TYPE_POS => {
+                let (x, y, z) = r.block_pos()?;
+                MetaValue::Pos(x, y, z)
+            }
+            META_TYPE_LONG => MetaValue::Long(r.varlong()?),
+            META_TYPE_VECTOR3F => {
+                let (x, y, z) = r.vec3f()?;
+                MetaValue::Vector3f(x, y, z)
+            }
+            _ => {
+                return Err(crate::reader::ProtoError::Msg(format!(
+                    "unknown metadata type: {ty}"
+                )))
+            }
+        };
+        meta.push((key, val));
+    }
+    Ok(meta)
+}
+
 pub fn player_metadata(
     name: &str,
     sneaking: bool,

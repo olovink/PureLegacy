@@ -144,7 +144,9 @@ pub struct SetDifficultyInput {
 
 pub fn parse_set_difficulty_full(payload: &[u8]) -> Result<SetDifficultyInput> {
     let mut r = Reader::new(payload);
-    Ok(SetDifficultyInput { difficulty: r.uvarint()? })
+    Ok(SetDifficultyInput {
+        difficulty: r.uvarint()?,
+    })
 }
 /// `AdventureSettingsPacket` (0x37) ability flag bits, protocol 113.
 ///
@@ -188,9 +190,14 @@ pub struct PlayerListEntry<'a> {
     pub skin_id: &'a str,
     pub skin: &'a [u8],
 }
+
+// PlayerListPacket (0x3f) type, protocol-113.
+pub const PLAYER_LIST_TYPE_ADD: u8 = 0;
+pub const PLAYER_LIST_TYPE_REMOVE: u8 = 1;
+
 pub fn player_list_add(entries: &[PlayerListEntry<'_>]) -> Vec<u8> {
     let mut w = Writer::with_id(ids::PLAYER_LIST);
-    w.u8(0);
+    w.u8(PLAYER_LIST_TYPE_ADD);
     w.uvarint(entries.len() as u32);
     for e in entries {
         w.uuid_wire(&e.uuid);
@@ -201,9 +208,58 @@ pub fn player_list_add(entries: &[PlayerListEntry<'_>]) -> Vec<u8> {
     }
     w.into_vec()
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerListEntryOwned {
+    pub uuid: [u8; 16],
+    pub entity_unique_id: i64,
+    pub name: String,
+    pub skin_id: String,
+    pub skin: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlayerListInput {
+    Add(Vec<PlayerListEntryOwned>),
+    Remove(Vec<[u8; 16]>),
+}
+
+pub fn parse_player_list(payload: &[u8]) -> Result<PlayerListInput> {
+    let mut r = Reader::new(payload);
+    let kind = r.u8()?;
+    let count = r.uvarint()? as usize;
+    match kind {
+        PLAYER_LIST_TYPE_ADD => {
+            let mut entries = Vec::with_capacity(count);
+            for _ in 0..count {
+                let uuid = r.uuid_wire()?;
+                let entity_unique_id = r.varlong()?;
+                let name = r.string()?;
+                let skin_id = r.string()?;
+                let skin = r.blob()?.to_vec();
+                entries.push(PlayerListEntryOwned {
+                    uuid,
+                    entity_unique_id,
+                    name,
+                    skin_id,
+                    skin,
+                });
+            }
+            Ok(PlayerListInput::Add(entries))
+        }
+        PLAYER_LIST_TYPE_REMOVE => {
+            let mut uuids = Vec::with_capacity(count);
+            for _ in 0..count {
+                uuids.push(r.uuid_wire()?);
+            }
+            Ok(PlayerListInput::Remove(uuids))
+        }
+        _ => Ok(PlayerListInput::Remove(Vec::new())),
+    }
+}
+
 pub fn player_list_remove(uuids: &[[u8; 16]]) -> Vec<u8> {
     let mut w = Writer::with_id(ids::PLAYER_LIST);
-    w.u8(1);
+    w.u8(PLAYER_LIST_TYPE_REMOVE);
     w.uvarint(uuids.len() as u32);
     for u in uuids {
         w.uuid_wire(u);
@@ -1647,6 +1703,16 @@ pub fn parse_player_input(payload: &[u8]) -> Result<PlayerInputInput> {
         jumping: r.bool()?,
         sneaking: r.bool()?,
     })
+}
+
+/// `PlayerInputPacket` (0x39), protocol-113: `motionX`, `motionY` (lfloat) + `unknownBool1`, `unknownBool2`.
+pub fn player_input(motion_x: f32, motion_y: f32, jumping: bool, sneaking: bool) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::PLAYER_INPUT);
+    w.le_f32(motion_x);
+    w.le_f32(motion_y);
+    w.bool(jumping);
+    w.bool(sneaking);
+    w.into_vec()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -3292,7 +3358,10 @@ mod tests {
             ADVENTURE_FLAG_AUTO_JUMP | ADVENTURE_FLAG_ALLOW_FLIGHT | ADVENTURE_FLAG_WORLD_BUILDER,
             ADVENTURE_PERMISSION_NORMAL,
         );
-        assert_eq!(input, AdventureSettingsInput::new(input.flags(), input.permission()));
+        assert_eq!(
+            input,
+            AdventureSettingsInput::new(input.flags(), input.permission())
+        );
         let pkt = input.encode();
         assert_eq!(pkt, adventure_settings(input.flags(), input.permission()));
         assert_eq!(parse_adventure_settings(&pkt[1..]).unwrap(), input);
@@ -3308,7 +3377,10 @@ mod tests {
             ADVENTURE_PERMISSION_ADMIN,
         ] {
             let pkt = adventure_settings(0, permission);
-            assert_eq!(parse_adventure_settings(&pkt[1..]).unwrap().permission(), permission);
+            assert_eq!(
+                parse_adventure_settings(&pkt[1..]).unwrap().permission(),
+                permission
+            );
         }
     }
 
@@ -3339,7 +3411,8 @@ mod tests {
         assert!(parse_adventure_settings(&[0x20, 0x01]).is_ok()); // flags + permission
         assert!(parse_adventure_settings(&[0x80]).is_err()); // truncated uvarint
         assert!(parse_adventure_settings(&[0x80, 0x00, 0x00]).is_ok()); // 0x00 0x00 == flag 0 + perm 0
-        assert!(parse_adventure_settings(&[0xff, 0xff, 0xff, 0xff, 0x7f]).is_err()); // overflow
+        assert!(parse_adventure_settings(&[0xff, 0xff, 0xff, 0xff, 0x7f]).is_err());
+        // overflow
     }
 
     #[test]
@@ -3459,8 +3532,46 @@ mod tests {
     #[test]
     fn set_difficulty_roundtrip() {
         let pkt = set_difficulty(DIFFICULTY_HARD);
-        assert_eq!(parse_set_difficulty(payload_id(&pkt, ids::SET_DIFFICULTY)).unwrap(), DIFFICULTY_HARD);
-        assert_eq!(parse_set_difficulty_full(payload_id(&pkt, ids::SET_DIFFICULTY)).unwrap(), SetDifficultyInput { difficulty: DIFFICULTY_HARD });
+        assert_eq!(
+            parse_set_difficulty(payload_id(&pkt, ids::SET_DIFFICULTY)).unwrap(),
+            DIFFICULTY_HARD
+        );
+        assert_eq!(
+            parse_set_difficulty_full(payload_id(&pkt, ids::SET_DIFFICULTY)).unwrap(),
+            SetDifficultyInput {
+                difficulty: DIFFICULTY_HARD
+            }
+        );
+    }
+
+    #[test]
+    fn player_list_and_player_input_roundtrip() {
+        let entry = PlayerListEntry {
+            uuid: [7u8; 16],
+            entity_unique_id: 99,
+            name: "Steve",
+            skin_id: "",
+            skin: &[1, 2, 3],
+        };
+        let pkt = player_list_add(&[entry]);
+        match parse_player_list(payload_id(&pkt, ids::PLAYER_LIST)).unwrap() {
+            PlayerListInput::Add(es) => {
+                assert_eq!(es.len(), 1);
+                assert_eq!(es[0].name, "Steve");
+                assert_eq!(es[0].entity_unique_id, 99);
+                assert_eq!(es[0].skin, vec![1, 2, 3]);
+            }
+            _ => panic!("expected add"),
+        }
+        let pkt = player_list_remove(&[[7u8; 16]]);
+        match parse_player_list(payload_id(&pkt, ids::PLAYER_LIST)).unwrap() {
+            PlayerListInput::Remove(us) => assert_eq!(us, vec![[7u8; 16]]),
+            _ => panic!("expected remove"),
+        }
+        let pkt = player_input(0.5, -0.5, true, false);
+        let p = parse_player_input(payload_id(&pkt, ids::PLAYER_INPUT)).unwrap();
+        assert!((p.motion_x - 0.5).abs() < 0.001 && (p.motion_y + 0.5).abs() < 0.001);
+        assert!(p.jumping && !p.sneaking);
     }
 
     #[test]

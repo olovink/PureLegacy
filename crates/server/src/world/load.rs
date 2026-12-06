@@ -109,6 +109,10 @@ fn prepare_loaded_world(
 }
 
 impl World {
+    pub fn is_world_loaded(&self) -> bool {
+        self.world_loaded
+    }
+
     pub(super) fn apply_loaded_world(&mut self, mut loaded: PreparedLoadedWorld) -> bool {
         let apply_started = std::time::Instant::now();
         if let Some(legacy_seed) = loaded.legacy_seed.take() {

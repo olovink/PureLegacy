@@ -608,20 +608,9 @@ impl Server {
             if !player.is_spawned() {
                 return Ok(());
             }
-            // Permission and restrictive flags are server-authoritative. A
-            // client may report them, but cannot grant itself abilities.
-            let permission_mismatch = i.permission() != player.adventure_permission();
-            let may_fly = player.is_creative() || player.is_spectator();
-            let requested_flying = i.is_flying() && may_fly;
-            let flying_changed = player.flying != requested_flying;
-            player.flying = requested_flying;
-            let no_clip_violation = i.no_clip() && !player.is_spectator();
-            // autoJump is a client-side preference; remember it, do not resend.
-            player.auto_jump = i.auto_jump();
-            let resend = permission_mismatch
-                || flying_changed
-                || no_clip_violation
-                || (i.is_flying() && !may_fly);
+            // Server-authoritative abilities; `Player` applies the packet and
+            // reports whether to re-send authoritative settings to correct desync.
+            let resend = player.apply_adventure_settings(i);
             (player.adventure_settings_packet(), resend)
         };
         if resend {

@@ -2,6 +2,7 @@
 
 pub mod adventure;
 pub mod combat;
+pub mod gamemode;
 pub mod inventory;
 pub mod permissions;
 
@@ -360,15 +361,7 @@ impl Player {
         self.last_break_position = None;
     }
 
-    pub fn set_gamemode(&mut self, mode: i32) {
-        self.gamemode = mode.clamp(0, 3);
-        if self.is_spectator() {
-            // Spectators are always flying (PocketMine parity).
-            self.flying = true;
-        } else if !self.is_creative() {
-            self.flying = false;
-        }
-    }
+
 
 
 
@@ -486,18 +479,10 @@ impl Player {
     /// a single inventory slot is never mapped from two hotbar slots.
 
 
-    pub fn is_survival(&self) -> bool {
-        self.gamemode == 0
-    }
-    pub fn is_creative(&self) -> bool {
-        self.gamemode == 1
-    }
-    pub fn is_adventure(&self) -> bool {
-        self.gamemode == 2
-    }
-    pub fn is_spectator(&self) -> bool {
-        self.gamemode == 3
-    }
+
+
+
+
 
     /// `PocketMine-MP Tool::useOn(Block)` durability. Returns `(slot, new_item)`.
 

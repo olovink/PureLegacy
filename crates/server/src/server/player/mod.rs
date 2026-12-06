@@ -3,6 +3,8 @@
 pub mod adventure;
 pub mod chunks;
 pub mod combat;
+pub mod fall;
+pub mod geometry;
 pub mod crafting;
 pub mod gamemode;
 pub mod inventory;
@@ -13,6 +15,8 @@ pub mod session;
 pub mod persistence;
 
 pub use permissions::default_permissions;
+pub use fall::fall_damage;
+pub use geometry::{face_offset, normalize_hotbar};
 pub use inventory::{InventoryTransactionResult, PendingInventoryTransaction};
 
 use protocol::types::{self, Item};
@@ -396,38 +400,10 @@ impl Player {
 /// Repair hotbar links loaded from older saves: the legacy default was all
 /// `-1`, and malformed saves may contain duplicates. Missing/unlinked slots
 /// fall back to the identity link so the held item is defined after login.
-fn normalize_hotbar(mut hotbar: [i32; 9]) -> [i32; 9] {
-    if hotbar.iter().all(|&mapped| mapped < 0) {
-        return std::array::from_fn(|i| i as i32);
-    }
-    let mut used = [false; 36];
-    for (hotbar_slot, mapped) in hotbar.iter_mut().enumerate() {
-        if *mapped < -1 || *mapped >= 36 {
-            *mapped = -1;
-        }
-        if *mapped >= 0 {
-            if used[*mapped as usize] {
-                *mapped = -1;
-            } else {
-                used[*mapped as usize] = true;
-            }
-        }
-        if *mapped == -1 && !used[hotbar_slot] {
-            *mapped = hotbar_slot as i32;
-            used[hotbar_slot] = true;
-        }
-    }
-    hotbar
-}
+
 
 /// Vanilla-style fall damage: no damage up to 3 blocks, then 1 per block.
-pub fn fall_damage(distance: f32) -> i32 {
-    if distance <= 3.0 {
-        0
-    } else {
-        (distance.floor() as i32 - 3).clamp(0, MAX_HEALTH)
-    }
-}
+
 
 fn match_inventory_items(need: &mut Vec<Item>, have: &mut Vec<Item>) {
     // Keep item identity, including raw NBT and placement/destroy restrictions.
@@ -498,17 +474,7 @@ fn chunk_in_view(cx: i32, cz: i32, x: i32, z: i32, radius: i32) -> bool {
         && offset_x * offset_x + offset_z * offset_z <= radius * radius
 }
 
-pub fn face_offset(face: i32) -> (i32, i32, i32) {
-    match face {
-        0 => (0, -1, 0),
-        1 => (0, 1, 0),
-        2 => (0, 0, -1),
-        3 => (0, 0, 1),
-        4 => (-1, 0, 0),
-        5 => (1, 0, 0),
-        _ => (0, 1, 0),
-    }
-}
+
 
 pub fn sanitize_name(name: &str) -> String {
     let c: String = name.chars().filter(|c| !c.is_control()).take(32).collect();

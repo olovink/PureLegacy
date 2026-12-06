@@ -224,13 +224,13 @@ impl<'a> Reader<'a> {
     }
 
     /// Bedrock block position: signed X, unsigned Y, signed Z.
+    ///
+    /// Some 1.1.5 clients encode sentinel values (e.g. -1) as a two's-complement
+    /// u32 varint, so accept the full u32 range and reinterpret as i32.
     pub fn block_pos(&mut self) -> Result<(i32, i32, i32)> {
         let x = self.varint()?;
         let y = self.uvarint()?;
         let z = self.varint()?;
-        if y > i32::MAX as u32 {
-            return Err(ProtoError::Msg("block y coordinate out of range".into()));
-        }
         Ok((x, y as i32, z))
     }
 

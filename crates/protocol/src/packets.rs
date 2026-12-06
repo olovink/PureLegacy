@@ -1873,29 +1873,43 @@ pub struct CommandDef {
     pub params: Vec<CommandParamDef>,
 }
 pub fn available_commands(commands: &[CommandDef]) -> Vec<u8> {
-    let mut w = Writer::with_id(ids::AVAILABLE_COMMANDS);
-    w.uvarint(commands.len() as u32);
+    // Protocol 113 (Bedrock 1.1.5) encodes AvailableCommands as two strings:
+    // a JSON command map and an unknown string (kept empty).
+    let mut map = serde_json::Map::new();
     for c in commands {
-        w.string(&c.name);
-        w.string(&c.description);
-        w.u8(0);
-        w.string(&c.permission);
-        w.varint(-1);
-        w.uvarint(c.aliases.len() as u32);
-        for a in &c.aliases {
-            w.string(a);
-        }
-        w.uvarint(1);
-        w.uvarint(c.params.len() as u32);
+        let mut params = Vec::with_capacity(c.params.len());
         for p in &c.params {
-            w.string(&p.name);
-            w.le_i32(0);
-            w.bool(p.optional);
+            params.push(serde_json::json!({
+                "name": p.name,
+                "type": p.param_type,
+                "optional": p.optional,
+            }));
         }
+        let version = serde_json::json!({
+            "aliases": c.aliases,
+            "description": c.description,
+            "overloads": {
+                "default": {
+                    "input": {
+                        "parameters": params,
+                    },
+                    "output": {}
+                }
+            },
+            "permission": "any"
+        });
+        map.insert(
+            c.name.clone(),
+            serde_json::json!({
+                "versions": [version]
+            }),
+        );
     }
-    w.uvarint(0); // enum values
-    w.uvarint(0); // postfixes
-    w.uvarint(0); // enum data
+
+    let json = serde_json::to_string(&serde_json::Value::Object(map)).unwrap_or_else(|_| "{}".to_string());
+    let mut w = Writer::with_id(ids::AVAILABLE_COMMANDS);
+    w.string(&json);
+    w.string("");
     w.into_vec()
 }
 

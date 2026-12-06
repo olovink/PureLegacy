@@ -433,6 +433,9 @@ pub fn usage() -> String {
     lines.push("§l§6Commands§r".to_string());
     for c in COMMANDS {
         let mut s = format!("§e/{}", c.name);
+        if !c.aliases.is_empty() {
+            s.push_str(&format!(" §7({})", c.aliases.join(", ")));
+        }
         for p in c.params {
             if p.optional {
                 s.push_str(&format!(" §7[{}]", p.name));
@@ -445,7 +448,6 @@ pub fn usage() -> String {
     }
     lines.join("\n")
 }
-
 pub fn command_defs() -> Vec<CommandDef> {
     COMMANDS.iter().map(spec_to_def).collect()
 }
@@ -495,17 +497,58 @@ pub fn parse(input: &str) -> ParsedCommand {
     ParsedCommand { name, args }
 }
 
+pub fn usage_for(spec: &CommandSpec) -> String {
+    let mut s = format!("§e/{}", spec.name);
+    for p in spec.params {
+        if p.optional {
+            s.push_str(&format!(" §7[{}: {}]", p.name, p.param_type));
+        } else {
+            s.push_str(&format!(" §f<{}: {}>", p.name, p.param_type));
+        }
+    }
+    s
+}
+
+fn required_param_count(spec: &CommandSpec) -> usize {
+    spec.params.iter().filter(|p| !p.optional).count()
+}
+
+fn suggest_command(name: &str) -> Option<&'static str> {
+    let name_l = name.to_ascii_lowercase();
+    let mut best: Option<(&str, usize)> = None;
+    for c in COMMANDS {
+        let candidates = std::iter::once(c.name).chain(c.aliases.iter().copied());
+        for cand in candidates {
+            let cand_l = cand.to_ascii_lowercase();
+            if cand_l.starts_with(&name_l) || name_l.starts_with(&cand_l) || cand_l.contains(&name_l) {
+                let dist = cand_l.len().abs_diff(name_l.len());
+                if best.map_or(true, |(_, d)| dist < d) {
+                    best = Some((c.name, dist));
+                }
+            }
+        }
+    }
+    best.map(|(n, _)| n)
+}
+
 pub fn dispatch(
     server: &mut Server,
     mut origin: CommandOrigin<'_>,
     name: &str,
     args: &[String],
 ) -> bool {
+    if name.is_empty() {
+        origin.reply(server, "§cEmpty command. Use §e/help§7 to see available commands.");
+        return false;
+    }
+
     let Some(spec) = find(name) else {
-        origin.reply(
-            server,
-            format!("§cUnknown command: §f/{}§7. Use §e/help§7.", name),
-        );
+        let mut msg = format!("§cUnknown command: §f/{}§7.", name);
+        if let Some(suggestion) = suggest_command(name) {
+            msg.push_str(&format!(" Did you mean §e/{}§7?", suggestion));
+        }
+        msg.push_str(" Use §e/help§7.");
+        origin.reply(server, msg);
         return false;
     };
 
@@ -529,10 +572,22 @@ pub fn dispatch(
         return false;
     }
 
+    let required = required_param_count(spec);
+    if args.len() < required {
+        origin.reply(
+            server,
+            format!(
+                "§cUsage: {}\n§7{}",
+                usage_for(spec),
+                spec.description
+            ),
+        );
+        return false;
+    }
+
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     (spec.handler)(server, &mut origin, &arg_refs)
 }
-
 pub fn execute_console(server: &mut Server, input: &str) -> (String, bool) {
     let input = input.trim().trim_start_matches('/');
     let parsed = parse(input);

@@ -125,10 +125,26 @@ pub fn set_spawn_position(spawn_type: i32, x: i32, y: i32, z: i32, forced: bool)
     w.bool(forced);
     w.into_vec()
 }
+/// `SetDifficultyPacket` (0x3c), protocol-113 layout: `difficulty` (unsigned varint).
 pub fn set_difficulty(difficulty: u32) -> Vec<u8> {
     let mut w = Writer::with_id(ids::SET_DIFFICULTY);
     w.uvarint(difficulty);
     w.into_vec()
+}
+
+pub const DIFFICULTY_PEACEFUL: u32 = 0;
+pub const DIFFICULTY_EASY: u32 = 1;
+pub const DIFFICULTY_NORMAL: u32 = 2;
+pub const DIFFICULTY_HARD: u32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetDifficultyInput {
+    pub difficulty: u32,
+}
+
+pub fn parse_set_difficulty_full(payload: &[u8]) -> Result<SetDifficultyInput> {
+    let mut r = Reader::new(payload);
+    Ok(SetDifficultyInput { difficulty: r.uvarint()? })
 }
 /// `AdventureSettingsPacket` (0x37) ability flag bits, protocol 113.
 ///
@@ -582,10 +598,29 @@ pub fn container_close(window_id: u8) -> Vec<u8> {
     w.into_vec()
 }
 pub fn crafting_data() -> Vec<u8> {
-    let mut w = Writer::with_id(ids::CRAFTING_DATA);
-    w.uvarint(0); // recipe count
-    w.bool(false); // cleanRecipes (match LiteCore 1.1.5 default)
-    w.into_vec()
+    // The small vanilla starter set is enough for the first progression
+    // loop and, unlike an empty recipe table, lets 1.1.x clients open the
+    // crafting screen with usable recipes.
+    let recipes = [
+        CraftingRecipe::Shapeless {
+            input: vec![Item::new(17, 0, 1)],
+            output: vec![Item::new(5, 0, 4)],
+            uuid: *b"pl-log-recipe-01",
+        },
+        CraftingRecipe::Shapeless {
+            input: vec![Item::new(5, 0, 2)],
+            output: vec![Item::new(280, 0, 4)],
+            uuid: *b"pl-stk-recipe-01",
+        },
+        CraftingRecipe::Shaped {
+            width: 2,
+            height: 2,
+            input: vec![Item::new(5, 0, 1); 4],
+            output: vec![Item::new(58, 0, 1)],
+            uuid: *b"purelegacy-wb-01",
+        },
+    ];
+    crafting_data_full(&recipes, true)
 }
 pub fn remove_entity(entity_unique_id: i64) -> Vec<u8> {
     let mut w = Writer::with_id(ids::REMOVE_ENTITY);
@@ -3419,6 +3454,13 @@ mod tests {
             parse_set_time_full(payload_id(&pkt, ids::SET_TIME)).unwrap(),
             SetTimeInput { time: 6000 }
         );
+    }
+
+    #[test]
+    fn set_difficulty_roundtrip() {
+        let pkt = set_difficulty(DIFFICULTY_HARD);
+        assert_eq!(parse_set_difficulty(payload_id(&pkt, ids::SET_DIFFICULTY)).unwrap(), DIFFICULTY_HARD);
+        assert_eq!(parse_set_difficulty_full(payload_id(&pkt, ids::SET_DIFFICULTY)).unwrap(), SetDifficultyInput { difficulty: DIFFICULTY_HARD });
     }
 
     #[test]

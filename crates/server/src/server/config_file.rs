@@ -26,6 +26,7 @@ chunk-sending:
 network:
   encryption: false
   query: true
+  compression-level: 6
 
 server:
   whitelist: false
@@ -369,6 +370,14 @@ fn apply_pure_section_key(config: &mut Config, section: &str, key: &str, value: 
                 config.query_enabled = b;
             }
         }
+        ("network", "compression-level")
+        | ("network", "compression")
+        | ("", "network.compression-level")
+        | ("", "compression-level") => {
+            if let Ok(n) = value.parse::<u8>() {
+                config.compression_level = n.min(9);
+            }
+        }
         ("network", "rcon") | ("network", "rcon-enabled") => {
             if let Some(b) = parse_bool(value) {
                 config.rcon_enabled = b;
@@ -596,6 +605,22 @@ unknown-key=ignored
     }
 
     #[test]
+    fn pure_yml_applies_network_compression_level() {
+        let mut c = Config::default();
+        assert_eq!(c.compression_level, 6);
+        apply_pure_config_text(&mut c, "network:\n  compression-level: 1\n");
+        assert_eq!(c.compression_level, 1);
+        apply_pure_config_text(&mut c, "network:\n  compression-level: 99\n");
+        assert_eq!(c.compression_level, 9); // clamped
+        apply_pure_config_text(&mut c, "network:\n  compression-level: 0\n");
+        assert_eq!(c.compression_level, 0);
+        apply_pure_config_text(&mut c, "network:\n  compression-level: nope\n");
+        assert_eq!(c.compression_level, 0); // invalid ignored
+        apply_pure_config_text(&mut c, "network:\n  compression-level: 4\n");
+        assert_eq!(c.compression_level, 4);
+    }
+
+    #[test]
     fn pure_yml_applies_more_sections() {
         let mut c = Config::default();
         apply_pure_config_text(
@@ -625,6 +650,8 @@ world:
         assert!(c.profile);
         assert_eq!(c.max_players, 10);
         assert_eq!(c.gamemode, 1);
+        // network.compression-level not set here; default 6 retained.
+        assert_eq!(c.compression_level, 6);
         assert_eq!(c.motd, "Hello");
         assert_eq!(c.name, "MyName");
         assert_eq!(c.world_name, "testworld");

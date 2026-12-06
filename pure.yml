@@ -8,6 +8,7 @@ chunk-sending:
 network:
   encryption: false
   query: true
+  compression-level: 6
 
 server:
   whitelist: false

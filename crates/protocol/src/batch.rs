@@ -21,6 +21,32 @@ const MAX_BATCH_PACKETS: usize = 4096;
 /// LiteCore's `network.batch-threshold` default. Batches below this size are
 /// still wrapped in a zlib stream, but with level 0 (stored/uncompressed).
 const BATCH_THRESHOLD: usize = 256;
+/// zlib compression level applied to batches at/above `BATCH_THRESHOLD`.
+/// Matches LiteCore `network.compression-level=6`. `0` = stored (uncompressed
+/// zlib), `9` = max. Batches below the threshold always use level 0.
+pub const DEFAULT_COMPRESSION_LEVEL: u8 = 6;
+pub const MAX_COMPRESSION_LEVEL: u8 = 9;
+static COMPRESSION_LEVEL: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(DEFAULT_COMPRESSION_LEVEL);
+
+/// Set the zlib compression level used by [`encode`]. `level` is clamped to
+/// `0..=9`; `0` emits a stored (uncompressed) zlib stream. Process-wide.
+pub fn set_compression_level(level: u8) {
+    COMPRESSION_LEVEL.store(level.min(MAX_COMPRESSION_LEVEL), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Current zlib compression level used by [`encode`].
+pub fn compression_level() -> u8 {
+    COMPRESSION_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn configured_compression(inner_len: usize) -> Compression {
+    if inner_len >= BATCH_THRESHOLD {
+        Compression::new(u32::from(compression_level()))
+    } else {
+        Compression::none()
+    }
+}
 const INITIAL_PACKET_CAPACITY: usize = 8;
 const IO_BUFFER_SIZE: usize = 8 * 1024;
 const MAX_UVARINT_BYTES: usize = 5;
@@ -44,14 +70,10 @@ pub fn encode<P: AsRef<[u8]>>(packets: &[P]) -> Vec<u8> {
         inner.extend_from_slice(packet);
     }
 
-    // Match LiteCore's default `network.batch-threshold=256` and
-    // `network.compression-level=6`: small batches use zlib level 0 while
-    // batches at/above the threshold use level 6.
-    let compression = if inner_len >= BATCH_THRESHOLD {
-        Compression::default()
-    } else {
-        Compression::none()
-    };
+    // Match LiteCore's `network.batch-threshold=256`; small batches use zlib
+    // level 0 while batches at/above the threshold use `compression_level()`
+    // (LiteCore `network.compression-level=6`, settable via pure.yml).
+    let compression = configured_compression(inner_len);
     let mut encoder = ZlibEncoder::new(Vec::new(), compression);
     encoder.write_all(&inner).expect("zlib write cannot fail");
     let compressed = encoder.finish().expect("zlib finish cannot fail");

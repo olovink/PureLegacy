@@ -32,8 +32,8 @@ fn send_bulk_prefix<P: AsRef<[u8]>>(
     while count > 0 {
         let encoded = {
             let _e = crate::profiler::scope("net.batch_encode_bulk");
-            // Fast zlib for large chunk batches: wire-compatible, less server CPU.
-            batch::encode_fast(&packets[..count])
+            // zlib level from pure.yml `network.compression-level`.
+            batch::encode(&packets[..count])
         };
         if send(&encoded) {
             return count;

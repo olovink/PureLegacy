@@ -19,7 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-mod sysmetrics;
+pub mod sysmetrics;
+pub use sysmetrics::SystemMetrics;
 
 const MAX_SAMPLES_PER_SCOPE: usize = 2048;
 
@@ -28,6 +29,7 @@ struct Stat {
     count: u64,
     total_ns: u64,
     max_ns: u64,
+    min_ns: u64,
     samples: Vec<u64>,
 }
 
@@ -35,6 +37,9 @@ impl Stat {
     fn record(&mut self, elapsed_ns: u64) {
         self.count = self.count.saturating_add(1);
         self.total_ns = self.total_ns.saturating_add(elapsed_ns);
+        if self.count == 1 || elapsed_ns < self.min_ns {
+            self.min_ns = elapsed_ns;
+        }
         if elapsed_ns > self.max_ns {
             self.max_ns = elapsed_ns;
         }
@@ -54,8 +59,11 @@ pub struct ReportRow {
     pub count: u64,
     pub total_ms: f64,
     pub avg_ms: f64,
-    pub max_ms: f64,
+    pub min_ms: f64,
+    pub p50_ms: f64,
     pub p95_ms: f64,
+    pub p99_ms: f64,
+    pub max_ms: f64,
 }
 
 static ENABLED: OnceLock<AtomicBool> = OnceLock::new();
@@ -231,14 +239,20 @@ fn rows_from_snapshot(snapshot: HashMap<&'static str, Stat>) -> Vec<ReportRow> {
                 total_ms / s.count as f64
             };
             let max_ms = s.max_ns as f64 / 1_000_000.0;
+            let min_ms = if s.count == 0 { 0.0 } else { s.min_ns as f64 / 1_000_000.0 };
+            let p50_ms = percentile_ms(&s.samples, 0.50);
             let p95_ms = percentile_ms(&s.samples, 0.95);
+            let p99_ms = percentile_ms(&s.samples, 0.99);
             ReportRow {
                 name: name.to_string(),
                 count: s.count,
                 total_ms,
                 avg_ms,
+                min_ms,
+                p50_ms,
                 max_ms,
                 p95_ms,
+                p99_ms,
             }
         })
         .collect();
@@ -421,6 +435,57 @@ fn fmt_secs(v: Option<f64>) -> String {
 
 pub fn write_report_file(rows: &[(String, u64, f64, f64, f64, f64)]) -> std::io::Result<PathBuf> {
     write_report_file_tuples(rows)
+}
+
+/// Write a complete report: timing scopes (rich percentiles) + counters +
+/// gauges + system metrics. `logs/profiler-latest.txt`.
+pub fn write_full_report() -> std::io::Result<PathBuf> {
+    let path = PathBuf::from("logs/profiler-latest.txt");
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = String::new();
+
+    out.push_str("# scopes\nname\tcount\ttotal_ms\tavg_ms\tmin_ms\tp50_ms\tp95_ms\tp99_ms\tmax_ms\n");
+    for r in snapshot_rows() {
+        out.push_str(&format!(
+            "{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\n",
+            r.name, r.count, r.total_ms, r.avg_ms, r.min_ms, r.p50_ms, r.p95_ms, r.p99_ms, r.max_ms
+        ));
+    }
+
+    out.push_str("\n# counters\nname\ttotal\n");
+    for (name, total) in counters_snapshot() {
+        out.push_str(&format!("{name}\t{total}\n"));
+    }
+
+    out.push_str("\n# gauges\nname\tvalue\n");
+    for (name, value) in gauges_snapshot() {
+        out.push_str(&format!("{name}\t{value:.4}\n"));
+    }
+
+    let sys = sysmetrics::sample();
+    out.push_str("\n# system\nkey\tvalue\n");
+    out.push_str(&format!("memory_rss_bytes\t{}\n", opt_u64(sys.memory_rss_bytes)));
+    out.push_str(&format!("memory_peak_bytes\t{}\n", opt_u64(sys.memory_peak_bytes)));
+    out.push_str(&format!("memory_virtual_bytes\t{}\n", opt_u64(sys.memory_virtual_bytes)));
+    out.push_str(&format!("system_memory_total_bytes\t{}\n", opt_u64(sys.system_memory_total_bytes)));
+    out.push_str(&format!("system_memory_available_bytes\t{}\n", opt_u64(sys.system_memory_available_bytes)));
+    out.push_str(&format!("process_cpu_percent\t{}\n", opt_f64(sys.process_cpu_percent)));
+    out.push_str(&format!("system_cpu_percent\t{}\n", opt_f64(sys.system_cpu_percent)));
+    out.push_str(&format!("thread_count\t{}\n", opt_u64(sys.thread_count)));
+    out.push_str(&format!("process_uptime_secs\t{}\n", opt_f64(sys.process_uptime_secs)));
+
+    fs::write(&path, out)?;
+    Ok(path)
+}
+
+fn opt_u64(v: Option<u64>) -> String {
+    v.map(|x| x.to_string()).unwrap_or_else(|| "n/a".to_string())
+}
+
+fn opt_f64(v: Option<f64>) -> String {
+    v.map(|x| format!("{x:.3}")).unwrap_or_else(|| "n/a".to_string())
 }
 
 fn write_report_file_tuples(

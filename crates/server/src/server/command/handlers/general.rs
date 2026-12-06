@@ -357,42 +357,110 @@ pub(in crate::server::command) fn cmd_profiler(
             crate::profiler::reset();
             origin.reply(server, "§eProfiler stats reset.");
         }
-        "snapshot" | "report" | "dump" => {
+        "snapshot" | "report" | "dump" | "system" => {
             let reset = action.eq_ignore_ascii_case("report");
-            let rows = if reset {
-                crate::profiler::report_and_reset()
-            } else {
-                crate::profiler::snapshot()
-            };
-            if !rows.is_empty() {
-                crate::profiler::write_report_file(&rows).ok();
+            let system_only = action.eq_ignore_ascii_case("system");
+
+            // Full report file (scopes + counters + gauges + system) written
+            // before any reset drains the data.
+            let _ = crate::profiler::write_full_report();
+
+            let rows = crate::profiler::snapshot_rows();
+            let counters = crate::profiler::counters_snapshot();
+            let gauges = crate::profiler::gauges_snapshot();
+            let sys = crate::profiler::system_metrics();
+            if reset {
+                let _ = crate::profiler::report_and_reset();
             }
-            if rows.is_empty() {
+
+            if system_only {
+                origin.reply(server, system_lines(&sys).join("\n"));
+                return false;
+            }
+
+            if rows.is_empty() && counters.is_empty() && gauges.is_empty() {
                 origin.reply(
                     server,
                     "§7Profiler: no data (is it enabled? use /profiler on)",
                 );
                 return false;
             }
-            let mut lines = Vec::with_capacity(rows.len() + 2);
+
+            let mut lines = Vec::new();
             lines.push(format!(
                 "§6=== Profiler {} ===",
                 if reset { "report" } else { "snapshot" }
             ));
-            for (name, count, total_ms, avg_ms, max_ms, p95_ms) in rows.into_iter().take(25) {
+            for r in rows.iter().take(20) {
                 lines.push(format!(
-                    "§7{name} §fcount={count} §7total=§f{total_ms:.2}ms §7avg=§f{avg_ms:.3}ms §7p95=§f{p95_ms:.3}ms §7max=§f{max_ms:.3}ms"
+                    "§7{} §fcount={} §7total=§f{:.2}ms §7avg=§f{:.3}ms §7p50=§f{:.3}ms §7p95=§f{:.3}ms §7p99=§f{:.3}ms §7max=§f{:.3}ms",
+                    r.name, r.count, r.total_ms, r.avg_ms, r.p50_ms, r.p95_ms, r.p99_ms, r.max_ms
                 ));
             }
+            if !counters.is_empty() {
+                lines.push("§6-- counters --".to_string());
+                for (name, total) in counters.iter().take(15) {
+                    lines.push(format!("§7{name} §f{total}"));
+                }
+            }
+            if !gauges.is_empty() {
+                lines.push("§6-- gauges --".to_string());
+                for (name, value) in gauges.iter().take(15) {
+                    lines.push(format!("§7{name} §f{value:.3}"));
+                }
+            }
+            lines.extend(system_lines(&sys));
             lines.push("§7File: logs/profiler-latest.txt".to_string());
             origin.reply(server, lines.join("\n"));
         }
         _ => {
-            origin.reply(server, "§eUsage: /profiler <on|off|report|snapshot|reset>");
+            origin.reply(server, "§eUsage: /profiler <on|off|report|snapshot|system|reset>");
         }
     }
     let _ = server;
     false
+}
+
+fn system_lines(sys: &crate::profiler::SystemMetrics) -> Vec<String> {
+    vec![
+        "§6-- system --".to_string(),
+        format!(
+            "§7cpu_process=§f{}% §7cpu_system=§f{}% §7threads=§f{} §7uptime=§f{}s",
+            sys.process_cpu_percent.map(|x| format!("{x:.1}")).unwrap_or_else(|| "n/a".into()),
+            sys.system_cpu_percent.map(|x| format!("{x:.1}")).unwrap_or_else(|| "n/a".into()),
+            sys.thread_count.map(|t| t.to_string()).unwrap_or_else(|| "n/a".into()),
+            sys.process_uptime_secs.map(|s| format!("{s:.0}")).unwrap_or_else(|| "n/a".into()),
+        ),
+        format!(
+            "§7mem_rss=§f{} §7mem_peak=§f{} §7mem_virt=§f{} §7sys_total=§f{} §7sys_avail=§f{}",
+            fmt_bytes(sys.memory_rss_bytes),
+            fmt_bytes(sys.memory_peak_bytes),
+            fmt_bytes(sys.memory_virtual_bytes),
+            fmt_bytes(sys.system_memory_total_bytes),
+            fmt_bytes(sys.system_memory_available_bytes),
+        ),
+    ]
+}
+
+fn fmt_bytes(v: Option<u64>) -> String {
+    match v {
+        Some(b) => {
+            const KB: f64 = 1024.0;
+            const MB: f64 = 1024.0 * 1024.0;
+            const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+            let b = b as f64;
+            if b >= GB {
+                format!("{:.2}GB", b / GB)
+            } else if b >= MB {
+                format!("{:.2}MB", b / MB)
+            } else if b >= KB {
+                format!("{:.1}KB", b / KB)
+            } else {
+                format!("{b:.0}B")
+            }
+        }
+        None => "n/a".to_string(),
+    }
 }
 pub(in crate::server::command) fn cmd_say(
     server: &mut Server,

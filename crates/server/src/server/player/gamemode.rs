@@ -28,4 +28,13 @@ impl Player {
     pub fn is_spectator(&self) -> bool {
         self.gamemode == 3
     }
+
+    /// Client `SetPlayerGameType` request. Only operators may change gamemode.
+    /// Returns `(mode, resend)`; `resend` = actual differs from `requested`.
+    pub fn request_set_gamemode(&mut self, requested: i32) -> (i32, bool) {
+        if self.is_op {
+            self.set_gamemode(requested);
+        }
+        (self.gamemode, self.gamemode != requested)
+    }
 }

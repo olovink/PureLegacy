@@ -51,14 +51,9 @@ impl Server {
             let Some(player) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
-            if player.is_op {
-                player.set_gamemode(requested);
-            }
-            (
-                player.gamemode,
-                player.adventure_settings_packet(),
-                player.gamemode != requested,
-            )
+            // Only operators change gamemode; `Player` decides + reports resend.
+            let (mode_inner, resend_inner) = player.request_set_gamemode(requested);
+            (mode_inner, player.adventure_settings_packet(), resend_inner)
         };
 
         if resend {

@@ -332,13 +332,20 @@ pub(in crate::world_storage) fn load_db(
         HashMap::with_hasher(BuildHasherDefault::default());
     let mut finalised: HashMap<(i32, i32), bool, BuildHasherDefault<FxHasher>> =
         HashMap::with_hasher(BuildHasherDefault::default());
+    // Collect raw subchunk payloads during scan; decode after scan (deferred/lazy).
+    let mut raw_subs: Vec<((i32, i32), i8, Vec<u8>)> = Vec::new();
 
     let mut iter = match db.new_iter() {
         Ok(iter) => iter,
         Err(e) => {
             warn!("Failed to create LevelDB iterator: {e:?}");
             return (
-                ScanResult { legacy_seed, populated, modifications, bedrock_chunks: Vec::new() },
+                ScanResult {
+                    legacy_seed,
+                    populated,
+                    modifications,
+                    bedrock_chunks: Vec::new(),
+                },
                 false,
             );
         }
@@ -347,15 +354,29 @@ pub(in crate::world_storage) fn load_db(
     let mut key = Vec::new();
     let mut value = Vec::new();
     let mut scanned: u64 = 0;
+    let mut last_report = Instant::now();
     iter.seek_to_first();
     while iter.valid() {
         if scanned % 64 == 0 && worker::pump_during_scan(db, rx, done_tx, metrics, pending) {
             return (
-                ScanResult { legacy_seed, populated, modifications, bedrock_chunks: Vec::new() },
+                ScanResult {
+                    legacy_seed,
+                    populated,
+                    modifications,
+                    bedrock_chunks: Vec::new(),
+                },
                 true,
             );
         }
         scanned += 1;
+        if last_report.elapsed() >= Duration::from_secs(2) {
+            info!(
+                "World preload: scanning database... {} keys, {} chunks found",
+                scanned,
+                bedrock.len()
+            );
+            last_report = Instant::now();
+        }
         key.clear();
         value.clear();
         iter.current(&mut key, &mut value);
@@ -441,25 +462,31 @@ pub(in crate::world_storage) fn load_db(
                         == CHUNK_INDEX_KEY_SIZE + CHUNK_KEY_TAG_SIZE + SUBCHUNK_KEY_Y_SIZE =>
                 {
                     let sub_y = key[CHUNK_INDEX_KEY_SIZE + CHUNK_KEY_TAG_SIZE] as i8;
-                    if let Some(sub) = decode_subchunk(std::mem::take(&mut value), sub_y) {
-                        bedrock
-                            .entry(coord)
-                            .or_insert_with(|| RawBedrockChunk {
-                                cx,
-                                cz,
-                                populated: true,
-                                subchunks: Vec::new(),
-                                data_2d: None,
-                            })
-                            .subchunks
-                            .push(sub);
-                    }
+                    // Don't decode during scan; collect coordinates + raw payload.
+                    raw_subs.push((coord, sub_y, std::mem::take(&mut value)));
                 }
                 _ => {}
             }
         }
 
         iter.advance();
+    }
+
+    // Decode collected subchunks after scan (deferred; not inside the key loop).
+    for ((cx, cz), sub_y, data) in raw_subs {
+        if let Some(sub) = decode_subchunk(data, sub_y) {
+            bedrock
+                .entry((cx, cz))
+                .or_insert_with(|| RawBedrockChunk {
+                    cx,
+                    cz,
+                    populated: true,
+                    subchunks: Vec::new(),
+                    data_2d: None,
+                })
+                .subchunks
+                .push(sub);
+        }
     }
 
     for (coord, chunk) in bedrock.iter_mut() {
@@ -471,7 +498,12 @@ pub(in crate::world_storage) fn load_db(
     let mut chunks: Vec<RawBedrockChunk> = bedrock.into_values().collect();
     chunks.sort_by_key(|c| (c.cx, c.cz));
     (
-        ScanResult { legacy_seed, populated, modifications, bedrock_chunks: chunks },
+        ScanResult {
+            legacy_seed,
+            populated,
+            modifications,
+            bedrock_chunks: chunks,
+        },
         false,
     )
 }

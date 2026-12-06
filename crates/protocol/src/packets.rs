@@ -25,8 +25,15 @@ pub fn parse_client_to_server_handshake(_payload: &[u8]) -> Result<()> { Ok(()) 
 
 pub fn disconnect(message: &str) -> Vec<u8> {
     let mut w = Writer::with_id(ids::DISCONNECT);
+    // protocol-113 DisconnectPacket: hideDisconnectionScreen(bool) + message(string, only when not hidden)
     w.bool(false);
     w.string(message);
+    w.into_vec()
+}
+
+pub fn disconnect_hidden() -> Vec<u8> {
+    let mut w = Writer::with_id(ids::DISCONNECT);
+    w.bool(true);
     w.into_vec()
 }
 pub fn resource_packs_info() -> Vec<u8> {
@@ -245,6 +252,30 @@ pub fn play_sound(name:&str, x:i32, y:i32, z:i32, volume:f32, pitch:f32)->Vec<u8
 }
 pub fn stop_sound(name:&str, stop_all:bool)->Vec<u8>{ let mut w=Writer::with_id(ids::STOP_SOUND); w.string(name); w.bool(stop_all); w.into_vec() }
 pub fn transfer(address:&str, port:u16)->Vec<u8>{ let mut w=Writer::with_id(ids::TRANSFER); w.string(address); w.le_u16(port); w.into_vec() }
+
+pub fn parse_transfer(payload:&[u8])->Result<(String,u16)>{ let mut r=Reader::new(payload); let addr=r.string()?; let port=r.le_u16()?; Ok((addr,port)) }
+pub fn parse_play_status(payload:&[u8])->Result<i32>{ let mut r=Reader::new(payload); r.be_i32() }
+pub fn parse_disconnect(payload:&[u8])->Result<(bool,String)>{
+    let mut r=Reader::new(payload);
+    let hide=r.bool()?;
+    let message = if hide { String::new() } else { r.string()? };
+    Ok((hide,message))
+}
+pub fn parse_set_time(payload:&[u8])->Result<i32>{ let mut r=Reader::new(payload); r.varint() }
+pub fn parse_set_difficulty(payload:&[u8])->Result<u32>{ let mut r=Reader::new(payload); r.uvarint() }
+pub fn parse_set_commands_enabled(payload:&[u8])->Result<bool>{ let mut r=Reader::new(payload); r.bool() }
+pub fn parse_set_health(payload:&[u8])->Result<i32>{ let mut r=Reader::new(payload); r.varint() }
+pub fn parse_chunk_radius_updated(payload:&[u8])->Result<i32>{ let mut r=Reader::new(payload); r.varint() }
+pub fn parse_remove_entity(payload:&[u8])->Result<i64>{ let mut r=Reader::new(payload); r.varlong() }
+pub fn parse_set_spawn_position(payload:&[u8])->Result<(i32,i32,i32,i32,bool)>{ let mut r=Reader::new(payload); let t=r.varint()?; let (x,y,z)=r.block_pos()?; let forced=r.bool()?; Ok((t,x,y,z,forced)) }
+pub fn parse_set_entity_motion(payload:&[u8])->Result<(u64,f32,f32,f32)>{ let mut r=Reader::new(payload); let eid=r.uvarlong()?; let (x,y,z)=r.vec3f()?; Ok((eid,x,y,z)) }
+pub fn parse_move_entity(payload:&[u8])->Result<(u64,f32,f32,f32,u8,u8,u8,bool,bool)>{
+    let mut r=Reader::new(payload);
+    let eid=r.uvarlong()?; let (x,y,z)=r.vec3f()?;
+    let pitch=r.u8()?; let head_yaw=r.u8()?; let yaw=r.u8()?;
+    let on_ground=r.bool()?; let teleported=r.bool()?; Ok((eid,x,y,z,pitch,head_yaw,yaw,on_ground,teleported))
+}
+pub fn parse_take_item_entity(payload:&[u8])->Result<(u64,u64)>{ let mut r=Reader::new(payload); let target=r.uvarlong()?; let eid=r.uvarlong()?; Ok((target,eid)) }
 pub fn show_credits(entity_runtime_id:u64, status:i32)->Vec<u8>{ let mut w=Writer::with_id(ids::SHOW_CREDITS); w.uvarlong(entity_runtime_id); w.varint(status); w.into_vec() }
 pub fn camera(entity_runtime_id:i32)->Vec<u8>{ let mut w=Writer::with_id(ids::CAMERA); w.varint(entity_runtime_id as i64 as i32); w.varint(entity_runtime_id); w.into_vec() } // best-effort
 pub fn set_entity_motion(entity_runtime_id:u64, x:f32,y:f32,z:f32)->Vec<u8>{ let mut w=Writer::with_id(ids::SET_ENTITY_MOTION); w.uvarlong(entity_runtime_id); w.vec3f(x,y,z); w.into_vec() }
@@ -1456,6 +1487,28 @@ mod tests {
         let pkt = set_title(SET_TITLE_TYPE_TITLE, "Hi", 10, 20, 30);
         let (ty, text, fi, st, fo) = parse_set_title(payload_id(&pkt, ids::SET_TITLE)).unwrap();
         assert_eq!((ty, text.as_str(), fi, st, fo), (SET_TITLE_TYPE_TITLE, "Hi", 10, 20, 30));
+    }
+
+    #[test]
+    fn simple_packet_parsers_roundtrip() {
+        assert_eq!(parse_play_status(payload_id(&play_status(3), ids::PLAY_STATUS)).unwrap(), 3);
+        assert_eq!(parse_disconnect(payload_id(&disconnect("bye"), ids::DISCONNECT)).unwrap(), (false, "bye".to_string()));
+        assert_eq!(parse_disconnect(payload_id(&disconnect_hidden(), ids::DISCONNECT)).unwrap(), (true, String::new()));
+        assert_eq!(parse_set_time(payload_id(&set_time(1234), ids::SET_TIME)).unwrap(), 1234);
+        assert_eq!(parse_set_difficulty(payload_id(&set_difficulty(2), ids::SET_DIFFICULTY)).unwrap(), 2);
+        assert_eq!(parse_set_commands_enabled(payload_id(&set_commands_enabled(true), ids::SET_COMMANDS_ENABLED)).unwrap(), true);
+        assert_eq!(parse_set_health(payload_id(&set_health(20), ids::SET_HEALTH)).unwrap(), 20);
+        assert_eq!(parse_chunk_radius_updated(payload_id(&chunk_radius_updated(8), ids::CHUNK_RADIUS_UPDATED)).unwrap(), 8);
+        assert_eq!(parse_remove_entity(payload_id(&remove_entity(99), ids::REMOVE_ENTITY)).unwrap(), 99);
+        assert_eq!(parse_set_spawn_position(payload_id(&set_spawn_position(1, 10, 64, -5, true), ids::SET_SPAWN_POSITION)).unwrap(), (1, 10, 64, -5, true));
+        assert_eq!(parse_transfer(payload_id(&transfer("127.0.0.1", 19132), ids::TRANSFER)).unwrap(), ("127.0.0.1".to_string(), 19132));
+        assert_eq!(parse_set_entity_motion(payload_id(&set_entity_motion(7, 1.0, 2.0, 3.0), ids::SET_ENTITY_MOTION)).unwrap(), (7, 1.0, 2.0, 3.0));
+        assert_eq!(parse_take_item_entity(payload_id(&take_item_entity(5, 6), ids::TAKE_ITEM_ENTITY)).unwrap(), (5, 6));
+        // builder args: (eid,x,y,z,pitch,yaw,head_yaw,on_ground,teleported) but wire order is pitch,head_yaw,yaw
+        let me = move_entity(9, 1.0, 2.0, 3.0, 10, 20, 30, true, false);
+        let (eid,x,y,z,pitch,head_yaw,yaw,on_ground,teleported) = parse_move_entity(payload_id(&me, ids::MOVE_ENTITY)).unwrap();
+        assert_eq!((eid,pitch,head_yaw,yaw,on_ground,teleported), (9,10,30,20,true,false));
+        assert!((x-1.0).abs()<0.001 && (y-2.0).abs()<0.001 && (z-3.0).abs()<0.001);
     }
 
     #[test]

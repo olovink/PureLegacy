@@ -1,0 +1,365 @@
+//! Inventory, armor, hotbar, transactions, durability for `Player`.
+
+use protocol::types::Item;
+
+use super::{Player, MAX_STACK};
+
+const TRANSACTION_GROUP_TIMEOUT_SECS: f64 = 8.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingInventoryTransaction {
+    pub slot: usize,
+    pub source_item: Item,
+    pub target_item: Item,
+}
+
+/// Outcome of feeding one `ContainerSetSlot` into the pending transaction group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InventoryTransactionResult {
+    /// Packet described the state the server already has; nothing to send.
+    Unchanged,
+    /// Group is still open; the client's remaining transactions are expected.
+    Pending,
+    /// Group executed; caller should confirm the new authoritative contents.
+    Applied,
+    /// Transaction or an expired group was discarded; resync the client.
+    Rejected,
+}
+
+impl Player {
+    pub fn held_inventory_slot(&self) -> Option<usize> {
+        let held = self.held_slot as usize;
+        match self.hotbar.get(held).copied() {
+            Some(mapped) if mapped >= 0 && (mapped as usize) < self.inventory.len() => {
+                Some(mapped as usize)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn held_item(&self) -> Item {
+        self.held_inventory_slot()
+            .map(|slot| self.inventory[slot].clone())
+            .unwrap_or(Item::AIR)
+    }
+
+    pub fn give_item(&mut self, item: Item) -> Option<usize> {
+        let slot = self.inventory.iter().position(|s| s.is_air())?;
+        self.inventory[slot] = item;
+        Some(slot)
+    }
+
+    pub fn can_accept_item(&self, item: &Item) -> bool {
+        if item.is_air() {
+            return false;
+        }
+        let mut space = 0usize;
+        for slot in &self.inventory {
+            if slot.is_air() {
+                space += MAX_STACK;
+            } else if slot.id == item.id && slot.damage == item.damage {
+                space += MAX_STACK.saturating_sub(slot.count as usize);
+            }
+            if space >= item.count as usize {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn add_item(&mut self, item: Item) -> bool {
+        if !self.can_accept_item(&item) {
+            return false;
+        }
+        let mut remaining = item.count as usize;
+        for slot in self.inventory.iter_mut() {
+            if remaining == 0 {
+                break;
+            }
+            if !slot.is_air() && slot.id == item.id && slot.damage == item.damage {
+                let take = MAX_STACK.saturating_sub(slot.count as usize).min(remaining);
+                slot.count += take as u8;
+                remaining -= take;
+            }
+        }
+        for slot in self.inventory.iter_mut() {
+            if remaining == 0 {
+                break;
+            }
+            if slot.is_air() {
+                let take = MAX_STACK.min(remaining);
+                *slot = Item::new(item.id, item.damage, take as u8);
+                remaining -= take;
+            }
+        }
+        remaining == 0
+    }
+
+    pub fn count_items(&self, id: i32, damage: i16) -> u32 {
+        self.inventory
+            .iter()
+            .filter(|s| !s.is_air() && s.id == id && s.damage == damage)
+            .map(|s| s.count as u32)
+            .sum()
+    }
+
+    pub fn take_items(&mut self, id: i32, damage: i16, count: u32) -> u32 {
+        let mut remaining = count;
+        let mut taken = 0u32;
+        for slot in self.inventory.iter_mut() {
+            if remaining == 0 {
+                break;
+            }
+            if slot.is_air() || slot.id != id || slot.damage != damage {
+                continue;
+            }
+            let take = (slot.count as u32).min(remaining);
+            slot.count -= take as u8;
+            if slot.count == 0 {
+                *slot = Item::AIR;
+            }
+            remaining -= take;
+            taken += take;
+        }
+        taken
+    }
+
+    pub fn set_held_slot(&mut self, slot: u8) {
+        self.held_slot = slot.min(8);
+    }
+
+    pub fn set_inventory_slot(&mut self, slot: usize, item: Item) -> bool {
+        let Some(dst) = self.inventory.get_mut(slot) else {
+            return false;
+        };
+        *dst = item;
+        true
+    }
+
+    pub fn apply_container_set_slot_transaction(
+        &mut self,
+        slot: usize,
+        target: Item,
+    ) -> InventoryTransactionResult {
+        let Some(source) = self.inventory.get(slot).cloned() else {
+            return InventoryTransactionResult::Rejected;
+        };
+        // Normalise count-zero stacks to air before comparing/storing.
+        let target = if target.is_air() { Item::AIR } else { target };
+        if !target.is_air()
+            && (target.id <= 0
+                || target.count > 64
+                || target.damage < 0
+                || target.damage == i16::MAX)
+        {
+            // Invalid target cannot be part of any valid group.
+            self.reset_inventory_transaction();
+            return InventoryTransactionResult::Rejected;
+        }
+        if source == target {
+            return InventoryTransactionResult::Unchanged;
+        }
+
+        let now = std::time::Instant::now();
+        let mut expired = false;
+        if let Some(started) = self.current_transaction_started {
+            if now.duration_since(started).as_secs_f64() > TRANSACTION_GROUP_TIMEOUT_SECS {
+                self.current_transaction.clear();
+                expired = true;
+            }
+        }
+        if self.current_transaction.is_empty() {
+            self.current_transaction_started = Some(now);
+        }
+
+        // Latest transaction for a slot wins, as in a transaction group.
+        self.current_transaction.retain(|tx| tx.slot != slot);
+        self.current_transaction.push(PendingInventoryTransaction {
+            slot,
+            source_item: source,
+            target_item: target,
+        });
+
+        if !self.can_execute_inventory_transaction(self.is_creative()) {
+            if expired {
+                // Do not carry half of an expired group into a fresh one.
+                self.current_transaction.clear();
+                self.current_transaction_started = None;
+                return InventoryTransactionResult::Rejected;
+            }
+            return InventoryTransactionResult::Pending;
+        }
+
+        let transactions = std::mem::take(&mut self.current_transaction);
+        self.current_transaction_started = None;
+        for tx in transactions {
+            if tx.slot < 36 {
+                if let Some(slot) = self.inventory.get_mut(tx.slot) {
+                    *slot = tx.target_item;
+                }
+            } else if (100..104).contains(&tx.slot) {
+                self.armor[tx.slot - 100] = tx.target_item;
+            }
+        }
+        InventoryTransactionResult::Applied
+    }
+
+    pub fn reset_inventory_transaction(&mut self) -> bool {
+        let had_pending = !self.current_transaction.is_empty();
+        self.current_transaction.clear();
+        self.current_transaction_started = None;
+        had_pending
+    }
+
+    pub fn apply_armor_slot_transaction(
+        &mut self,
+        slot: usize,
+        target: Item,
+    ) -> InventoryTransactionResult {
+        let Some(source) = self.armor.get(slot).cloned() else {
+            return InventoryTransactionResult::Rejected;
+        };
+        let target = if target.is_air() { Item::AIR } else { target };
+        if !target.is_air()
+            && (target.id <= 0
+                || target.count > 64
+                || target.damage < 0
+                || target.damage == i16::MAX)
+        {
+            self.reset_inventory_transaction();
+            return InventoryTransactionResult::Rejected;
+        }
+        if source == target {
+            return InventoryTransactionResult::Unchanged;
+        }
+
+        let now = std::time::Instant::now();
+        let mut expired = false;
+        if let Some(started) = self.current_transaction_started {
+            if now.duration_since(started).as_secs_f64() > TRANSACTION_GROUP_TIMEOUT_SECS {
+                self.current_transaction.clear();
+                expired = true;
+            }
+        }
+        if self.current_transaction.is_empty() {
+            self.current_transaction_started = Some(now);
+        }
+
+        // Armor transactions participate in the same group model; use a distinct
+        // slot key space above normal inventory slots.
+        let key = 100 + slot;
+        self.current_transaction.retain(|tx| tx.slot != key);
+        self.current_transaction.push(PendingInventoryTransaction {
+            slot: key,
+            source_item: source,
+            target_item: target,
+        });
+
+        if !self.can_execute_mixed_transaction(self.is_creative()) {
+            if expired {
+                self.current_transaction.clear();
+                self.current_transaction_started = None;
+                return InventoryTransactionResult::Rejected;
+            }
+            return InventoryTransactionResult::Pending;
+        }
+
+        let transactions = std::mem::take(&mut self.current_transaction);
+        self.current_transaction_started = None;
+        for tx in transactions {
+            if tx.slot < 36 {
+                self.inventory[tx.slot] = tx.target_item;
+            } else if (100..104).contains(&tx.slot) {
+                self.armor[tx.slot - 100] = tx.target_item;
+            }
+        }
+        InventoryTransactionResult::Applied
+    }
+
+    pub fn set_hotbar_slot(&mut self, hotbar: i32, inventory_slot: i32) {
+        if !(0..9).contains(&hotbar) || !(-1..36).contains(&inventory_slot) {
+            return;
+        }
+        let hotbar = hotbar as usize;
+        if inventory_slot != -1 {
+            if let Some(previous) = self
+                .hotbar
+                .iter()
+                .position(|&mapped| mapped == inventory_slot)
+            {
+                if previous != hotbar {
+                    self.hotbar[previous] = self.hotbar[hotbar];
+                }
+            }
+        }
+        self.hotbar[hotbar] = inventory_slot;
+    }
+
+    pub fn apply_tool_durability(
+        &mut self,
+        target: crate::blocks::BlockInfo,
+    ) -> Option<(u8, Item)> {
+        let Some(slot) = self.held_inventory_slot() else {
+            return None;
+        };
+        let item = self.inventory[slot].clone();
+        if item.is_air() {
+            return None;
+        }
+
+        let tool = crate::blocks::ToolInfo::for_item(&item);
+        if !tool.is_tool() {
+            return None;
+        }
+        if item.damage < 0 {
+            return None;
+        }
+        let Some(max_durability) = tool.max_durability() else {
+            return None;
+        };
+
+        let matching = matches!(
+            (target.tool_type, tool.kind),
+            (
+                crate::blocks::BlockTool::Pickaxe,
+                crate::blocks::ToolKind::Pickaxe
+            ) | (
+                crate::blocks::BlockTool::Shovel,
+                crate::blocks::ToolKind::Shovel
+            ) | (crate::blocks::BlockTool::Axe, crate::blocks::ToolKind::Axe)
+                | (
+                    crate::blocks::BlockTool::Sword,
+                    crate::blocks::ToolKind::Sword
+                )
+                | (
+                    crate::blocks::BlockTool::Shears,
+                    crate::blocks::ToolKind::Shears
+                )
+        );
+
+        let cost = if matching || tool.kind == crate::blocks::ToolKind::Shears {
+            1
+        } else if !tool.is_shears && target.break_time(&item) > 0.0 {
+            2
+        } else {
+            0
+        };
+
+        if cost == 0 {
+            return None;
+        }
+
+        let new_damage = item.damage.saturating_add(cost as i16);
+        let mut new_item = item;
+        if new_damage >= max_durability as i16 {
+            new_item = Item::AIR;
+        } else {
+            new_item.damage = new_damage;
+        }
+
+        if let Some(slot_ref) = self.inventory.get_mut(slot) {
+            *slot_ref = new_item.clone();
+        }
+        Some((slot as u8, new_item))
+    }
+}

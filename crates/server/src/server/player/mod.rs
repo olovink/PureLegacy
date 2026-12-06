@@ -1,5 +1,12 @@
 //! Player/session state and small gameplay helpers.
 
+pub mod combat;
+pub mod inventory;
+pub mod permissions;
+
+pub use permissions::default_permissions;
+pub use inventory::{InventoryTransactionResult, PendingInventoryTransaction};
+
 use protocol::types::{self, Item, Metadata};
 use std::collections::{HashSet, VecDeque};
 use std::hash::BuildHasherDefault;
@@ -13,127 +20,8 @@ pub const MAX_STACK: usize = 64;
 pub const MAX_HEALTH: i32 = 20;
 /// Clearance below the world floor before void damage starts.
 pub const VOID_DAMAGE_Y: f32 = -8.0;
-/// PMMP's `SimpleTransactionGroup` lifetime before it is discarded.
-const TRANSACTION_GROUP_TIMEOUT_SECS: f64 = 8.0;
 
-/// Explicit trust mode for login identity.
-///
-/// NOTE: this does NOT perform cryptographic Mojang/Xbox chain verification.
-/// `RequireXboxIdentity` enforces strict *shape* of `identity`/`XUID`
-/// (valid UUID + numeric XUID) in addition to presence, for protocol-113
-/// online-style mode. Offline/1.1.5 compatibility remains default.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AuthTrustMode {
-    Offline,
-    RequireXboxIdentity,
-}
 
-impl AuthTrustMode {
-    pub fn requires_xbox_identity(self) -> bool {
-        matches!(self, AuthTrustMode::RequireXboxIdentity)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Config {
-    pub name: String,
-    pub max_players: u32,
-    pub motd: String,
-    pub gamemode: i32,
-    pub port: u16,
-    pub query_enabled: bool,
-    pub rcon_enabled: bool,
-    pub rcon_port: u16,
-    pub rcon_password: String,
-    pub log_level: String,
-    pub log_console: bool,
-    pub log_file: bool,
-    pub log_file_path: String,
-    pub log_target: bool,
-    pub log_threads: bool,
-    pub log_thread_ids: bool,
-    pub log_color: bool,
-    pub log_timestamp: bool,
-    /// Legacy alias for online-style Xbox identity requirement.
-    /// If true, effective trust is `RequireXboxIdentity`.
-    pub xbox_auth: bool,
-    /// Explicit trust mode. `xbox_auth=true` OR `auth_mode=RequireXboxIdentity` require strict identity shape.
-    pub auth_mode: AuthTrustMode,
-    pub whitelist: bool,
-    pub profile: bool,
-    /// LiteCore's `chunk-sending.per-tick`, bounded to keep tick work finite.
-    pub chunk_sending_per_tick: usize,
-    /// LiteCore's `chunk-sending.spawn-radius`.
-    pub chunk_sending_spawn_radius: i32,
-    /// World directory and initial LevelName metadata (`world-name`).
-    pub world_name: String,
-    /// Seed used only when creating a world without saved seed metadata.
-    pub world_seed: Option<i64>,
-    /// Optional explicit world directory (`world-directory`).
-    pub world_directory: Option<String>,
-
-    /// zlib compression level for protocol batch packets (`network.compression-level`),
-    /// `0..=9`, default 6 (LiteCore). `0` = stored zlib; small batches below the
-    /// 256-byte threshold are always stored. Forwarded to `protocol::batch`.
-    pub compression_level: u8,
-    /// Directory to load dynamic plugins from.
-    pub plugins_dir: String,
-}
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            name: "PureLegacy".into(),
-            max_players: 20,
-            motd: "PureLegacy Server".into(),
-            gamemode: 1,
-            port: 19132,
-            query_enabled: true,
-            rcon_enabled: false,
-            rcon_port: 19132,
-            rcon_password: String::new(),
-            log_level: "info".into(),
-            log_console: true,
-            log_file: true,
-            log_file_path: "logs/latest.log".into(),
-            log_target: true,
-            log_threads: false,
-            log_thread_ids: false,
-            log_color: true,
-            log_timestamp: true,
-            xbox_auth: false,
-            auth_mode: AuthTrustMode::Offline,
-            whitelist: false,
-            profile: false,
-            chunk_sending_per_tick: 32,
-            chunk_sending_spawn_radius: 4,
-            world_name: "world".into(),
-            world_seed: None,
-            world_directory: None,
-            compression_level: protocol::batch::DEFAULT_COMPRESSION_LEVEL,
-            plugins_dir: "plugins".into(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingInventoryTransaction {
-    pub slot: usize,
-    pub source_item: Item,
-    pub target_item: Item,
-}
-
-/// Outcome of feeding one `ContainerSetSlot` into the pending transaction group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InventoryTransactionResult {
-    /// Packet described the state the server already has; nothing to send.
-    Unchanged,
-    /// Group is still open; the client's remaining transactions are expected.
-    Pending,
-    /// Group executed; caller should confirm the new authoritative contents.
-    Applied,
-    /// Transaction or an expired group was discarded; resync the client.
-    Rejected,
-}
 
 /// Player state.
 ///
@@ -329,22 +217,12 @@ impl Player {
 
     // --- Health / combat ---
 
-    pub fn is_alive(&self) -> bool {
-        !self.dead && self.health > 0
-    }
+
 
     /// Survival and adventure can take damage; creative/spectator cannot.
-    pub fn can_take_damage(&self) -> bool {
-        self.spawned && self.is_alive() && (self.is_survival() || self.is_adventure())
-    }
 
-    pub fn reset_combat_state(&mut self) {
-        self.health = MAX_HEALTH;
-        self.dead = false;
-        self.fall_distance = 0.0;
-        self.void_damage_ticks = 0;
-        self.lava_damage_ticks = 0;
-    }
+
+
     /// Reset connection-scoped state while keeping persisted player data.
     pub fn begin_session(&mut self, entity_id: i64, runtime_id: u64) {
         self.entity_id = entity_id;
@@ -491,9 +369,7 @@ impl Player {
         }
     }
 
-    pub fn set_op(&mut self, op: bool) {
-        self.is_op = op;
-    }
+
 
     pub fn apply_move(
         &mut self,
@@ -534,266 +410,41 @@ impl Player {
 
     /// Inventory slot linked to the held hotbar slot; `None` when the link is
     /// cleared (`-1`), matching PMMP's `getItemInHand()`.
-    pub fn held_inventory_slot(&self) -> Option<usize> {
-        let held = self.held_slot as usize;
-        match self.hotbar.get(held).copied() {
-            Some(mapped) if mapped >= 0 && (mapped as usize) < self.inventory.len() => {
-                Some(mapped as usize)
-            }
-            _ => None,
-        }
-    }
 
-    pub fn held_item(&self) -> Item {
-        self.held_inventory_slot()
-            .map(|slot| self.inventory[slot].clone())
-            .unwrap_or(Item::AIR)
-    }
+
+
 
     /// Put `item` into the first empty inventory slot.
-    pub fn give_item(&mut self, item: Item) -> Option<usize> {
-        let slot = self.inventory.iter().position(|s| s.is_air())?;
-        self.inventory[slot] = item;
-        Some(slot)
-    }
+
 
     /// Whether the whole stack fits into existing stacks or empty slots.
-    pub fn can_accept_item(&self, item: &Item) -> bool {
-        if item.is_air() {
-            return false;
-        }
-        let mut space = 0usize;
-        for slot in &self.inventory {
-            if slot.is_air() {
-                space += MAX_STACK;
-            } else if slot.id == item.id && slot.damage == item.damage {
-                space += MAX_STACK.saturating_sub(slot.count as usize);
-            }
-            if space >= item.count as usize {
-                return true;
-            }
-        }
-        false
-    }
+
 
     /// Atomically add a full stack. Returns `false` (and changes nothing) when
     /// the inventory cannot hold the whole stack.
-    pub fn add_item(&mut self, item: Item) -> bool {
-        if !self.can_accept_item(&item) {
-            return false;
-        }
-        let mut remaining = item.count as usize;
-        for slot in self.inventory.iter_mut() {
-            if remaining == 0 {
-                break;
-            }
-            if !slot.is_air() && slot.id == item.id && slot.damage == item.damage {
-                let take = MAX_STACK.saturating_sub(slot.count as usize).min(remaining);
-                slot.count += take as u8;
-                remaining -= take;
-            }
-        }
-        for slot in self.inventory.iter_mut() {
-            if remaining == 0 {
-                break;
-            }
-            if slot.is_air() {
-                let take = MAX_STACK.min(remaining);
-                *slot = Item::new(item.id, item.damage, take as u8);
-                remaining -= take;
-            }
-        }
-        remaining == 0
-    }
 
-    pub fn count_items(&self, id: i32, damage: i16) -> u32 {
-        self.inventory
-            .iter()
-            .filter(|s| !s.is_air() && s.id == id && s.damage == damage)
-            .map(|s| s.count as u32)
-            .sum()
-    }
+
+
 
     /// Remove up to `count` matching items. Returns how many were removed.
-    pub fn take_items(&mut self, id: i32, damage: i16, count: u32) -> u32 {
-        let mut remaining = count;
-        let mut taken = 0u32;
-        for slot in self.inventory.iter_mut() {
-            if remaining == 0 {
-                break;
-            }
-            if slot.is_air() || slot.id != id || slot.damage != damage {
-                continue;
-            }
-            let take = (slot.count as u32).min(remaining);
-            slot.count -= take as u8;
-            if slot.count == 0 {
-                *slot = Item::AIR;
-            }
-            remaining -= take;
-            taken += take;
-        }
-        taken
-    }
 
-    pub fn set_held_slot(&mut self, slot: u8) {
-        self.held_slot = slot.min(8);
-    }
 
-    pub fn set_inventory_slot(&mut self, slot: usize, item: Item) -> bool {
-        let Some(dst) = self.inventory.get_mut(slot) else {
-            return false;
-        };
-        *dst = item;
-        true
-    }
+
+
+
 
     /// Queue a protocol `ContainerSetSlot` transaction, following PMMP's
     /// `SimpleTransactionGroup`: execute once source stacks still match and no
     /// net-new items would be created (creative players bypass the balance).
-    pub fn apply_container_set_slot_transaction(
-        &mut self,
-        slot: usize,
-        target: Item,
-    ) -> InventoryTransactionResult {
-        let Some(source) = self.inventory.get(slot).cloned() else {
-            return InventoryTransactionResult::Rejected;
-        };
-        // Normalise count-zero stacks to air before comparing/storing.
-        let target = if target.is_air() { Item::AIR } else { target };
-        if !target.is_air()
-            && (target.id <= 0
-                || target.count > 64
-                || target.damage < 0
-                || target.damage == i16::MAX)
-        {
-            // Invalid target cannot be part of any valid group.
-            self.reset_inventory_transaction();
-            return InventoryTransactionResult::Rejected;
-        }
-        if source == target {
-            return InventoryTransactionResult::Unchanged;
-        }
 
-        let now = std::time::Instant::now();
-        let mut expired = false;
-        if let Some(started) = self.current_transaction_started {
-            if now.duration_since(started).as_secs_f64() > TRANSACTION_GROUP_TIMEOUT_SECS {
-                self.current_transaction.clear();
-                expired = true;
-            }
-        }
-        if self.current_transaction.is_empty() {
-            self.current_transaction_started = Some(now);
-        }
-
-        // Latest transaction for a slot wins, as in a transaction group.
-        self.current_transaction.retain(|tx| tx.slot != slot);
-        self.current_transaction.push(PendingInventoryTransaction {
-            slot,
-            source_item: source,
-            target_item: target,
-        });
-
-        if !self.can_execute_inventory_transaction(self.is_creative()) {
-            if expired {
-                // Do not carry half of an expired group into a fresh one.
-                self.current_transaction.clear();
-                self.current_transaction_started = None;
-                return InventoryTransactionResult::Rejected;
-            }
-            return InventoryTransactionResult::Pending;
-        }
-
-        let transactions = std::mem::take(&mut self.current_transaction);
-        self.current_transaction_started = None;
-        for tx in transactions {
-            if tx.slot < 36 {
-                if let Some(slot) = self.inventory.get_mut(tx.slot) {
-                    *slot = tx.target_item;
-                }
-            } else if (100..104).contains(&tx.slot) {
-                self.armor[tx.slot - 100] = tx.target_item;
-            }
-        }
-        InventoryTransactionResult::Applied
-    }
 
     /// Drop any half-finished transaction group. Returns `true` if one existed,
     /// so the caller can resynchronise the client's predicted state.
-    pub fn reset_inventory_transaction(&mut self) -> bool {
-        let had_pending = !self.current_transaction.is_empty();
-        self.current_transaction.clear();
-        self.current_transaction_started = None;
-        had_pending
-    }
+
 
     /// Apply an armor slot change (window 120, slots 0..3). Uses the same
     /// source/target validation as inventory transactions but against armor.
-    pub fn apply_armor_slot_transaction(
-        &mut self,
-        slot: usize,
-        target: Item,
-    ) -> InventoryTransactionResult {
-        let Some(source) = self.armor.get(slot).cloned() else {
-            return InventoryTransactionResult::Rejected;
-        };
-        let target = if target.is_air() { Item::AIR } else { target };
-        if !target.is_air()
-            && (target.id <= 0
-                || target.count > 64
-                || target.damage < 0
-                || target.damage == i16::MAX)
-        {
-            self.reset_inventory_transaction();
-            return InventoryTransactionResult::Rejected;
-        }
-        if source == target {
-            return InventoryTransactionResult::Unchanged;
-        }
 
-        let now = std::time::Instant::now();
-        let mut expired = false;
-        if let Some(started) = self.current_transaction_started {
-            if now.duration_since(started).as_secs_f64() > TRANSACTION_GROUP_TIMEOUT_SECS {
-                self.current_transaction.clear();
-                expired = true;
-            }
-        }
-        if self.current_transaction.is_empty() {
-            self.current_transaction_started = Some(now);
-        }
-
-        // Armor transactions participate in the same group model; use a distinct
-        // slot key space above normal inventory slots.
-        let key = 100 + slot;
-        self.current_transaction.retain(|tx| tx.slot != key);
-        self.current_transaction.push(PendingInventoryTransaction {
-            slot: key,
-            source_item: source,
-            target_item: target,
-        });
-
-        if !self.can_execute_mixed_transaction(self.is_creative()) {
-            if expired {
-                self.current_transaction.clear();
-                self.current_transaction_started = None;
-                return InventoryTransactionResult::Rejected;
-            }
-            return InventoryTransactionResult::Pending;
-        }
-
-        let transactions = std::mem::take(&mut self.current_transaction);
-        self.current_transaction_started = None;
-        for tx in transactions {
-            if tx.slot < 36 {
-                self.inventory[tx.slot] = tx.target_item;
-            } else if (100..104).contains(&tx.slot) {
-                self.armor[tx.slot - 100] = tx.target_item;
-            }
-        }
-        InventoryTransactionResult::Applied
-    }
 
     fn can_execute_inventory_transaction(&self, creative: bool) -> bool {
         self.can_execute_mixed_transaction(creative)
@@ -832,24 +483,7 @@ impl Player {
     /// Link a hotbar slot to an inventory slot (PMMP `setHotbarSlotIndex`):
     /// if the target inventory slot is already linked elsewhere, swap links so
     /// a single inventory slot is never mapped from two hotbar slots.
-    pub fn set_hotbar_slot(&mut self, hotbar: i32, inventory_slot: i32) {
-        if !(0..9).contains(&hotbar) || !(-1..36).contains(&inventory_slot) {
-            return;
-        }
-        let hotbar = hotbar as usize;
-        if inventory_slot != -1 {
-            if let Some(previous) = self
-                .hotbar
-                .iter()
-                .position(|&mapped| mapped == inventory_slot)
-            {
-                if previous != hotbar {
-                    self.hotbar[previous] = self.hotbar[hotbar];
-                }
-            }
-        }
-        self.hotbar[hotbar] = inventory_slot;
-    }
+
 
     pub fn is_survival(&self) -> bool {
         self.gamemode == 0
@@ -865,73 +499,7 @@ impl Player {
     }
 
     /// `PocketMine-MP Tool::useOn(Block)` durability. Returns `(slot, new_item)`.
-    pub fn apply_tool_durability(
-        &mut self,
-        target: crate::blocks::BlockInfo,
-    ) -> Option<(u8, Item)> {
-        let Some(slot) = self.held_inventory_slot() else {
-            return None;
-        };
-        let item = self.inventory[slot].clone();
-        if item.is_air() {
-            return None;
-        }
 
-        let tool = crate::blocks::ToolInfo::for_item(&item);
-        if !tool.is_tool() {
-            return None;
-        }
-        if item.damage < 0 {
-            return None;
-        }
-        let Some(max_durability) = tool.max_durability() else {
-            return None;
-        };
-
-        let matching = matches!(
-            (target.tool_type, tool.kind),
-            (
-                crate::blocks::BlockTool::Pickaxe,
-                crate::blocks::ToolKind::Pickaxe
-            ) | (
-                crate::blocks::BlockTool::Shovel,
-                crate::blocks::ToolKind::Shovel
-            ) | (crate::blocks::BlockTool::Axe, crate::blocks::ToolKind::Axe)
-                | (
-                    crate::blocks::BlockTool::Sword,
-                    crate::blocks::ToolKind::Sword
-                )
-                | (
-                    crate::blocks::BlockTool::Shears,
-                    crate::blocks::ToolKind::Shears
-                )
-        );
-
-        let cost = if matching || tool.kind == crate::blocks::ToolKind::Shears {
-            1
-        } else if !tool.is_shears && target.break_time(&item) > 0.0 {
-            2
-        } else {
-            0
-        };
-
-        if cost == 0 {
-            return None;
-        }
-
-        let new_damage = item.damage.saturating_add(cost as i16);
-        let mut new_item = item;
-        if new_damage >= max_durability as i16 {
-            new_item = Item::AIR;
-        } else {
-            new_item.damage = new_damage;
-        }
-
-        if let Some(slot_ref) = self.inventory.get_mut(slot) {
-            *slot_ref = new_item.clone();
-        }
-        Some((slot as u8, new_item))
-    }
 
     pub fn normalize_angle(angle: f32) -> f32 {
         if angle.is_finite() {
@@ -978,26 +546,7 @@ impl Player {
         packets::adventure_settings(flags, self.adventure_permission())
     }
 
-    pub fn has_permission(&self, perm: &str) -> bool {
-        if self.is_op || self.permissions.contains("*") {
-            return true;
-        }
-        if self.permissions.contains(perm) {
-            return true;
-        }
-        let mut prefix = String::new();
-        for part in perm.split('.') {
-            if !prefix.is_empty() {
-                prefix.push('.');
-            }
-            prefix.push_str(part);
-            let wc = format!("{prefix}.*");
-            if self.permissions.contains(&wc) {
-                return true;
-            }
-        }
-        false
-    }
+
 
     pub fn to_saved(&self) -> crate::world_storage::SavedPlayer {
         crate::world_storage::SavedPlayer {
@@ -1155,21 +704,7 @@ fn match_inventory_items(need: &mut Vec<Item>, have: &mut Vec<Item>) {
     need.retain(|item| item.count > 0);
 }
 
-pub fn default_permissions() -> HashSet<String> {
-    [
-        "purelegacy.command.help",
-        "purelegacy.command.list",
-        "purelegacy.command.ver",
-        "purelegacy.command.plugins",
-        "purelegacy.command.pos",
-        "purelegacy.command.spawn",
-        "purelegacy.command.time",
-        "purelegacy.command.say",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect()
-}
+
 
 pub fn build_chunk_queue(cx: i32, cz: i32, radius: i32) -> VecDeque<(i32, i32)> {
     let radius = radius.max(0);

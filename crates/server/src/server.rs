@@ -68,7 +68,7 @@ pub mod rcon;
 use crate::world::World;
 use entity::EntityManager;
 use player::Player;
-pub use player::{AuthTrustMode, Config};
+pub use config_file::{AuthTrustMode, Config};
 
 /// Fully decoded command-block edit. Fields are retained verbatim so a future
 /// command-block executor can run/redstone-toggle the block without re-reading

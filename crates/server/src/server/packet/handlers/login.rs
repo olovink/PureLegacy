@@ -406,7 +406,12 @@ impl Server {
         // Fast + safe: always make progress on at least one chunk, but stop
         // starting new (potentially expensive) generation once this budget is
         // spent; the remainder is requeued in order, nothing is lost.
-        const CHUNK_TIME_BUDGET: std::time::Duration = std::time::Duration::from_millis(12);
+        let has_joining_player = self.players.values().any(|p| p.is_logged_in() && !p.spawned);
+        let chunk_time_budget = if has_joining_player {
+            std::time::Duration::from_millis(35)
+        } else {
+            std::time::Duration::from_millis(12)
+        };
         let stream_started = std::time::Instant::now();
         let chunks_per_tick = self.config.chunk_sending_per_tick;
         let spawn_radius = self.config.chunk_sending_spawn_radius;
@@ -439,7 +444,7 @@ impl Server {
                 continue;
             }
 
-            if stream_started.elapsed() >= CHUNK_TIME_BUDGET {
+            if stream_started.elapsed() >= chunk_time_budget {
                 self.requeue_chunks_front(addr, &to_send);
                 continue;
             }
@@ -487,7 +492,7 @@ impl Server {
             // Lazily allocate only when we actually need to defer chunks.
             let mut deferred: Vec<(i32, i32)> = Vec::new();
             while idx < to_send.len() {
-                if stream_started.elapsed() >= CHUNK_TIME_BUDGET {
+                if stream_started.elapsed() >= chunk_time_budget {
                     deferred.extend_from_slice(&to_send[idx..]);
                     break;
                 }
@@ -522,7 +527,7 @@ impl Server {
             // budgeted pass left room, keep sending ready chunks without
             // triggering expensive generation/population work.
             let mut extra_slots = available_chunk_slots.saturating_sub(sent_bulk);
-            while extra_slots > 0 && stream_started.elapsed() < CHUNK_TIME_BUDGET {
+            while extra_slots > 0 && stream_started.elapsed() < chunk_time_budget {
                 let want = extra_slots.min(32);
                 let mut extra = Vec::new();
                 if let Some(p) = self.players.get_mut(&addr) {
@@ -536,7 +541,7 @@ impl Server {
                 let mut extra_deferred: Vec<(i32, i32)> = Vec::new();
                 let mut progress = false;
                 for (cx, cz) in extra {
-                    if extra_slots == 0 || stream_started.elapsed() >= CHUNK_TIME_BUDGET {
+                    if extra_slots == 0 || stream_started.elapsed() >= chunk_time_budget {
                         extra_deferred.push((cx, cz));
                         continue;
                     }

@@ -230,6 +230,7 @@ impl StorageMetrics {
 
 mod chunk;
 mod level_dat;
+pub(crate) use level_dat::read_level_dat_time;
 mod player;
 mod worker;
 
@@ -289,7 +290,7 @@ pub fn open_world_named(
     let level_seed = level_dat::read_level_dat_seed(dir);
     let seed = level_seed.unwrap_or(seed_fallback);
     if level_seed.is_none() {
-        if let Err(e) = write_level_dat(dir, seed, world_name, gamemode) {
+        if let Err(e) = write_level_dat(dir, seed, world_name, gamemode, 0) {
             warn!("Failed to write level.dat: {e}");
         }
     }
@@ -478,7 +479,7 @@ pub(in crate::world_storage) fn load_db(
 #[cfg(test)]
 pub(in crate::world_storage) use chunk::parse_chunk_payload;
 pub(in crate::world_storage) use chunk::{decode_subchunk, encode_chunk};
-pub(in crate::world_storage) use level_dat::write_level_dat;
+pub(crate) use level_dat::write_level_dat;
 #[cfg(test)]
 pub(in crate::world_storage) use level_dat::{
     encode_level_dat, find_nbt_long, read_level_dat_seed, ZlibRawCompressor,

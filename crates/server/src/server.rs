@@ -93,6 +93,9 @@ pub struct Server {
     pub(crate) command_blocks: HashMap<(i32, i32, i32), CommandBlockState>,
     /// World time of day in ticks, always normalised to `0..24000`.
     pub(crate) world_time: i32,
+    pub(crate) world_dir: String,
+    pub(crate) world_name: String,
+    pub(crate) world_seed: i64,
     /// World difficulty (`0` peaceful .. `3` hard), sent to clients on login.
     pub(crate) difficulty: u32,
     pub(crate) tick: i64,
@@ -124,6 +127,7 @@ impl Server {
             world_name, world_dir, seed
         );
         let world = World::open_named(&world_dir, seed, &world_name, config.gamemode);
+        let world_time = crate::world_storage::read_level_dat_time(std::path::Path::new(&world_dir));
         let mut admin = admin::AdminLists::load(".");
         admin.set_whitelist_enabled(config.whitelist);
         let encryption = if config.encryption {
@@ -142,7 +146,10 @@ impl Server {
             admin,
             block_entities: HashMap::new(),
             command_blocks: HashMap::new(),
-            world_time: 0,
+            world_time,
+            world_dir,
+            world_name,
+            world_seed: seed,
             difficulty: 1,
             tick: 0,
             started_at: Instant::now(),
@@ -669,6 +676,15 @@ impl Server {
         self.players.clear();
         self.plugins.shutdown();
         self.world.shutdown_storage();
+        if let Err(e) = crate::world_storage::write_level_dat(
+            std::path::Path::new(&self.world_dir),
+            self.world_seed,
+            &self.world_name,
+            self.config.gamemode,
+            self.world_time as i64,
+        ) {
+            tracing::warn!(target: "purelegacy::server", "Failed to save level.dat time: {e}");
+        }
     }
 
     pub fn query_info(&self) -> crate::server::query::QueryInfo {

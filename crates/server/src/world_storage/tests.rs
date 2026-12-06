@@ -271,7 +271,7 @@ pub(super) fn encoded_chunk_writes_bedrock_records_and_drops_stale_keys() {
 
 #[test]
 pub(super) fn level_dat_seed_round_trips_through_nbt() {
-    let payload = encode_level_dat(-9_876_543_210, "TestWorld", 1);
+    let payload = encode_level_dat(-9_876_543_210, "TestWorld", 1, 6000);
     assert_eq!(payload[0], 10);
     assert_eq!(find_nbt_long(&payload, b"RandomSeed"), Some(-9_876_543_210));
     assert_eq!(find_nbt_long(&payload, b"Missing"), None);
@@ -293,7 +293,7 @@ pub(super) fn level_dat_header_and_file_round_trip() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    write_level_dat(&dir, 424242, "PureLegacy", 1).unwrap();
+    write_level_dat(&dir, 424242, "PureLegacy", 1, 0).unwrap();
     assert_eq!(read_level_dat_seed(&dir), Some(424242));
     assert_eq!(
         std::fs::read_to_string(dir.join("levelname.txt")).unwrap(),

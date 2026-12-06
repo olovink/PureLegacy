@@ -86,7 +86,7 @@ pub(super) fn nbt_string(out: &mut Vec<u8>, name: &str, value: &str) {
     nbt_string_value(out, value);
 }
 
-pub(in crate::world_storage) fn encode_level_dat(seed: i64, name: &str, gamemode: i32) -> Vec<u8> {
+pub(in crate::world_storage) fn encode_level_dat(seed: i64, name: &str, gamemode: i32, time: i64) -> Vec<u8> {
     let now = chrono::Utc::now().timestamp();
     let mut out = Vec::with_capacity(INITIAL_LEVEL_DAT_CAPACITY);
     out.push(NBT_TAG_COMPOUND);
@@ -100,7 +100,7 @@ pub(in crate::world_storage) fn encode_level_dat(seed: i64, name: &str, gamemode
     nbt_int(&mut out, "Generator", DEFAULT_WORLD_GENERATOR);
     nbt_int(&mut out, "Platform", BEDROCK_PLATFORM_ID);
     nbt_int(&mut out, "spawnMobs", 1);
-    nbt_long(&mut out, "Time", 0);
+    nbt_long(&mut out, "Time", time);
     nbt_long(&mut out, "LastPlayed", now);
     nbt_long(&mut out, "SizeOnDisk", 0);
     nbt_int(&mut out, "SpawnX", 0);
@@ -111,13 +111,14 @@ pub(in crate::world_storage) fn encode_level_dat(seed: i64, name: &str, gamemode
     out
 }
 
-pub(in crate::world_storage) fn write_level_dat(
+pub(crate) fn write_level_dat(
     dir: &Path,
     seed: i64,
     name: &str,
     gamemode: i32,
+    time: i64,
 ) -> Result<(), String> {
-    let payload = encode_level_dat(seed, name, gamemode);
+    let payload = encode_level_dat(seed, name, gamemode, time);
     let mut file = Vec::with_capacity(NBT_HEADER_SIZE + payload.len());
     file.extend_from_slice(&3i32.to_le_bytes());
     file.extend_from_slice(&(payload.len() as i32).to_le_bytes());
@@ -136,6 +137,19 @@ pub(in crate::world_storage) fn read_level_dat_seed(dir: &Path) -> Option<i64> {
     let end = (8 + payload_len).min(bytes.len());
     let seed = find_nbt_long(&bytes[8..end], b"RandomSeed")?;
     Some(seed)
+}
+
+pub(crate) fn read_level_dat_time(dir: &Path) -> i32 {
+    let Some(bytes) = std::fs::read(level_dat_path(dir)).ok() else {
+        return 0;
+    };
+    if bytes.len() < 8 {
+        return 0;
+    }
+    let payload_len = i32::from_le_bytes(bytes[4..8].try_into().unwrap_or([0; 4])) as usize;
+    let end = (8 + payload_len).min(bytes.len());
+    let time = find_nbt_long(&bytes[8..end], b"Time").unwrap_or(0);
+    (time.rem_euclid(24_000)) as i32
 }
 
 pub(super) struct NbtReader<'a> {

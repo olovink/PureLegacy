@@ -594,12 +594,20 @@ pub fn show_credits(entity_runtime_id: u64, status: i32) -> Vec<u8> {
     w.varint(status);
     w.into_vec()
 }
+
 pub fn camera(entity_runtime_id: i32) -> Vec<u8> {
     let mut w = Writer::with_id(ids::CAMERA);
     w.varint(entity_runtime_id as i64 as i32);
     w.varint(entity_runtime_id);
     w.into_vec()
 } // best-effort
+
+pub fn parse_camera(payload: &[u8]) -> Result<(i32, i32)> {
+    let mut r = Reader::new(payload);
+    let a = r.varint()?;
+    let b = r.varint()?;
+    Ok((a, b))
+}
 pub fn set_entity_motion(entity_runtime_id: u64, x: f32, y: f32, z: f32) -> Vec<u8> {
     let mut w = Writer::with_id(ids::SET_ENTITY_MOTION);
     w.uvarlong(entity_runtime_id);
@@ -660,12 +668,21 @@ pub fn entity_event(entity_runtime_id: u64, event: u8, data: i32) -> Vec<u8> {
     w.varint(data);
     w.into_vec()
 }
+
 pub fn level_event(event_id: i32, x: f32, y: f32, z: f32, data: i32) -> Vec<u8> {
     let mut w = Writer::with_id(ids::LEVEL_EVENT);
     w.varint(event_id);
     w.vec3f(x, y, z);
     w.varint(data);
     w.into_vec()
+}
+
+pub fn parse_level_event(payload: &[u8]) -> Result<(i32, f32, f32, f32, i32)> {
+    let mut r = Reader::new(payload);
+    let event_id = r.varint()?;
+    let (x, y, z) = r.vec3f()?;
+    let data = r.varint()?;
+    Ok((event_id, x, y, z, data))
 }
 pub fn level_sound_event(
     sound: u8,
@@ -715,10 +732,7 @@ pub fn parse_request_chunk_radius(payload: &[u8]) -> Result<i32> {
     let mut r = Reader::new(payload);
     r.varint()
 }
-pub fn parse_simple_event(payload: &[u8]) -> Result<u16> {
-    let mut r = Reader::new(payload);
-    r.le_u16()
-}
+
 #[derive(Debug, Clone, Copy)]
 pub struct EventInput {
     pub player_runtime_id: u64,
@@ -1713,6 +1727,14 @@ pub fn set_entity_link(from: i64, to: i64, link_type: u8) -> Vec<u8> {
     w.into_vec()
 }
 
+pub fn parse_set_entity_link(payload: &[u8]) -> Result<(i64, i64, u8)> {
+    let mut r = Reader::new(payload);
+    let from = r.varlong()?;
+    let to = r.varlong()?;
+    let link_type = r.u8()?;
+    Ok((from, to, link_type))
+}
+
 /// `ContainerSetDataPacket` (0x33).
 pub fn container_set_data(window_id: u8, property: i32, value: i32) -> Vec<u8> {
     let mut w = Writer::with_id(ids::CONTAINER_SET_DATA);
@@ -1720,6 +1742,14 @@ pub fn container_set_data(window_id: u8, property: i32, value: i32) -> Vec<u8> {
     w.varint(property);
     w.varint(value);
     w.into_vec()
+}
+
+pub fn parse_container_set_data(payload: &[u8]) -> Result<(u8, i32, i32)> {
+    let mut r = Reader::new(payload);
+    let window_id = r.u8()?;
+    let property = r.varint()?;
+    let value = r.varint()?;
+    Ok((window_id, property, value))
 }
 
 pub const DIMENSION_NORMAL: i32 = 0;
@@ -1735,6 +1765,14 @@ pub fn change_dimension(dimension: i32, x: f32, y: f32, z: f32, respawn: bool) -
     w.into_vec()
 }
 
+pub fn parse_change_dimension(payload: &[u8]) -> Result<(i32, f32, f32, f32, bool)> {
+    let mut r = Reader::new(payload);
+    let dimension = r.varint()?;
+    let (x, y, z) = r.vec3f()?;
+    let respawn = r.bool()?;
+    Ok((dimension, x, y, z, respawn))
+}
+
 pub const SIMPLE_EVENT_ENABLE_COMMANDS: u16 = 1;
 pub const SIMPLE_EVENT_DISABLE_COMMANDS: u16 = 2;
 
@@ -1743,6 +1781,11 @@ pub fn simple_event(event_type: u16) -> Vec<u8> {
     let mut w = Writer::with_id(ids::SIMPLE_EVENT);
     w.le_u16(event_type);
     w.into_vec()
+}
+
+pub fn parse_simple_event(payload: &[u8]) -> Result<u16> {
+    let mut r = Reader::new(payload);
+    r.le_u16()
 }
 
 /// `EventPacket` (0x41). Base layout; per-event payloads are appended by `event_data`.
@@ -2684,7 +2727,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn update_block_layout_matches_protocol_113() {
         // blockPos + blockId uvarint + mask uvarint (flags<<4)|blockData; no layer byte.
         let pkt = update_block(1, 2, 3, 45, 6, UPDATE_BLOCK_FLAG_ALL);
@@ -2725,6 +2767,32 @@ mod tests {
             (ty, text.as_str(), fi, st, fo),
             (SET_TITLE_TYPE_TITLE, "Hi", 10, 20, 30)
         );
+    }
+
+    #[test]
+    fn more_simple_packet_parsers_roundtrip() {
+        assert_eq!(parse_container_close(payload_id(&container_close(5), ids::CONTAINER_CLOSE)).unwrap().window_id, 5);
+        let a = parse_animate(payload_id(&animate_with_float(2, 9, None), ids::ANIMATE)).unwrap();
+        assert_eq!((a.action, a.entity_runtime_id, a.float), (2, 9, None));
+        let a = parse_animate(payload_id(&animate_with_float(0x80, 9, Some(1.5)), ids::ANIMATE)).unwrap();
+        assert_eq!((a.action, a.entity_runtime_id), (0x80, 9));
+        assert!((a.float.unwrap() - 1.5).abs() < 0.001);
+        let r = parse_respawn(payload_id(&respawn(1.0, 2.0, 3.0), ids::RESPAWN)).unwrap();
+        assert!((r.x - 1.0).abs() < 0.001 && (r.y - 2.0).abs() < 0.001 && (r.z - 3.0).abs() < 0.001);
+        let sc = parse_show_credits(payload_id(&show_credits(7, 1), ids::SHOW_CREDITS)).unwrap();
+        assert_eq!((sc.player_eid, sc.status), (7, 1));
+        assert_eq!(parse_camera(payload_id(&camera(42), ids::CAMERA)).unwrap(), (42, 42));
+        let e = parse_entity_event(payload_id(&entity_event(7, 3, 99), ids::ENTITY_EVENT)).unwrap();
+        assert_eq!((e.entity_runtime_id, e.event, e.data), (7, 3, 99));
+        let (ev, x, y, z, d) = parse_level_event(payload_id(&level_event(2001, 1.0, 2.0, 3.0, 4), ids::LEVEL_EVENT)).unwrap();
+        assert_eq!((ev, d), (2001, 4));
+        assert!((x - 1.0).abs() < 0.001 && (y - 2.0).abs() < 0.001 && (z - 3.0).abs() < 0.001);
+        assert_eq!(parse_set_entity_link(payload_id(&set_entity_link(1, 2, 3), ids::SET_ENTITY_LINK)).unwrap(), (1, 2, 3));
+        assert_eq!(parse_container_set_data(payload_id(&container_set_data(2, 0, 50), ids::CONTAINER_SET_DATA)).unwrap(), (2, 0, 50));
+        let (dim, x, y, z, respawned) = parse_change_dimension(payload_id(&change_dimension(1, 10.0, 64.0, 20.0, true), ids::CHANGE_DIMENSION)).unwrap();
+        assert_eq!((dim, respawned), (1, true));
+        assert!((x - 10.0).abs() < 0.001 && (y - 64.0).abs() < 0.001 && (z - 20.0).abs() < 0.001);
+        assert_eq!(parse_simple_event(payload_id(&simple_event(7), ids::SIMPLE_EVENT)).unwrap(), 7);
     }
 
     #[test]

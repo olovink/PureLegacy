@@ -260,14 +260,15 @@ impl StorageWorker {
         resp_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
     }
 
-    /// Read one chunk's persisted records on the storage thread (lazy loading).
-    pub fn load_chunk(
+    /// Queue a lazy chunk read without blocking; the caller polls the returned
+    /// receiver. This keeps LevelDB I/O off the game tick.
+    pub fn request_chunk(
         &self,
         cx: i32,
         cz: i32,
         subchunk_ys: &[i8],
         has_data_2d: bool,
-    ) -> Option<RawBedrockChunk> {
+    ) -> Option<Receiver<Option<RawBedrockChunk>>> {
         let (resp_tx, resp_rx) = mpsc::channel();
         if self
             .tx
@@ -282,6 +283,19 @@ impl StorageWorker {
         {
             return None;
         }
+        Some(resp_rx)
+    }
+
+    /// Read one chunk's persisted records on the storage thread (blocking
+    /// fallback for gameplay access paths that need a value synchronously).
+    pub fn load_chunk(
+        &self,
+        cx: i32,
+        cz: i32,
+        subchunk_ys: &[i8],
+        has_data_2d: bool,
+    ) -> Option<RawBedrockChunk> {
+        let resp_rx = self.request_chunk(cx, cz, subchunk_ys, has_data_2d)?;
         resp_rx.recv_timeout(Duration::from_secs(2)).ok().flatten()
     }
 

@@ -146,43 +146,100 @@ impl World {
         self.evict_stored_cache(&mut cache);
     }
 
-    /// Get a stored chunk from the LRU, loading it from LevelDB if indexed.
-    /// Returns `None` when the chunk is neither cached nor persisted.
-    pub(super) fn stored_get(&self, key: (i32, i32)) -> Option<Arc<GeneratedChunk>> {
-        let key = (clamp_chunk(key.0), clamp_chunk(key.1));
+    fn stored_cache_hit(&self, key: (i32, i32)) -> Option<Arc<GeneratedChunk>> {
         let mut cache = self
             .stored_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         cache.clock += 1;
         let now = cache.clock;
-        if let Some((chunk, used)) = cache.map.get_mut(&key) {
-            *used = now;
-            return Some(Arc::clone(chunk));
+        match cache.map.get_mut(&key) {
+            Some((chunk, used)) => {
+                *used = now;
+                Some(Arc::clone(chunk))
+            }
+            None => None,
+        }
+    }
+
+    /// Get a stored chunk from the LRU. If it is indexed but not loaded yet, a
+    /// background read is started and `None` is returned (never blocks the
+    /// tick); the next call collects the result.
+    pub(super) fn stored_get(&self, key: (i32, i32)) -> Option<Arc<GeneratedChunk>> {
+        let key = (clamp_chunk(key.0), clamp_chunk(key.1));
+        if let Some(chunk) = self.stored_cache_hit(key) {
+            return Some(chunk);
         }
         if !self.stored_index.contains_key(&key) || self.storage.is_none() {
             return None;
         }
-        drop(cache);
-        let chunk = self.load_stored_chunk(key)?;
-        self.stored_insert(key, Arc::clone(&chunk));
-        Some(chunk)
+
+        // Collect a finished read, or start one (non-blocking).
+        let rx = {
+            let mut pending = self
+                .pending_stored
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match pending.remove(&key) {
+                Some(rx) => Some(rx),
+                None => {
+                    let meta = self.stored_index.get(&key)?;
+                    let storage = self.storage.as_ref()?;
+                    let rx = storage.request_chunk(
+                        key.0,
+                        key.1,
+                        &meta.subchunk_ys,
+                        meta.has_data_2d,
+                    )?;
+                    pending.insert(key, rx);
+                    // Bound the in-flight map: drop finished reads nobody consumed.
+                    if pending.len() > 512 {
+                        pending.retain(|_, rx| {
+                            matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
+                        });
+                    }
+                    None
+                }
+            }
+        };
+        let rx = rx?;
+        match rx.try_recv() {
+            Ok(Some(raw)) => {
+                let (_, (generated, _populated)) = {
+                    let _conv = crate::profiler::scope("world.stored_load.convert");
+                    Self::stored_chunk_to_generated(self.generator.as_ref(), raw)?
+                };
+                let chunk = Arc::new(generated);
+                self.stored_insert(key, Arc::clone(&chunk));
+                Some(chunk)
+            }
+            Ok(None) => None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.pending_stored
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key, rx);
+                None
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        }
     }
 
-    /// Read one indexed chunk from LevelDB and convert it to the in-memory form.
-    fn load_stored_chunk(&self, key: (i32, i32)) -> Option<Arc<GeneratedChunk>> {
-        let _prof = crate::profiler::scope("world.stored_load");
+    /// Blocking variant for gameplay access that needs the chunk now.
+    pub(super) fn stored_get_blocking(&self, key: (i32, i32)) -> Option<Arc<GeneratedChunk>> {
+        let _prof = crate::profiler::scope("world.stored_load_blocking");
+        let key = (clamp_chunk(key.0), clamp_chunk(key.1));
+        if let Some(chunk) = self.stored_get(key) {
+            return Some(chunk);
+        }
         let meta = self.stored_index.get(&key)?;
         let storage = self.storage.as_ref()?;
-        let raw = {
-            let _db = crate::profiler::scope("world.stored_load.db");
-            storage.load_chunk(key.0, key.1, &meta.subchunk_ys, meta.has_data_2d)?
-        };
-        let (_, (generated, _populated)) = {
-            let _conv = crate::profiler::scope("world.stored_load.convert");
-            Self::stored_chunk_to_generated(self.generator.as_ref(), raw)?
-        };
-        Some(Arc::new(generated))
+        let raw = storage.load_chunk(key.0, key.1, &meta.subchunk_ys, meta.has_data_2d)?;
+        let (_, (generated, _populated)) =
+            Self::stored_chunk_to_generated(self.generator.as_ref(), raw)?;
+        let chunk = Arc::new(generated);
+        self.stored_insert(key, Arc::clone(&chunk));
+        Some(chunk)
     }
 
     pub(super) fn stored_meta_populated(&self, key: &(i32, i32)) -> bool {
@@ -236,6 +293,10 @@ impl World {
             }
             return Some(chunk);
         }
+        // Indexed but still loading from LevelDB: never generate over it.
+        if self.stored_index.contains_key(&key) {
+            return None;
+        }
         {
             let cache = self
                 .generated_cache
@@ -257,7 +318,7 @@ impl World {
         let chunk_x = clamp_chunk(chunk_x);
         let chunk_z = clamp_chunk(chunk_z);
         let key = (chunk_x, chunk_z);
-        if let Some(chunk) = self.stored_get(key) {
+        if let Some(chunk) = self.stored_get_blocking(key) {
             return chunk;
         }
         {

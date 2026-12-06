@@ -179,6 +179,13 @@ pub struct World {
     /// Recently used stored chunks (LRU). In preload mode this holds the whole
     /// world and is never evicted.
     stored_cache: Mutex<StoredChunkCache>,
+    /// In-flight lazy chunk reads (non-blocking: the tick never waits on disk).
+    pending_stored: Mutex<
+        HashMap<
+            (i32, i32),
+            std::sync::mpsc::Receiver<Option<crate::world_storage::RawBedrockChunk>>,
+        >,
+    >,
     stored_cache_limit: usize,
     preload_world: bool,
     chunk_cache: HashMap<(i32, i32), Arc<[u8]>>,
@@ -241,6 +248,7 @@ impl World {
                 map: HashMap::new(),
                 clock: 0,
             }),
+            pending_stored: Mutex::new(HashMap::new()),
             stored_cache_limit: usize::MAX,
             preload_world: true,
             chunk_cache: HashMap::new(),
@@ -300,6 +308,7 @@ impl World {
                         map: HashMap::new(),
                         clock: 0,
                     }),
+                    pending_stored: Mutex::new(HashMap::new()),
                     stored_cache_limit: if preload { usize::MAX } else { cached_chunks.max(16) },
                     preload_world: preload,
                     chunk_cache: HashMap::new(),

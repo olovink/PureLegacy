@@ -265,9 +265,29 @@ impl Server {
         } else {
             sessions.iter().map(|s| s.srtt_ms).sum::<f64>() / sessions.len() as f64
         };
+        let max_ping_ms = sessions.iter().map(|s| s.srtt_ms).fold(0.0_f64, f64::max);
+        let min_ping_ms = if sessions.is_empty() {
+            0.0
+        } else {
+            sessions.iter().map(|s| s.srtt_ms).fold(f64::INFINITY, f64::min)
+        };
 
         let online_players = self.players.values().filter(|p| p.completed_login).count() as u32;
         let max_players = self.config.max_players;
+
+        // Feed the strong profiler.
+        crate::profiler::gauge("net.avg_ping_ms", avg_ping_ms);
+        crate::profiler::gauge("net.min_ping_ms", if sessions.is_empty() { 0.0 } else { min_ping_ms });
+        crate::profiler::gauge("net.max_ping_ms", max_ping_ms);
+        crate::profiler::gauge("net.sessions", sessions.len() as f64);
+        crate::profiler::gauge("net.online_players", online_players as f64);
+        crate::profiler::gauge("net.outbox_dropped", self.outbox_dropped as f64);
+        crate::profiler::gauge(
+            "net.outbox_packets",
+            self.players.values().map(|p| p.outbox.len()).sum::<usize>() as f64,
+        );
+        crate::profiler::gauge("tps", tps);
+        crate::profiler::gauge("mspt", mspt);
 
         {
             let state = self.plugins.host_state_mut();
@@ -299,6 +319,7 @@ impl Server {
 
     pub(crate) fn flush_outboxes(&mut self) {
         let _prof = crate::profiler::scope("server.flush_outboxes");
+        let _net_prof = crate::profiler::scope("net.send");
         let mut overflow_disconnect: Vec<SocketAddr> = Vec::new();
         {
             let rak = &mut self.rak;
@@ -326,7 +347,10 @@ impl Server {
                 let mut rak_full = false;
 
                 if !critical.is_empty() {
-                    let encoded = batch::encode(&critical);
+                    let encoded = {
+                        let _e = crate::profiler::scope("net.batch_encode");
+                        batch::encode(&critical)
+                    };
                     if tracing::enabled!(tracing::Level::DEBUG) {
                         let preview_len = encoded.len().min(256);
                         let mut hex = String::with_capacity(preview_len * 2);
@@ -336,12 +360,20 @@ impl Server {
                         }
                         tracing::trace!(%addr, payload_len=encoded.len(), first_byte=encoded.first().copied().unwrap_or(0), preview_len, preview_hex=%hex, packets=critical.len(), "flush outbox critical");
                     }
+                    let wire_len = encoded.len() as u64;
                     let ok = if let Some(session) = encryptions.get_mut(addr) {
                         let encrypted = session.encrypt(&encoded);
+                        let _s = crate::profiler::scope("net.rak_send");
                         rak.send(addr, &encrypted, RELIABILITY_RELIABLE_ORDERED)
                     } else {
+                        let _s = crate::profiler::scope("net.rak_send");
                         rak.send(addr, &encoded, RELIABILITY_RELIABLE_ORDERED)
                     };
+                    if ok {
+                        crate::profiler::counter("net.critical_packets", critical.len() as u64);
+                        crate::profiler::counter("net.packets_sent", critical.len() as u64);
+                        crate::profiler::counter("net.bytes_sent", wire_len);
+                    }
                     if !ok {
                         requeue.extend(critical);
                         rak_full = true;
@@ -354,14 +386,24 @@ impl Server {
                         if let Some(session) = encryptions.get_mut(addr) {
                             send_bulk_prefix(&bulk, MAX_BULK_PACKETS_PER_FLUSH, |packet| {
                                 let encrypted = session.encrypt(packet);
+                                let _s = crate::profiler::scope("net.rak_send");
                                 rak.send(addr, &encrypted, RELIABILITY_RELIABLE_ORDERED)
                             })
                         } else {
                             send_bulk_prefix(&bulk, MAX_BULK_PACKETS_PER_FLUSH, |packet| {
+                                let _s = crate::profiler::scope("net.rak_send");
                                 rak.send(addr, packet, RELIABILITY_RELIABLE_ORDERED)
                             })
                         }
                     };
+                    // `bulk` is exclusively FULL_CHUNK_DATA chunks.
+                    crate::profiler::counter("net.chunks_sent", sent as u64);
+                    crate::profiler::counter("net.packets_sent", sent as u64);
+                    crate::profiler::counter("net.bulk_packets_sent", sent as u64);
+                    crate::profiler::counter(
+                        "net.frames_requeued",
+                        (bulk.len() - sent) as u64,
+                    );
                     requeue.extend(bulk.into_iter().skip(sent));
                 }
                 if !requeue.is_empty() {

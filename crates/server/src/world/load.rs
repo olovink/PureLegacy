@@ -16,6 +16,7 @@ fn prepare_loaded_world(
     generator: Arc<dyn crate::worldgen::generator::ChunkGenerator>,
     loaded: crate::world_storage::LoadedWorldData,
 ) -> PreparedLoadedWorld {
+    let _prof = crate::profiler::scope("world.prepare_loaded_world");
     let started = std::time::Instant::now();
     let raw_chunk_count = loaded.bedrock_chunks.len();
     let mut modifications = super::ModIndex::new();

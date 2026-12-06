@@ -1,8 +1,16 @@
-//! Lightweight scoped profiler for finding server hot paths.
+//! Strong scoped profiler for finding server hot paths.
 //!
 //! Enable with `PURELEGACY_PROFILE=1` (or `true`/`yes`/`on`) or `--profile`,
-//! or at runtime with `/profiler on`. Coarse scopes record count/total/avg/max/p95
-//! and periodic reports are logged; detailed reports can be written to file.
+//! or at runtime with `/profiler on`.
+//!
+//! Three kinds of telemetry are collected per reporting window:
+//! - **timing scopes** (`scope`): count/total/avg/max/p95 in ms;
+//! - **counters** (`counter`/`count`): monotonic event + byte tallies;
+//! - **gauges** (`gauge`): latest sampled value (ping, tps, memory, cpu, ...).
+//!
+//! Every periodic `log_report` also samples **system metrics** (process +
+//! system memory, process CPU %, thread count) from `sysmetrics`. Periodic
+//! reports are logged; detailed reports can be written to file.
 
 use std::collections::HashMap;
 use std::fs;
@@ -10,6 +18,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+mod sysmetrics;
 
 const MAX_SAMPLES_PER_SCOPE: usize = 2048;
 
@@ -50,7 +60,24 @@ pub struct ReportRow {
 
 static ENABLED: OnceLock<AtomicBool> = OnceLock::new();
 static STATS: OnceLock<Mutex<HashMap<&'static str, Stat>>> = OnceLock::new();
+static COUNTERS: OnceLock<Mutex<HashMap<&'static str, u64>>> = OnceLock::new();
+static GAUGES: OnceLock<Mutex<HashMap<&'static str, f64>>> = OnceLock::new();
 static REPORTING: AtomicBool = AtomicBool::new(false);
+
+fn counters() -> &'static Mutex<HashMap<&'static str, u64>> {
+    COUNTERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn gauges() -> &'static Mutex<HashMap<&'static str, f64>> {
+    GAUGES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
 
 fn enabled_flag() -> &'static AtomicBool {
     ENABLED.get_or_init(|| {
@@ -74,11 +101,66 @@ pub fn set_enabled(on: bool) {
 }
 
 pub fn reset() {
-    let mut guard = match stats().lock() {
-        Ok(g) => g,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    guard.clear();
+    lock(stats()).clear();
+    lock(counters()).clear();
+    lock(gauges()).clear();
+    sysmetrics::reset_cpu();
+}
+
+/// Add `n` to a cumulative counter (events, bytes, packets, chunks...).
+pub fn counter(name: &'static str, n: u64) {
+    if !enabled() {
+        return;
+    }
+    let mut g = lock(counters());
+    let cur = g.entry(name).or_insert(0);
+    *cur = cur.saturating_add(n);
+}
+
+/// Convenience: increment a counter by one.
+pub fn count(name: &'static str) {
+    counter(name, 1);
+}
+
+/// Set the latest value of a gauge (ping, tps, memory, cpu, queue depth...).
+pub fn gauge(name: &'static str, value: f64) {
+    if !enabled() {
+        return;
+    }
+    lock(gauges()).insert(name, value);
+}
+
+/// Record a single timing observation (nanoseconds) under `name`.
+pub fn record_timing(name: &'static str, elapsed_ns: u64) {
+    if !enabled() {
+        return;
+    }
+    lock(stats()).entry(name).or_default().record(elapsed_ns);
+}
+
+/// Counters snapshot for the current window (not auto-reset).
+pub fn counters_snapshot() -> Vec<(String, u64)> {
+    let mut v: Vec<(String, u64)> = lock(counters())
+        .iter()
+        .map(|(k, v)| (k.to_string(), *v))
+        .collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v
+}
+
+/// Gauges snapshot for the current window (not auto-reset).
+pub fn gauges_snapshot() -> Vec<(String, f64)> {
+    let mut v: Vec<(String, f64)> = lock(gauges())
+        .iter()
+        .map(|(k, v)| (k.to_string(), *v))
+        .collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+/// System/process metrics sampled on demand.
+pub fn system_metrics() -> sysmetrics::SystemMetrics {
+    sysmetrics::sample()
 }
 
 pub struct Scope {
@@ -115,6 +197,12 @@ impl Drop for Scope {
         let entry = guard.entry(self.name).or_default();
         entry.record(elapsed_ns);
     }
+}
+
+/// Record `elapsed` as a scoped timing observation (no Drop guard needed).
+#[inline]
+pub fn timing(name: &'static str, elapsed: Duration) {
+    record_timing(name, elapsed.as_nanos() as u64);
 }
 
 #[inline]
@@ -176,6 +264,12 @@ pub fn snapshot() -> Vec<(String, u64, f64, f64, f64, f64)> {
         .collect()
 }
 
+/// Clone of every timing scope without clearing (for a "strong" full dump).
+pub fn snapshot_rows() -> Vec<ReportRow> {
+    let guard = lock(stats());
+    rows_from_snapshot(guard.clone())
+}
+
 pub fn report_and_reset() -> Vec<(String, u64, f64, f64, f64, f64)> {
     if !enabled() {
         return Vec::new();
@@ -202,17 +296,49 @@ pub fn report_and_reset() -> Vec<(String, u64, f64, f64, f64, f64)> {
         .collect()
 }
 
+/// Counters + gauges + system metrics without clearing anything.
+pub struct SystemSnapshot {
+    pub metrics: sysmetrics::SystemMetrics,
+    pub counters: Vec<(String, u64)>,
+    pub gauges: Vec<(String, f64)>,
+}
+
+pub fn system_snapshot() -> SystemSnapshot {
+    SystemSnapshot {
+        metrics: sysmetrics::sample(),
+        counters: counters_snapshot(),
+        gauges: gauges_snapshot(),
+    }
+}
+
 pub fn log_report(window: Duration) {
     let rows = report_and_reset();
-    if rows.is_empty() {
+    if !enabled() {
         return;
     }
     let window_ms = window.as_secs_f64() * 1000.0;
-    tracing::info!(
-        "Profiler ({:.1}s window): {} scopes",
-        window.as_secs_f64(),
-        rows.len()
-    );
+
+    // System metrics sampled at report time.
+    let sys = sysmetrics::sample();
+    // Counters for this window (drain them) and current gauges.
+    let counters_now = {
+        let mut g = lock(counters());
+        let v: Vec<(String, u64)> = g.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+        g.clear();
+        v
+    };
+    let gauges_now = gauges_snapshot();
+
+    if rows.is_empty() && counters_now.is_empty() && gauges_now.is_empty() {
+        // Still emit system metrics so memory/cpu are visible even when idle.
+    } else {
+        tracing::info!(
+            "Profiler ({:.1}s window): {} scopes",
+            window.as_secs_f64(),
+            rows.len()
+        );
+    }
+
     for (name, count, total_ms, avg_ms, max_ms, p95_ms) in rows.iter().take(25) {
         let pct = if window_ms > 0.0 {
             (*total_ms / window_ms) * 100.0
@@ -223,7 +349,74 @@ pub fn log_report(window: Duration) {
             "  prof {name}: count={count} total={total_ms:.2}ms ({pct:.2}%) avg={avg_ms:.3}ms p95={p95_ms:.3}ms max={max_ms:.3}ms"
         );
     }
+
+    tracing::info!(
+        "  system: cpu_process={}% cpu_system={}% mem_rss={} mem_peak={} mem_total={} mem_avail={} threads={} uptime={}",
+        fmt_opt(sys.process_cpu_percent, "{:.1}"),
+        fmt_opt(sys.system_cpu_percent, "{:.1}"),
+        fmt_bytes(sys.memory_rss_bytes),
+        fmt_bytes(sys.memory_peak_bytes),
+        fmt_bytes(sys.system_memory_total_bytes),
+        fmt_bytes(sys.system_memory_available_bytes),
+        sys.thread_count.map(|t| t.to_string()).unwrap_or_else(|| "n/a".to_string()),
+        fmt_secs(sys.process_uptime_secs),
+    );
+
+    let mut counters_sorted = counters_now;
+    counters_sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (name, n) in counters_sorted.iter().take(25) {
+        let rate = if window.as_secs_f64() > 0.0 {
+            *n as f64 / window.as_secs_f64()
+        } else {
+            0.0
+        };
+        tracing::info!("  count {name}: total={n} rate={rate:.1}/s");
+    }
+
+    for (name, value) in gauges_now.iter().take(40) {
+        tracing::info!("  gauge {name}: {value:.3}");
+    }
+
     let _ = write_report_file_tuples(&rows);
+}
+
+fn fmt_opt(v: Option<f64>, fmt: &str) -> String {
+    match v {
+        Some(x) => {
+            // `fmt` only ever carries a numeric placeholder; keep it simple.
+            let _ = fmt;
+            format!("{x:.1}")
+        }
+        None => "n/a".to_string(),
+    }
+}
+
+fn fmt_bytes(v: Option<u64>) -> String {
+    match v {
+        Some(b) => {
+            const KB: f64 = 1024.0;
+            const MB: f64 = 1024.0 * 1024.0;
+            const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+            let b = b as f64;
+            if b >= GB {
+                format!("{:.2}GB", b / GB)
+            } else if b >= MB {
+                format!("{:.2}MB", b / MB)
+            } else if b >= KB {
+                format!("{:.1}KB", b / KB)
+            } else {
+                format!("{b:.0}B")
+            }
+        }
+        None => "n/a".to_string(),
+    }
+}
+
+fn fmt_secs(v: Option<f64>) -> String {
+    match v {
+        Some(s) => format!("{s:.0}s"),
+        None => "n/a".to_string(),
+    }
 }
 
 pub fn write_report_file(rows: &[(String, u64, f64, f64, f64, f64)]) -> std::io::Result<PathBuf> {
@@ -246,4 +439,51 @@ fn write_report_file_tuples(
     }
     fs::write(&path, out)?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counters_and_gauges_are_collected_when_enabled() {
+        set_enabled(true);
+        reset();
+        counter("net.packets_sent", 3);
+        counter("net.packets_sent", 2);
+        count("chunks.serialized");
+        gauge("net.avg_ping_ms", 12.5);
+        record_timing("world.chunk_data", 1_000_000);
+        timing("world.chunk_data", Duration::from_millis(3));
+
+        let counters = counters_snapshot();
+        assert!(counters.iter().any(|(k, v)| k == "net.packets_sent" && *v == 5));
+        assert!(counters.iter().any(|(k, v)| k == "chunks.serialized" && *v == 1));
+
+        let gauges = gauges_snapshot();
+        assert!(gauges.iter().any(|(k, v)| k == "net.avg_ping_ms" && (*v - 12.5).abs() < 1e-9));
+
+        let rows = snapshot_rows();
+        let row = rows.iter().find(|r| r.name == "world.chunk_data").unwrap();
+        assert_eq!(row.count, 2);
+        assert!((row.total_ms - 4.0).abs() < 0.01);
+        assert!((row.max_ms - 3.0).abs() < 0.01);
+
+        // Sampling system metrics never panics.
+        let _ = system_metrics();
+
+        let snap = system_snapshot();
+        assert!(snap.counters.iter().any(|(k, _)| k == "net.packets_sent"));
+
+        // Disabled profiler drops everything.
+        set_enabled(false);
+        reset();
+        counter("x", 1);
+        gauge("y", 1.0);
+        record_timing("z", 1);
+        assert!(counters_snapshot().is_empty());
+        assert!(gauges_snapshot().is_empty());
+        assert!(snapshot_rows().is_empty());
+        set_enabled(true);
+    }
 }

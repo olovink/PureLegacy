@@ -94,6 +94,7 @@ impl World {
             }
             self.evict_chunk_cache_if_needed();
             self.chunk_cache.insert(key, data);
+            crate::profiler::count("chunks.serialized");
         }
     }
 
@@ -213,6 +214,7 @@ impl World {
     /// Returns `true` when the chunk is populated after this call.
 
     pub fn prefetch_chunk_data(&mut self, chunk_x: i32, chunk_z: i32) {
+        let _prof = crate::profiler::scope("world.prefetch_chunk_data");
         let chunk_x = clamp_chunk(chunk_x);
         let chunk_z = clamp_chunk(chunk_z);
         let key = (chunk_x, chunk_z);
@@ -265,14 +267,17 @@ impl World {
         let key = (chunk_x, chunk_z);
 
         if let Some(data) = self.chunk_cache.get(&key) {
+            crate::profiler::count("chunks.cache_hit");
             return Some(Arc::clone(data));
         }
+        crate::profiler::count("chunks.cache_miss");
         if self.pending_chunk_data.contains(&key) {
             return None;
         }
         let Some(chunk) = self.try_ready_generated_chunk(chunk_x, chunk_z) else {
             return None;
         };
+        crate::profiler::count("chunks.requested");
         let ver = self.chunk_data_ver.get(&key).copied().unwrap_or(0);
         let mods = self.collect_chunk_mods(chunk_x, chunk_z);
         let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
@@ -289,6 +294,7 @@ impl World {
 
     pub fn chunk_data(&mut self, chunk_x: i32, chunk_z: i32) -> Arc<[u8]> {
         let _prof = crate::profiler::scope("world.chunk_data");
+        crate::profiler::count("chunks.requested");
         // Clamp so arbitrary/untrusted coordinates can't overflow or blow up
         // worldgen; the same key is used consistently for cache + output.
         let chunk_x = clamp_chunk(chunk_x);

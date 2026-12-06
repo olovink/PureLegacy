@@ -558,6 +558,7 @@ impl Server {
                     continue;
                 };
                 self.send_mcpe_one(addr, packets::full_chunk_data(cx, cz, &data));
+                crate::profiler::count("chunks.streamed");
                 sent_bulk += 1;
                 idx += 1;
             }
@@ -598,6 +599,7 @@ impl Server {
                         continue;
                     };
                     self.send_mcpe_one(addr, packets::full_chunk_data(cx, cz, &data));
+                    crate::profiler::count("chunks.streamed");
                     extra_slots -= 1;
                     progress = true;
                 }

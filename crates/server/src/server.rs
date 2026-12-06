@@ -15,8 +15,11 @@ pub(crate) const DAY_LENGTH_TICKS: i32 = 24_000;
 const MOTD_REFRESH_INTERVAL_TICKS: i64 = TICKS_PER_SECOND;
 const STORAGE_METRICS_INTERVAL_TICKS: i64 = TICKS_PER_SECOND * 30;
 const STORAGE_METRICS_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
-// Keep bulk batches small: large zlib batches block the tick (especially in debug).
+// Keep bulk batches small: smaller zlib jobs finish sooner and keep
+// per-player ordering responsive.
 const MAX_BULK_PACKETS_PER_FLUSH: usize = 4;
+// Cap for compression jobs queued/in-progress (bounds packet + encoded memory).
+const MAX_COMPRESS_INFLIGHT: usize = 8;
 const MAX_OUTBOX_PACKETS: usize = 512;
 const MAX_OUTBOX_BYTES: usize = 4 * 1024 * 1024;
 const OUTBOX_PRESSURE_CHUNK_DROP_INCREMENT: u8 = 4;
@@ -337,6 +340,41 @@ impl Server {
         let _prof = crate::profiler::scope("server.flush_outboxes");
         let _net_prof = crate::profiler::scope("net.send");
         let mut overflow_disconnect: Vec<SocketAddr> = Vec::new();
+
+        // 1) Drain completed bulk compression jobs (FIFO => per-player send
+        //    order is preserved) and hand them to RakNet. A failed send puts
+        //    the original packets back at the front of the player outbox.
+        while let Some(res) = self.net_compress.try_recv() {
+            let ok = {
+                let _s = crate::profiler::scope("net.rak_send");
+                self.rak
+                    .send(&res.addr, &res.encoded, RELIABILITY_RELIABLE_ORDERED)
+            };
+            let n = res.packets.len() as u64;
+            if ok {
+                crate::profiler::counter("net.chunks_sent", n);
+                crate::profiler::counter("net.packets_sent", n);
+                crate::profiler::counter("net.bulk_packets_sent", n);
+                crate::profiler::counter("net.bytes_sent", res.encoded.len() as u64);
+            } else {
+                crate::profiler::counter("net.frames_requeued", n);
+                if let Some(p) = self.players.get_mut(&res.addr) {
+                    let mut outbox = Vec::with_capacity(res.packets.len() + p.outbox.len());
+                    outbox.extend(res.packets);
+                    outbox.append(&mut p.outbox);
+                    p.outbox = outbox;
+                    p.outbox_bytes = p.outbox.iter().map(|pkt| pkt.len()).sum();
+                    if Self::trim_outbox(p, &mut self.outbox_dropped)
+                        && !overflow_disconnect.contains(&res.addr)
+                    {
+                        overflow_disconnect.push(res.addr);
+                    }
+                }
+            }
+        }
+
+        // 2) Send critical packets immediately and submit bulk chunks to the
+        //    async compression worker (never blocks the tick on zlib).
         {
             let rak = &mut self.rak;
             let dropped = &mut self.outbox_dropped;
@@ -392,34 +430,28 @@ impl Server {
                     }
                 }
                 if !bulk.is_empty() {
-                    // `net-compress` ordered + sync drained + `rak.send` sync;
-                    // `critical` already sent; `rak_full`/!ok -> requeue on tick.
-                    // No async shrink-retry `send_bulk_prefix` (div_ceil(2)).
+                    // Async `net-compress`: submit ordered FULL_CHUNK_DATA
+                    // batches; results are sent on later ticks (drained above).
+                    // Bounded by `MAX_COMPRESS_INFLIGHT` to cap memory; the
+                    // rest stays queued in the outbox.
                     let bulk_len = bulk.len();
-                    let mut sent = 0usize;
+                    let mut submitted = 0usize;
                     if !rak_full {
-                        // Preserve `MAX_BULK_PACKETS_PER_FLUSH`, ordered; no shrink retry.
                         for chunk in bulk.chunks(MAX_BULK_PACKETS_PER_FLUSH) {
-                            let packets = chunk; // `&[Arc<[u8]>]`, ordered FULL_CHUNK_DATA
-                            let encoded = self.net_compress.encode(packets);
-                            let ok = {
-                                let _s = crate::profiler::scope("net.rak_send");
-                                rak.send(addr, &encoded, RELIABILITY_RELIABLE_ORDERED)
-                            };
-                            if ok {
-                                sent += packets.len();
+                            if self.net_compress.inflight() >= MAX_COMPRESS_INFLIGHT {
+                                break;
+                            }
+                            if self.net_compress.submit(*addr, chunk.to_vec()) {
+                                submitted += chunk.len();
                             } else {
-                                // `rak_full`/`!ok`: stop; requeue remaining on tick.
+                                // Worker gone: keep packets for a later retry.
                                 break;
                             }
                         }
                     }
-                    // `bulk` is exclusively FULL_CHUNK_DATA chunks.
-                    crate::profiler::counter("net.chunks_sent", sent as u64);
-                    crate::profiler::counter("net.packets_sent", sent as u64);
-                    crate::profiler::counter("net.bulk_packets_sent", sent as u64);
-                    crate::profiler::counter("net.frames_requeued", (bulk_len - sent) as u64);
-                    requeue.extend(bulk.into_iter().skip(sent));
+                    crate::profiler::counter("net.bulk_submitted", submitted as u64);
+                    crate::profiler::counter("net.frames_requeued", (bulk_len - submitted) as u64);
+                    requeue.extend(bulk.into_iter().skip(submitted));
                 }
                 if !requeue.is_empty() {
                     // Preserve original ordering: requeued (unsent/remaining) first.

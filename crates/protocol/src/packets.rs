@@ -231,25 +231,7 @@ pub fn move_player_with_head_yaw(
         0,
     )
 }
-pub fn text_raw(message: &str) -> Vec<u8> {
-    let mut w = Writer::with_id(ids::TEXT);
-    w.u8(0);
-    w.string(message);
-    w.into_vec()
-}
-pub fn text_chat(source: &str, message: &str) -> Vec<u8> {
-    let mut w = Writer::with_id(ids::TEXT);
-    w.u8(1);
-    w.string(source);
-    w.string(message);
-    w.into_vec()
-}
-pub fn text_system(message: &str) -> Vec<u8> {
-    let mut w = Writer::with_id(ids::TEXT);
-    w.u8(5);
-    w.string(message);
-    w.into_vec()
-}
+// TextPacket (0x09) types, protocol-113.
 pub const TEXT_RAW: u8 = 0;
 pub const TEXT_CHAT: u8 = 1;
 pub const TEXT_TRANSLATION: u8 = 2;
@@ -257,18 +239,88 @@ pub const TEXT_POPUP: u8 = 3;
 pub const TEXT_TIP: u8 = 4;
 pub const TEXT_SYSTEM: u8 = 5;
 pub const TEXT_WHISPER: u8 = 6;
-pub const TEXT_ANNOUNCEMENT: u8 = 7;
+pub const TEXT_ANNOUNCEMENT: u8 = 7; // kept for compatibility; 113 reference defines 0..6
+
+pub fn text_raw(message: &str) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::TEXT);
+    w.u8(TEXT_RAW);
+    w.string(message);
+    w.into_vec()
+}
+pub fn text_chat(source: &str, message: &str) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::TEXT);
+    w.u8(TEXT_CHAT);
+    w.string(source);
+    w.string(message);
+    w.into_vec()
+}
+pub fn text_translation(message: &str, parameters: &[&str]) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::TEXT);
+    w.u8(TEXT_TRANSLATION);
+    w.string(message);
+    w.uvarint(parameters.len() as u32);
+    for p in parameters {
+        w.string(p);
+    }
+    w.into_vec()
+}
+pub fn text_popup(source: &str, message: &str) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::TEXT);
+    w.u8(TEXT_POPUP);
+    w.string(source);
+    w.string(message);
+    w.into_vec()
+}
 pub fn text_tip(message: &str) -> Vec<u8> {
     let mut w = Writer::with_id(ids::TEXT);
     w.u8(TEXT_TIP);
     w.string(message);
     w.into_vec()
 }
-pub fn text_popup(message: &str) -> Vec<u8> {
+pub fn text_system(message: &str) -> Vec<u8> {
     let mut w = Writer::with_id(ids::TEXT);
-    w.u8(TEXT_POPUP);
-    w.string("");
+    w.u8(TEXT_SYSTEM);
     w.string(message);
+    w.into_vec()
+}
+pub fn text_whisper(source: &str, message: &str) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::TEXT);
+    w.u8(TEXT_WHISPER);
+    w.string(source);
+    w.string(message);
+    w.into_vec()
+}
+pub fn text_announcement(source: &str, message: &str) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::TEXT);
+    w.u8(TEXT_ANNOUNCEMENT);
+    w.string(source);
+    w.string(message);
+    w.into_vec()
+}
+
+/// Generic TextPacket builder (protocol-113 layout).
+pub fn text_full(kind: u8, source: &str, message: &str, parameters: &[&str]) -> Vec<u8> {
+    let mut w = Writer::with_id(ids::TEXT);
+    w.u8(kind);
+    match kind {
+        TEXT_POPUP | TEXT_CHAT | TEXT_WHISPER | TEXT_ANNOUNCEMENT => {
+            w.string(source);
+            w.string(message);
+        }
+        TEXT_RAW | TEXT_TIP | TEXT_SYSTEM => {
+            w.string(message);
+        }
+        TEXT_TRANSLATION => {
+            w.string(message);
+            w.uvarint(parameters.len() as u32);
+            for p in parameters {
+                w.string(p);
+            }
+        }
+        _ => {
+            w.string(message);
+        }
+    }
     w.into_vec()
 }
 pub fn full_chunk_data(chunk_x: i32, chunk_z: i32, data: &[u8]) -> Vec<u8> {
@@ -962,15 +1014,15 @@ pub fn parse_text(payload: &[u8]) -> Result<TextInput> {
         TEXT_TRANSLATION => {
             let message = r.string()?;
             let n = r.uvarint()? as usize;
-            let mut p = Vec::new();
-            for _ in 0..n.min(32) {
-                p.push(r.string()?);
+            let mut parameters = Vec::with_capacity(n);
+            for _ in 0..n {
+                parameters.push(r.string()?);
             }
             Ok(TextInput {
                 kind: t,
                 source: String::new(),
                 message,
-                parameters: p,
+                parameters,
             })
         }
         _ => Ok(TextInput {
@@ -3111,6 +3163,45 @@ mod tests {
         assert_eq!(
             parse_simple_event(payload_id(&simple_event(7), ids::SIMPLE_EVENT)).unwrap(),
             7
+        );
+    }
+
+    #[test]
+    fn text_packet_roundtrip_all_types() {
+        let p = parse_text(payload_id(&text_raw("hello"), ids::TEXT)).unwrap();
+        assert_eq!((p.kind, p.message.as_str()), (TEXT_RAW, "hello"));
+        let p = parse_text(payload_id(&text_chat("src", "msg"), ids::TEXT)).unwrap();
+        assert_eq!(
+            (p.kind, p.source.as_str(), p.message.as_str()),
+            (TEXT_CHAT, "src", "msg")
+        );
+        let p = parse_text(payload_id(&text_translation("key", &["a", "b"]), ids::TEXT)).unwrap();
+        assert_eq!(p.kind, TEXT_TRANSLATION);
+        assert_eq!(p.message, "key");
+        assert_eq!(p.parameters, vec!["a".to_string(), "b".to_string()]);
+        let p = parse_text(payload_id(&text_popup("src", "pop"), ids::TEXT)).unwrap();
+        assert_eq!(
+            (p.kind, p.source.as_str(), p.message.as_str()),
+            (TEXT_POPUP, "src", "pop")
+        );
+        let p = parse_text(payload_id(&text_tip("tip"), ids::TEXT)).unwrap();
+        assert_eq!((p.kind, p.message.as_str()), (TEXT_TIP, "tip"));
+        let p = parse_text(payload_id(&text_system("sys"), ids::TEXT)).unwrap();
+        assert_eq!((p.kind, p.message.as_str()), (TEXT_SYSTEM, "sys"));
+        let p = parse_text(payload_id(&text_whisper("src", "wh"), ids::TEXT)).unwrap();
+        assert_eq!(
+            (p.kind, p.source.as_str(), p.message.as_str()),
+            (TEXT_WHISPER, "src", "wh")
+        );
+        let p = parse_text(payload_id(&text_announcement("srv", "ann"), ids::TEXT)).unwrap();
+        assert_eq!(
+            (p.kind, p.source.as_str(), p.message.as_str()),
+            (TEXT_ANNOUNCEMENT, "srv", "ann")
+        );
+        let p = parse_text(payload_id(&text_full(TEXT_CHAT, "s", "m", &[]), ids::TEXT)).unwrap();
+        assert_eq!(
+            (p.kind, p.source.as_str(), p.message.as_str()),
+            (TEXT_CHAT, "s", "m")
         );
     }
 

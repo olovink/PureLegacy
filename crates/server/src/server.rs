@@ -273,7 +273,7 @@ impl Server {
             self.broadcast(&[pkt], None);
         }
         for msg in popups {
-            let pkt = packets::text_popup(&msg);
+            let pkt = packets::text_popup("", &msg);
             self.broadcast(&[pkt], None);
         }
         for msg in chats {

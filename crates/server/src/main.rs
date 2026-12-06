@@ -28,6 +28,7 @@ async fn main() {
     if config.profile {
         profiler::set_enabled(true);
     }
+    protocol::batch::set_compression_level(config.compression_level);
 
     // Create console editor+printer before logging init so tracing can own the printer.
     let console = server::console::create();

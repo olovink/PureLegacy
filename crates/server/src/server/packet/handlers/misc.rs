@@ -294,31 +294,35 @@ impl Server {
         body: &[u8],
     ) -> Result<(), String> {
         let i = packets::parse_crafting_event(body).map_err(|e| e.to_string())?;
-        let (sync, has_all) = {
-            let Some(player) = self.players.get(&addr) else {
+        let (sync, crafted) = {
+            let Some(player) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
-            if !player.is_spawned() || player.dead {
+            if !player.is_spawned() || player.dead || i.window_id != 0 {
                 return Ok(());
             }
-            let mut needed: Vec<(i32, i16, u32)> = Vec::new();
-            for item in &i.input {
-                if item.is_air() {
-                    continue;
+            let recipe = Self::match_crafting_recipe(&i.input, &i.output);
+            let crafted = recipe.is_some_and(|(ingredients, result)| {
+                let enough = ingredients
+                    .iter()
+                    .all(|(id, damage, count)| player.count_items(*id, *damage) >= *count);
+                if !enough {
+                    return false;
                 }
-                let count = item.count.max(1) as u32;
-                if let Some(entry) = needed
-                    .iter_mut()
-                    .find(|(id, damage, _)| *id == item.id && *damage == item.damage)
-                {
-                    entry.2 = entry.2.saturating_add(count);
+                for &(id, damage, count) in &ingredients {
+                    player.take_items(id, damage, count);
+                }
+                if player.add_item(result.clone()) {
+                    true
                 } else {
-                    needed.push((item.id, item.damage, count));
+                    // The ingredient removal and result insertion form one
+                    // atomic operation from the client's point of view.
+                    for &(id, damage, count) in &ingredients {
+                        let _ = player.add_item(Item::new(id, damage, count as u8));
+                    }
+                    false
                 }
-            }
-            let has_all = needed
-                .iter()
-                .all(|(id, damage, count)| player.count_items(*id, *damage) >= *count);
+            });
             (
                 packets::container_set_content(
                     0,
@@ -326,7 +330,7 @@ impl Server {
                     &player.inventory,
                     &player.hotbar,
                 ),
-                has_all,
+                crafted,
             )
         };
         debug!(
@@ -336,11 +340,53 @@ impl Server {
             recipe_id = ?i.recipe_id,
             inputs = i.input.len(),
             outputs = i.output.len(),
-            has_all,
-            "crafting event rejected: no authoritative recipe table"
+            crafted,
+            "crafting event"
         );
         self.send_mcpe_one(addr, sync);
         Ok(())
+    }
+
+    fn match_crafting_recipe(
+        input: &[Item],
+        output: &[Item],
+    ) -> Option<(Vec<(i32, i16, u32)>, Item)> {
+        let candidates: &[(i32, i16, u32, i32, i16, u8)] = &[
+            (17, 0, 1, 5, 0, 4),
+            (5, 0, 2, 280, 0, 4),
+            (5, 0, 4, 58, 0, 1),
+        ];
+        let mut supplied = Vec::new();
+        for item in input {
+            if item.is_air() {
+                continue;
+            }
+            let entry = supplied
+                .iter_mut()
+                .find(|(id, damage, _)| *id == item.id && *damage == item.damage);
+            if let Some((_, _, count)) = entry {
+                *count += item.count.max(1) as u32;
+            } else {
+                supplied.push((item.id, item.damage, item.count.max(1) as u32));
+            }
+        }
+        for &(id, damage, needed, out_id, out_damage, out_count) in candidates {
+            if supplied != vec![(id, damage, needed)] {
+                continue;
+            }
+            if output.len() != 1
+                || output[0].id != out_id
+                || output[0].damage != out_damage
+                || output[0].count != out_count
+            {
+                continue;
+            }
+            return Some((
+                vec![(id, damage, needed)],
+                Item::new(out_id, out_damage, out_count),
+            ));
+        }
+        None
     }
 
     /// `PurchaseReceipt`: store purchases are not implemented. Validate and log
@@ -704,5 +750,3 @@ impl Server {
         Ok(())
     }
 }
-
-

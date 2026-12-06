@@ -304,28 +304,133 @@ pub fn set_player_game_type(gamemode: i32) -> Vec<u8> {
     w.varint(gamemode);
     w.into_vec()
 }
-pub fn update_attributes(entity_runtime_id: u64) -> Vec<u8> {
-    const ATTRS: [(&str, f32, f32, f32, f32); 8] = [
-        ("minecraft:absorption", 0.0, 3.4e38, 0.0, 0.0),
-        ("minecraft:player.saturation", 0.0, 20.0, 20.0, 20.0),
-        ("minecraft:player.exhaustion", 0.0, 5.0, 0.0, 0.0),
-        ("minecraft:knockback_resistance", 0.0, 1.0, 0.0, 0.0),
-        ("minecraft:player.hunger", 0.0, 20.0, 20.0, 20.0),
-        ("minecraft:player.level", 0.0, 24791.0, 0.0, 0.0),
-        ("minecraft:player.experience", 0.0, 1.0, 0.0, 0.0),
-        ("minecraft:health", 0.0, 20.0, 20.0, 20.0),
-    ];
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerAttribute<'a> {
+    pub name: &'a str,
+    pub min: f32,
+    pub max: f32,
+    pub value: f32,
+    pub default: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerAttributeOwned {
+    pub name: String,
+    pub min: f32,
+    pub max: f32,
+    pub value: f32,
+    pub default: f32,
+}
+
+pub const DEFAULT_PLAYER_ATTRIBUTES: [PlayerAttribute<'static>; 8] = [
+    PlayerAttribute {
+        name: "minecraft:absorption",
+        min: 0.0,
+        max: 3.4e38,
+        value: 0.0,
+        default: 0.0,
+    },
+    PlayerAttribute {
+        name: "minecraft:player.saturation",
+        min: 0.0,
+        max: 20.0,
+        value: 20.0,
+        default: 20.0,
+    },
+    PlayerAttribute {
+        name: "minecraft:player.exhaustion",
+        min: 0.0,
+        max: 5.0,
+        value: 0.0,
+        default: 0.0,
+    },
+    PlayerAttribute {
+        name: "minecraft:knockback_resistance",
+        min: 0.0,
+        max: 1.0,
+        value: 0.0,
+        default: 0.0,
+    },
+    PlayerAttribute {
+        name: "minecraft:player.hunger",
+        min: 0.0,
+        max: 20.0,
+        value: 20.0,
+        default: 20.0,
+    },
+    PlayerAttribute {
+        name: "minecraft:player.level",
+        min: 0.0,
+        max: 24791.0,
+        value: 0.0,
+        default: 0.0,
+    },
+    PlayerAttribute {
+        name: "minecraft:player.experience",
+        min: 0.0,
+        max: 1.0,
+        value: 0.0,
+        default: 0.0,
+    },
+    PlayerAttribute {
+        name: "minecraft:health",
+        min: 0.0,
+        max: 20.0,
+        value: 20.0,
+        default: 20.0,
+    },
+];
+
+/// `UpdateAttributesPacket` (0x1e), protocol-113 layout.
+/// Per-entry order: min, max, value, default, name.
+pub fn update_attributes_for(entity_runtime_id: u64, attrs: &[PlayerAttribute<'_>]) -> Vec<u8> {
     let mut w = Writer::with_id(ids::UPDATE_ATTRIBUTES);
     w.uvarlong(entity_runtime_id);
-    w.uvarint(ATTRS.len() as u32);
-    for (name, min, max, def, val) in ATTRS {
-        w.le_f32(min);
-        w.le_f32(max);
-        w.le_f32(val);
-        w.le_f32(def);
-        w.string(name);
+    w.uvarint(attrs.len() as u32);
+    for a in attrs {
+        w.le_f32(a.min);
+        w.le_f32(a.max);
+        w.le_f32(a.value);
+        w.le_f32(a.default);
+        w.string(a.name);
     }
     w.into_vec()
+}
+
+/// Convenience: default player attributes.
+pub fn update_attributes(entity_runtime_id: u64) -> Vec<u8> {
+    update_attributes_for(entity_runtime_id, &DEFAULT_PLAYER_ATTRIBUTES)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdateAttributesInput {
+    pub entity_runtime_id: u64,
+    pub entries: Vec<PlayerAttributeOwned>,
+}
+
+pub fn parse_update_attributes(payload: &[u8]) -> Result<UpdateAttributesInput> {
+    let mut r = Reader::new(payload);
+    let entity_runtime_id = r.uvarlong()?;
+    let count = r.uvarint()? as usize;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let min = r.le_f32()?;
+        let max = r.le_f32()?;
+        let value = r.le_f32()?;
+        let default = r.le_f32()?;
+        let name = r.string()?;
+        entries.push(PlayerAttributeOwned {
+            name,
+            min,
+            max,
+            value,
+            default,
+        });
+    }
+    Ok(UpdateAttributesInput {
+        entity_runtime_id,
+        entries,
+    })
 }
 pub fn container_set_content(
     window_id: u8,
@@ -2852,6 +2957,45 @@ mod tests {
             (ty, text.as_str(), fi, st, fo),
             (SET_TITLE_TYPE_TITLE, "Hi", 10, 20, 30)
         );
+    }
+
+    #[test]
+    fn update_attributes_roundtrip_full() {
+        let attrs = vec![
+            PlayerAttribute {
+                name: "minecraft:health",
+                min: 0.0,
+                max: 20.0,
+                value: 15.0,
+                default: 20.0,
+            },
+            PlayerAttribute {
+                name: "minecraft:player.hunger",
+                min: 0.0,
+                max: 20.0,
+                value: 18.0,
+                default: 20.0,
+            },
+        ];
+        let pkt = update_attributes_for(42, &attrs);
+        let parsed = parse_update_attributes(payload_id(&pkt, ids::UPDATE_ATTRIBUTES)).unwrap();
+        assert_eq!(parsed.entity_runtime_id, 42);
+        assert_eq!(parsed.entries.len(), 2);
+        assert_eq!(parsed.entries[0].name, "minecraft:health");
+        assert!((parsed.entries[0].value - 15.0).abs() < 0.001);
+        assert!((parsed.entries[0].default - 20.0).abs() < 0.001);
+        assert_eq!(parsed.entries[1].name, "minecraft:player.hunger");
+        assert!((parsed.entries[1].value - 18.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn update_attributes_default_roundtrip() {
+        let pkt = update_attributes(7);
+        let parsed = parse_update_attributes(payload_id(&pkt, ids::UPDATE_ATTRIBUTES)).unwrap();
+        assert_eq!(parsed.entity_runtime_id, 7);
+        assert_eq!(parsed.entries.len(), DEFAULT_PLAYER_ATTRIBUTES.len());
+        assert_eq!(parsed.entries[7].name, "minecraft:health");
+        assert!((parsed.entries[7].max - 20.0).abs() < 0.001);
     }
 
     #[test]

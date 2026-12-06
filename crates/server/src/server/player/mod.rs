@@ -7,6 +7,7 @@ pub mod gamemode;
 pub mod inventory;
 pub mod movement;
 pub mod permissions;
+pub mod session;
 pub mod persistence;
 
 pub use permissions::default_permissions;
@@ -209,18 +210,7 @@ impl Player {
 
 
     /// Reset connection-scoped state while keeping persisted player data.
-    pub fn begin_session(&mut self, entity_id: i64, runtime_id: u64) {
-        self.entity_id = entity_id;
-        self.runtime_id = runtime_id;
-        self.spawned = false;
-        self.completed_login = false;
-        self.outbox.clear();
-        self.outbox_bytes = 0;
-        self.outbox_pressure = 0;
-        self.chunk_queue.clear();
-        self.sent_chunks.clear();
-        self.reset_movement_state();
-    }
+
 
     // --- Chunk view (LiteCore-like) ---
 
@@ -264,29 +254,13 @@ impl Player {
 
     // --- Lifecycle ---
 
-    pub fn is_logged_in(&self) -> bool {
-        self.completed_login
-    }
 
-    pub fn is_spawned(&self) -> bool {
-        self.spawned
-    }
 
-    pub fn mark_logged_in(&mut self) -> bool {
-        if self.completed_login {
-            return false;
-        }
-        self.completed_login = true;
-        true
-    }
 
-    pub fn mark_spawned(&mut self) -> bool {
-        if self.spawned {
-            return false;
-        }
-        self.spawned = true;
-        true
-    }
+
+
+
+
 
     pub fn start_breaking(&mut self, tick: i64, position: (i32, i32, i32)) {
         self.last_break_tick = Some(tick);

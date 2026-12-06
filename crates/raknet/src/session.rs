@@ -3,8 +3,20 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+/// Multiplier used by the 64-bit integer hash.
+const HASH_MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
+/// Rotation applied to the hash state before mixing in new bits.
+const HASH_ROTATION: u32 = 5;
+
 #[derive(Default)]
 pub(crate) struct IntHasher(u64);
+
+impl IntHasher {
+    #[inline]
+    fn mix(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(HASH_ROTATION) ^ value).wrapping_mul(HASH_MULTIPLIER);
+    }
+}
 
 impl Hasher for IntHasher {
     #[inline]
@@ -14,20 +26,20 @@ impl Hasher for IntHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
         for &b in bytes {
-            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(0x517cc1b727220a95);
+            self.mix(b as u64);
         }
     }
     #[inline]
     fn write_u8(&mut self, i: u8) {
-        self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517cc1b727220a95);
+        self.mix(i as u64);
     }
     #[inline]
     fn write_u32(&mut self, i: u32) {
-        self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517cc1b727220a95);
+        self.mix(i as u64);
     }
     #[inline]
     fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517cc1b727220a95);
+        self.mix(i);
     }
 }
 
@@ -38,11 +50,16 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::ids::{
+    GAME_BATCH_PACKET_ID, ID_CONNECTED_PING, ID_CONNECTED_PONG, ID_CONNECTION_REQUEST,
+    ID_CONNECTION_REQUEST_ACCEPTED, ID_DISCONNECTION_NOTIFICATION, ID_NEW_INCOMING_CONNECTION,
+    MIN_GAME_PACKET_ID,
+};
 use crate::protocol::{
-    encode_frame_into, now_ms, parse_frame, write_address, Frame, Writer, DEFAULT_RTO_MS,
-    MAX_ACK_SET, MAX_FRAME_PAYLOAD, MAX_ORDERED_QUEUE, MAX_ORDER_CHANNELS, MAX_QUEUED_FRAMES,
-    MAX_RECOVERY, MAX_RELIABLE_SEEN, MAX_RTO_MS, MAX_SEEN_SEQS, MAX_SPLIT_COUNT, MAX_SPLIT_SIZE,
-    MIN_RTO_MS,
+    encode_frame_into, now_ms, parse_frame, write_address, Frame, Writer, ADDRESS_FAMILY_IPV4,
+    DATAGRAM_HEADER_LEN, DEFAULT_ORDER_CHANNEL, DEFAULT_RTO_MS, MAX_ACK_SET, MAX_FRAME_PAYLOAD,
+    MAX_MESSAGE_PAYLOAD, MAX_ORDERED_QUEUE, MAX_ORDER_CHANNELS, MAX_QUEUED_FRAMES, MAX_RECOVERY,
+    MAX_RELIABLE_SEEN, MAX_RTO_MS, MAX_SEEN_SEQS, MAX_SPLIT_COUNT, MAX_SPLIT_SIZE, MIN_RTO_MS,
 };
 
 const MAX_FRAME_POOL: usize = 64;
@@ -55,6 +72,42 @@ const RTO_SMOOTHING_ALPHA: f64 = 0.125;
 const RTO_SMOOTHING_BETA: f64 = 0.25;
 const RTT_VARIANCE_MULTIPLIER: f64 = 4.0;
 const BITS_PER_WINDOW_WORD: usize = u64::BITS as usize;
+
+/// Per-datagram overhead reserved when splitting a payload into frames.
+const FRAME_MTU_OVERHEAD: usize = 60;
+/// Smallest frame payload allowed regardless of the negotiated MTU.
+const MIN_FRAME_PAYLOAD: usize = 64;
+/// Initial RTT variance is half of the first sample.
+const INITIAL_RTT_VARIANCE_RATIO: f64 = 0.5;
+/// RTT samples above this value are treated as implausible and ignored.
+const MAX_RTT_SAMPLE_MS: f64 = 60_000.0;
+/// Number of payload bytes shown in debug previews.
+const PAYLOAD_PREVIEW_LEN: usize = 32;
+/// Capacity hint for a connection-accepted reply.
+const CONNECTION_REQUEST_ACCEPTED_CAPACITY: usize = 200;
+/// Length of an encoded i64 timestamp used by ping/pong payloads.
+const TIMESTAMP_LEN: usize = 8;
+/// Minimum length of a connection request payload.
+const CONNECTION_REQUEST_MIN_LEN: usize = 17;
+/// Offset of the ping timestamp inside a connection request.
+const CONNECTION_REQUEST_PING_TIME_OFFSET: usize = 9;
+/// Length of a connected-ping packet.
+const CONNECTED_PING_LEN: usize = 9;
+/// Offset of the timestamp inside a connected-ping packet.
+const CONNECTED_PING_TIME_OFFSET: usize = 1;
+/// Length of a connected-pong packet.
+const CONNECTED_PONG_LEN: usize = 17;
+/// Offset of the echoed ping timestamp inside a connected-pong packet.
+const CONNECTED_PONG_PING_TIME_OFFSET: usize = 1;
+/// Number of system addresses advertised in a connection-accepted reply.
+const SYSTEM_ADDRESS_COUNT: usize = 20;
+/// Index of the local system address in the address table.
+const SYSTEM_INDEX: usize = 0;
+/// Length of an encoded IPv4 address.
+const IPV4_LEN: usize = 4;
+const LOCALHOST_IPV4: [u8; IPV4_LEN] = [127, 0, 0, 1];
+const UNSPECIFIED_IPV4: [u8; IPV4_LEN] = [0, 0, 0, 0];
+
 use crate::reliability::{is_ordered, is_reliable, is_sequenced, RELIABILITY_UNRELIABLE};
 use crate::RakEvent;
 
@@ -130,18 +183,6 @@ impl RecoveryRing {
 
     pub fn remove(&mut self, seq: u32) -> Option<Recovery> {
         if self.count == 0 || !self.in_window(seq) {
-            // also check behind window
-            if self.count > 0 && self.base.wrapping_sub(seq) <= self.cap() {
-                return None;
-            }
-            if self.count == 0 {
-                return None;
-            }
-            if !self.in_window(seq) {
-                return None;
-            }
-        }
-        if !self.in_window(seq) {
             return None;
         }
         let idx = self.slot_idx(seq);
@@ -327,9 +368,6 @@ impl SeqWindow {
     }
 
     pub fn retain_from(&mut self, low: u32) {
-        if low.wrapping_sub(self.base) < self.size / 2 {
-            // only advance if meaningful
-        }
         let delta = low.wrapping_sub(self.base);
         if delta == 0 || delta >= self.size {
             return;
@@ -412,7 +450,7 @@ impl Session {
     pub fn update_rto(&mut self, sample_ms: f64) {
         if self.srtt_ms == 0.0 {
             self.srtt_ms = sample_ms;
-            self.rttvar_ms = sample_ms / 2.0;
+            self.rttvar_ms = sample_ms * INITIAL_RTT_VARIANCE_RATIO;
         } else {
             self.rttvar_ms = (1.0 - RTO_SMOOTHING_BETA) * self.rttvar_ms
                 + RTO_SMOOTHING_BETA * (self.srtt_ms - sample_ms).abs();
@@ -482,11 +520,14 @@ impl Session {
     /// (too large, or not enough frame capacity) — caller must retry later.
     /// Never partially queues a split message.
     pub fn queue(&mut self, payload: &[u8], reliability: u8) -> bool {
-        if payload.len() > MAX_FRAME_PAYLOAD * (MAX_SPLIT_SIZE as usize) {
+        if payload.len() > MAX_MESSAGE_PAYLOAD {
             self.dropped_frames += 1;
             return false;
         }
-        let max = self.mtu.saturating_sub(60).clamp(64, MAX_FRAME_PAYLOAD);
+        let max = self
+            .mtu
+            .saturating_sub(FRAME_MTU_OVERHEAD)
+            .clamp(MIN_FRAME_PAYLOAD, MAX_FRAME_PAYLOAD);
         let frame_count = if payload.len() > max {
             payload.len().div_ceil(max)
         } else {
@@ -503,8 +544,8 @@ impl Session {
         }
 
         let order_index = if is_ordered(reliability) {
-            let i = self.send_order[0];
-            self.send_order[0] = i.wrapping_add(1);
+            let i = self.send_order[DEFAULT_ORDER_CHANNEL as usize];
+            self.send_order[DEFAULT_ORDER_CHANNEL as usize] = i.wrapping_add(1);
             Some(i)
         } else {
             None
@@ -606,12 +647,12 @@ impl Session {
             frame.payload
         };
 
-        if payload.len() > MAX_FRAME_PAYLOAD * (MAX_SPLIT_SIZE as usize) {
+        if payload.len() > MAX_MESSAGE_PAYLOAD {
             return;
         }
 
-        if payload.first() == Some(&0xFE) {
-            let preview_len = payload.len().min(32);
+        if payload.first() == Some(&GAME_BATCH_PACKET_ID) {
+            let preview_len = payload.len().min(PAYLOAD_PREVIEW_LEN);
             let mut hex = String::with_capacity(preview_len * 2);
             for b in &payload[..preview_len] {
                 use std::fmt::Write as _;
@@ -676,78 +717,95 @@ impl Session {
         let id = payload[0];
         if !self.connected {
             match id {
-                0x09 => self.handle_connection_request(payload),
-                0x13 => {
+                ID_CONNECTION_REQUEST => self.handle_connection_request(payload),
+                ID_NEW_INCOMING_CONNECTION => {
                     self.connected = true;
                     self.send_connected_ping();
                     events.push(RakEvent::Connected(self.addr));
                 }
-                0x15 => events.push(RakEvent::Disconnected(self.addr)),
-                0x00 => self.handle_connected_ping(payload),
+                ID_DISCONNECTION_NOTIFICATION => events.push(RakEvent::Disconnected(self.addr)),
+                ID_CONNECTED_PING => self.handle_connected_ping(payload),
                 _ => {}
             }
             return;
         }
         match id {
-            0x00 => self.handle_connected_ping(payload),
-            0x03 => self.handle_connected_pong(payload),
-            0x15 => events.push(RakEvent::Disconnected(self.addr)),
-            _ if id >= 0x80 => events.push(RakEvent::Packet(self.addr, payload.to_vec())),
+            ID_CONNECTED_PING => self.handle_connected_ping(payload),
+            ID_CONNECTED_PONG => self.handle_connected_pong(payload),
+            ID_DISCONNECTION_NOTIFICATION => events.push(RakEvent::Disconnected(self.addr)),
+            _ if id >= MIN_GAME_PACKET_ID => {
+                events.push(RakEvent::Packet(self.addr, payload.to_vec()))
+            }
             _ => {}
         }
     }
 
     fn handle_connection_request(&mut self, payload: &[u8]) {
-        if payload.len() < 17 {
+        if payload.len() < CONNECTION_REQUEST_MIN_LEN {
             return;
         }
-        let ping_time = i64::from_be_bytes(payload[9..17].try_into().unwrap_or([0; 8]));
-        let mut w = Writer::with_capacity(200);
-        w.u8(0x10);
+        let ping_time = i64::from_be_bytes(
+            payload[CONNECTION_REQUEST_PING_TIME_OFFSET
+                ..CONNECTION_REQUEST_PING_TIME_OFFSET + TIMESTAMP_LEN]
+                .try_into()
+                .unwrap_or([0; 8]),
+        );
+        let mut w = Writer::with_capacity(CONNECTION_REQUEST_ACCEPTED_CAPACITY);
+        w.u8(ID_CONNECTION_REQUEST_ACCEPTED);
         write_address(&mut w, self.addr);
         w.u16_be(0);
-        for i in 0..20 {
-            if i == 0 {
-                w.u8(4).bytes(&[127, 0, 0, 1]).u16_be(0);
+        for i in 0..SYSTEM_ADDRESS_COUNT {
+            let ip = if i == SYSTEM_INDEX {
+                LOCALHOST_IPV4
             } else {
-                w.u8(4).bytes(&[0, 0, 0, 0]).u16_be(0);
-            }
+                UNSPECIFIED_IPV4
+            };
+            w.u8(ADDRESS_FAMILY_IPV4).bytes(&ip).u16_be(0);
         }
         w.i64_be(ping_time).i64_be(now_ms());
         self.queue(&w.into_vec(), RELIABILITY_UNRELIABLE);
     }
 
     pub(crate) fn send_connected_ping(&mut self) {
-        let mut w = Writer::with_capacity(9);
-        w.u8(0x00).i64_be(now_ms());
+        let mut w = Writer::with_capacity(CONNECTED_PING_LEN);
+        w.u8(ID_CONNECTED_PING).i64_be(now_ms());
         self.queue(&w.into_vec(), RELIABILITY_UNRELIABLE);
         self.last_ping = Instant::now();
     }
 
     fn handle_connected_ping(&mut self, payload: &[u8]) {
-        if payload.len() < 9 {
+        if payload.len() < CONNECTED_PING_LEN {
             return;
         }
-        let ping = i64::from_be_bytes(payload[1..9].try_into().unwrap_or([0; 8]));
-        let mut w = Writer::with_capacity(17);
-        w.u8(0x03).i64_be(ping).i64_be(now_ms());
+        let ping = i64::from_be_bytes(
+            payload[CONNECTED_PING_TIME_OFFSET..CONNECTED_PING_TIME_OFFSET + TIMESTAMP_LEN]
+                .try_into()
+                .unwrap_or([0; 8]),
+        );
+        let mut w = Writer::with_capacity(CONNECTED_PONG_LEN);
+        w.u8(ID_CONNECTED_PONG).i64_be(ping).i64_be(now_ms());
         self.queue(&w.into_vec(), RELIABILITY_UNRELIABLE);
     }
 
     fn handle_connected_pong(&mut self, payload: &[u8]) {
-        if payload.len() < 17 {
+        if payload.len() < CONNECTED_PONG_LEN {
             return;
         }
-        let ping_time = i64::from_be_bytes(payload[1..9].try_into().unwrap_or([0; 8]));
+        let ping_time = i64::from_be_bytes(
+            payload
+                [CONNECTED_PONG_PING_TIME_OFFSET..CONNECTED_PONG_PING_TIME_OFFSET + TIMESTAMP_LEN]
+                .try_into()
+                .unwrap_or([0; 8]),
+        );
         let now = now_ms();
         let rtt = (now - ping_time).max(0) as f64;
-        if rtt > 0.0 && rtt < 60_000.0 {
+        if rtt > 0.0 && rtt < MAX_RTT_SAMPLE_MS {
             self.update_rto(rtt);
         }
     }
 
     pub fn handle_datagram_frames(&mut self, data: &[u8], events: &mut Vec<RakEvent>) {
-        let mut pos = 4;
+        let mut pos = DATAGRAM_HEADER_LEN;
         while pos < data.len() {
             match parse_frame(data, &mut pos) {
                 Some(f) => self.handle_frame(f, events),

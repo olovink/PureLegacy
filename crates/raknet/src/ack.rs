@@ -1,9 +1,21 @@
 //! RakNet ACK/NACK record encoding/decoding (RakLib 0.12 format).
 
-use crate::protocol::{read_u24, Writer};
+use crate::protocol::{read_u24, Writer, U16_LEN, U24_LEN, U8_LEN};
 
 pub const MAX_ACK_RECORDS: usize = 256;
 pub const MAX_ACK_SEQS_PER_PACKET: u32 = 4096;
+
+/// Record kind for a single sequence number.
+const ACK_RECORD_SINGLE: u8 = 1;
+/// Record kind for an inclusive sequence range.
+const ACK_RECORD_RANGE: u8 = 0;
+
+/// Payload size of a single-sequence record: u24.
+const ACK_RECORD_SINGLE_BODY_LEN: usize = U24_LEN;
+/// Payload size of a range record: start u24 + end u24.
+const ACK_RECORD_RANGE_BODY_LEN: usize = U24_LEN + U24_LEN;
+/// Largest possible record including its kind byte, used for capacity hints.
+const ACK_RECORD_MAX_LEN: usize = U8_LEN + ACK_RECORD_RANGE_BODY_LEN;
 
 pub struct AckRanges {
     pub ranges: Vec<(u32, u32)>,
@@ -106,44 +118,52 @@ pub fn write_ack_records(w: &mut Writer, set: &AckSet) {
     w.u16_be(count as u16);
     for &(start, end) in records.iter().take(count) {
         if start == end {
-            w.u8(1).u24_le(start);
+            w.u8(ACK_RECORD_SINGLE).u24_le(start);
         } else {
-            w.u8(0).u24_le(start).u24_le(end);
+            w.u8(ACK_RECORD_RANGE).u24_le(start).u24_le(end);
         }
     }
 }
 
+/// Encodes a complete ACK/NACK datagram (identifier + record set).
+pub fn encode_ack_packet(packet_id: u8, set: &AckSet) -> Vec<u8> {
+    let mut w = Writer::with_capacity(U8_LEN + U16_LEN + set.ranges().len() * ACK_RECORD_MAX_LEN);
+    w.u8(packet_id);
+    write_ack_records(&mut w, set);
+    w.into_vec()
+}
+
 pub fn parse_ack_records(data: &[u8]) -> Option<AckRanges> {
-    if data.len() < 2 {
+    if data.len() < U16_LEN {
         return None;
     }
-    let count = u16::from_be_bytes([data[0], data[1]]) as usize;
+    let count = u16::from_be_bytes(data[..U16_LEN].try_into().ok()?) as usize;
     if count > MAX_ACK_RECORDS {
         return None;
     }
-    let mut pos = 2;
+    let mut pos = U16_LEN;
     let mut ranges = Vec::with_capacity(count.min(MAX_ACK_RECORDS));
     let mut total: u32 = 0;
     for _ in 0..count {
-        if pos + 1 > data.len() {
+        if pos + U8_LEN > data.len() {
             return None;
         }
         let kind = data[pos];
-        pos += 1;
-        let (start, end) = if kind == 1 {
-            if pos + 3 > data.len() {
+        pos += U8_LEN;
+        let (start, end) = if kind == ACK_RECORD_SINGLE {
+            if pos + ACK_RECORD_SINGLE_BODY_LEN > data.len() {
                 return None;
             }
             let seq = read_u24(data, pos);
-            pos += 3;
+            pos += ACK_RECORD_SINGLE_BODY_LEN;
             (seq, seq)
         } else {
-            if pos + 6 > data.len() {
+            if pos + ACK_RECORD_RANGE_BODY_LEN > data.len() {
                 return None;
             }
             let start = read_u24(data, pos);
-            let end = read_u24(data, pos + 3);
-            pos += 6;
+            let end = read_u24(data, pos + U24_LEN);
+            pos += ACK_RECORD_RANGE_BODY_LEN;
             if end < start {
                 return None;
             }

@@ -1,6 +1,7 @@
 //! Minimal RakNet (protocol 6 / RakLib 0.12.x) for MCBE 1.1.5.
 
 mod ack;
+pub mod ids;
 pub mod protocol;
 pub mod reliability;
 pub mod session;
@@ -11,13 +12,64 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ack::{parse_ack_records, write_ack_records};
-use protocol::{write_address, Writer, MAGIC, RAKNET_PROTOCOL};
+use ack::{encode_ack_packet, parse_ack_records};
+use ids::{
+    ID_DISCONNECTION_NOTIFICATION, ID_INCOMPATIBLE_PROTOCOL_VERSION, ID_OPEN_CONNECTION_REPLY_1,
+    ID_OPEN_CONNECTION_REPLY_2, ID_OPEN_CONNECTION_REQUEST_1, ID_OPEN_CONNECTION_REQUEST_2,
+    ID_UNCONNECTED_PING, ID_UNCONNECTED_PING_OPEN_CONNECTIONS, ID_UNCONNECTED_PONG,
+};
+use protocol::{
+    write_address, write_u24_le, Writer, ACK_DATAGRAM_ID, DATAGRAM_FLAG_ACK, DATAGRAM_FLAG_NACK,
+    DATAGRAM_FLAG_VALID, DATAGRAM_HEADER_LEN, MAGIC, MAGIC_LEN, NACK_DATAGRAM_ID, RAKNET_PROTOCOL,
+};
 pub use reliability::{RELIABILITY_RELIABLE, RELIABILITY_RELIABLE_ORDERED, RELIABILITY_UNRELIABLE};
 use session::{Recovery, Session};
 pub use stats::{RakGlobalStats, RakSessionStats};
 
 const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often a connected peer is pinged to keep the session alive.
+const CONNECTED_PING_INTERVAL: Duration = Duration::from_secs(5);
+/// Maximum number of retransmissions before a packet is abandoned.
+const MAX_RESEND_ATTEMPTS: u8 = 8;
+/// Maximum datagrams emitted for one session during a single flush.
+const MAX_DATAGRAMS_PER_FLUSH: usize = 24;
+/// Maximum retransmissions emitted for one session during a single flush.
+const MAX_RESENDS_PER_FLUSH: usize = 16;
+/// Number of bytes shown in raw datagram debug previews.
+const PREVIEW_LEN: usize = 64;
+/// Smallest MTU accepted from a peer during the handshake.
+const MIN_NETWORK_MTU: usize = 576;
+/// Largest MTU accepted from a peer during the handshake.
+const MAX_NETWORK_MTU: usize = 1492;
+/// Lowest RakNet protocol version accepted during the handshake.
+const MIN_SUPPORTED_PROTOCOL: u8 = 6;
+/// Highest RakNet protocol version accepted during the handshake.
+const MAX_SUPPORTED_PROTOCOL: u8 = 10;
+
+// --- Offline (unconnected) packet layout ---
+
+/// Unconnected ping: id + timestamp + magic.
+const UNCONNECTED_PING_MIN_LEN: usize = 33;
+const UNCONNECTED_PING_TIME_OFFSET: usize = 1;
+const UNCONNECTED_PING_MAGIC_OFFSET: usize = 9;
+const UNCONNECTED_PING_MAGIC_END: usize = UNCONNECTED_PING_MAGIC_OFFSET + MAGIC_LEN;
+
+/// Open connection request 1: id + magic + protocol version.
+const OPEN_REQUEST_1_MIN_LEN: usize = 18;
+const OPEN_REQUEST_1_MAGIC_OFFSET: usize = 1;
+const OPEN_REQUEST_1_MAGIC_END: usize = OPEN_REQUEST_1_MAGIC_OFFSET + MAGIC_LEN;
+const OPEN_REQUEST_1_PROTOCOL_OFFSET: usize = 17;
+
+/// Open connection request 2: id + magic + address + mtu.
+const OPEN_REQUEST_2_MIN_LEN: usize = 34;
+const OPEN_REQUEST_2_MAGIC_OFFSET: usize = 1;
+const OPEN_REQUEST_2_MAGIC_END: usize = OPEN_REQUEST_2_MAGIC_OFFSET + MAGIC_LEN;
+const OPEN_REQUEST_2_MTU_OFFSET: usize = 24;
+
+const UNCONNECTED_PONG_CAPACITY: usize = 64;
+const INCOMPATIBLE_PROTOCOL_CAPACITY: usize = 26;
+const OPEN_REPLY_1_CAPACITY: usize = 28;
+const OPEN_REPLY_2_CAPACITY: usize = 34;
 
 #[derive(Debug)]
 pub enum RakEvent {
@@ -72,7 +124,10 @@ impl RakNet {
     pub fn disconnect(&mut self, addr: &SocketAddr) {
         if let Some(s) = self.sessions.get_mut(addr) {
             let before = s.dropped_frames;
-            s.queue(&[0x15], RELIABILITY_RELIABLE_ORDERED);
+            s.queue(
+                &[ID_DISCONNECTION_NOTIFICATION],
+                RELIABILITY_RELIABLE_ORDERED,
+            );
             self.global.dropped_frames += s.dropped_frames.saturating_sub(before);
         }
         self.flush();
@@ -125,7 +180,7 @@ impl RakNet {
         self.global.packets_in += 1;
         self.global.bytes_in += data.len() as u64;
 
-        if data[0] & 0x80 == 0 {
+        if data[0] & DATAGRAM_FLAG_VALID == 0 {
             if !self.sessions.contains_key(&addr) {
                 self.global.offline_packets_in += 1;
                 self.global.offline_bytes_in += data.len() as u64;
@@ -134,20 +189,20 @@ impl RakNet {
             return;
         }
         let flags = data[0];
-        if flags & 0x40 != 0 {
+        if flags & DATAGRAM_FLAG_ACK != 0 {
             self.handle_ack(data, addr, true);
             return;
         }
-        if flags & 0x20 != 0 {
+        if flags & DATAGRAM_FLAG_NACK != 0 {
             self.handle_ack(data, addr, false);
             return;
         }
-        if data.len() < 4 {
+        if data.len() < DATAGRAM_HEADER_LEN {
             self.global.malformed_packets += 1;
             return;
         }
         {
-            let preview_len = data.len().min(64);
+            let preview_len = data.len().min(PREVIEW_LEN);
             let mut hex = String::with_capacity(preview_len * 2);
             for b in &data[..preview_len] {
                 use std::fmt::Write as _;
@@ -181,30 +236,7 @@ impl RakNet {
         let before_drops = session.dropped_frames;
         session.handle_datagram_frames(data, events);
         global.dropped_frames += session.dropped_frames.saturating_sub(before_drops);
-        if !session.acks.is_empty() {
-            let mut w = Writer::with_capacity(16 + session.acks.len() * 4);
-            w.u8(0xc0);
-            write_ack_records(&mut w, &session.acks);
-            let d = w.into_vec();
-            session.bytes_out += d.len() as u64;
-            session.packets_out += 1;
-            global.bytes_out += d.len() as u64;
-            global.packets_out += 1;
-            out.push((addr, Arc::<[u8]>::from(d)));
-            session.acks.clear();
-        }
-        if !session.nacks.is_empty() {
-            let mut w = Writer::with_capacity(16 + session.nacks.len() * 4);
-            w.u8(0xa0);
-            write_ack_records(&mut w, &session.nacks);
-            let d = w.into_vec();
-            session.bytes_out += d.len() as u64;
-            session.packets_out += 1;
-            global.bytes_out += d.len() as u64;
-            global.packets_out += 1;
-            out.push((addr, Arc::<[u8]>::from(d)));
-            session.nacks.clear();
-        }
+        drain_ack_datagrams(session, global, out, addr);
     }
 
     fn handle_ack(&mut self, data: &[u8], addr: SocketAddr, is_ack: bool) {
@@ -232,20 +264,17 @@ impl RakNet {
                     if let Some(rec) = session.recovery.remove(seq) {
                         if rec.attempts == 0 {
                             let sample = now.saturating_duration_since(rec.sent).as_millis() as f64;
-                            session.update_rto(sample.max(1.0));
+                            session.update_rto(sample.max(protocol::MIN_RTO_SAMPLE_MS));
                         }
                     }
                 } else if let Some(rec) = session.recovery.get_mut(seq) {
-                    if rec.attempts < 8 {
+                    if rec.attempts < MAX_RESEND_ATTEMPTS {
                         rec.attempts += 1;
                         rec.sent = now;
                         let resend = Arc::clone(&rec.data);
                         let len = resend.len() as u64;
-                        session.bytes_out += len;
-                        session.packets_out += 1;
+                        record_outbound(session, global, len);
                         session.retransmits += 1;
-                        global.bytes_out += len;
-                        global.packets_out += 1;
                         out.push((addr, resend));
                     }
                 }
@@ -274,14 +303,20 @@ impl RakNet {
 
     fn handle_offline(&mut self, data: &[u8], addr: SocketAddr) {
         match data[0] {
-            0x01 | 0x02 => {
-                if data.len() < 33 || data[9..25] != MAGIC[..] {
+            ID_UNCONNECTED_PING | ID_UNCONNECTED_PING_OPEN_CONNECTIONS => {
+                if data.len() < UNCONNECTED_PING_MIN_LEN
+                    || data[UNCONNECTED_PING_MAGIC_OFFSET..UNCONNECTED_PING_MAGIC_END] != MAGIC[..]
+                {
                     self.global.malformed_packets += 1;
                     return;
                 }
-                let time = i64::from_be_bytes(data[1..9].try_into().unwrap_or([0; 8]));
-                let mut w = Writer::with_capacity(64 + self.motd.len());
-                w.u8(0x1c)
+                let time = i64::from_be_bytes(
+                    data[UNCONNECTED_PING_TIME_OFFSET..UNCONNECTED_PING_MAGIC_OFFSET]
+                        .try_into()
+                        .unwrap_or([0; 8]),
+                );
+                let mut w = Writer::with_capacity(UNCONNECTED_PONG_CAPACITY + self.motd.len());
+                w.u8(ID_UNCONNECTED_PONG)
                     .i64_be(time)
                     .i64_be(self.server_guid)
                     .bytes(&MAGIC);
@@ -290,37 +325,44 @@ impl RakNet {
                 w.u16_be(l as u16).bytes(&b[..l]);
                 self.push_out(addr, w.into_vec());
             }
-            0x05 => {
-                if data.len() < 18 || data[1..17] != MAGIC[..] {
+            ID_OPEN_CONNECTION_REQUEST_1 => {
+                if data.len() < OPEN_REQUEST_1_MIN_LEN
+                    || data[OPEN_REQUEST_1_MAGIC_OFFSET..OPEN_REQUEST_1_MAGIC_END] != MAGIC[..]
+                {
                     self.global.malformed_packets += 1;
                     return;
                 }
-                let proto = data[17];
-                if !(6..=10).contains(&proto) {
-                    let mut w = Writer::with_capacity(26);
-                    w.u8(0x19)
+                let proto = data[OPEN_REQUEST_1_PROTOCOL_OFFSET];
+                if !(MIN_SUPPORTED_PROTOCOL..=MAX_SUPPORTED_PROTOCOL).contains(&proto) {
+                    let mut w = Writer::with_capacity(INCOMPATIBLE_PROTOCOL_CAPACITY);
+                    w.u8(ID_INCOMPATIBLE_PROTOCOL_VERSION)
                         .u8(RAKNET_PROTOCOL)
                         .bytes(&MAGIC)
                         .i64_be(self.server_guid);
                     self.push_out(addr, w.into_vec());
                     return;
                 }
-                let mtu = data.len().clamp(576, 1492) as u16;
-                let mut w = Writer::with_capacity(28);
-                w.u8(0x06)
+                let mtu = data.len().clamp(MIN_NETWORK_MTU, MAX_NETWORK_MTU) as u16;
+                let mut w = Writer::with_capacity(OPEN_REPLY_1_CAPACITY);
+                w.u8(ID_OPEN_CONNECTION_REPLY_1)
                     .bytes(&MAGIC)
                     .i64_be(self.server_guid)
                     .u8(0)
                     .u16_be(mtu);
                 self.push_out(addr, w.into_vec());
             }
-            0x07 => {
-                if data.len() < 34 || data[1..17] != MAGIC[..] {
+            ID_OPEN_CONNECTION_REQUEST_2 => {
+                if data.len() < OPEN_REQUEST_2_MIN_LEN
+                    || data[OPEN_REQUEST_2_MAGIC_OFFSET..OPEN_REQUEST_2_MAGIC_END] != MAGIC[..]
+                {
                     self.global.malformed_packets += 1;
                     return;
                 }
-                let mtu = u16::from_be_bytes([data[24], data[25]]) as usize;
-                let mtu = mtu.clamp(576, 1492);
+                let mtu = u16::from_be_bytes([
+                    data[OPEN_REQUEST_2_MTU_OFFSET],
+                    data[OPEN_REQUEST_2_MTU_OFFSET + 1],
+                ]) as usize;
+                let mtu = mtu.clamp(MIN_NETWORK_MTU, MAX_NETWORK_MTU);
                 self.sessions
                     .entry(addr)
                     .and_modify(|s| {
@@ -329,8 +371,10 @@ impl RakNet {
                     })
                     .or_insert_with(|| Session::new(addr, mtu));
                 self.global.sessions = self.sessions.len();
-                let mut w = Writer::with_capacity(34);
-                w.u8(0x08).bytes(&MAGIC).i64_be(self.server_guid);
+                let mut w = Writer::with_capacity(OPEN_REPLY_2_CAPACITY);
+                w.u8(ID_OPEN_CONNECTION_REPLY_2)
+                    .bytes(&MAGIC)
+                    .i64_be(self.server_guid);
                 write_address(&mut w, addr);
                 w.u16_be(mtu as u16).u8(0);
                 self.push_out(addr, w.into_vec());
@@ -348,44 +392,18 @@ impl RakNet {
             ..
         } = self;
         for (addr, session) in sessions.iter_mut() {
-            if !session.acks.is_empty() {
-                let mut w = Writer::with_capacity(16 + session.acks.len() * 4);
-                w.u8(0xc0);
-                write_ack_records(&mut w, &session.acks);
-                let d = w.into_vec();
-                session.bytes_out += d.len() as u64;
-                session.packets_out += 1;
-                global.bytes_out += d.len() as u64;
-                global.packets_out += 1;
-                out.push((*addr, Arc::<[u8]>::from(d)));
-                session.acks.clear();
-            }
-            if !session.nacks.is_empty() {
-                let mut w = Writer::with_capacity(16 + session.nacks.len() * 4);
-                w.u8(0xa0);
-                write_ack_records(&mut w, &session.nacks);
-                let d = w.into_vec();
-                session.bytes_out += d.len() as u64;
-                session.packets_out += 1;
-                global.bytes_out += d.len() as u64;
-                global.packets_out += 1;
-                out.push((*addr, Arc::<[u8]>::from(d)));
-                session.nacks.clear();
-            }
+            drain_ack_datagrams(session, global, out, *addr);
             if !session.frames.is_empty() {
-                const MAX_DGRAMS_PER_FLUSH: usize = 24;
                 let mut frames = std::mem::take(&mut session.frames);
                 let mut index = 0;
                 let mut sent_dgrams = 0usize;
-                while index < frames.len() && sent_dgrams < MAX_DGRAMS_PER_FLUSH {
+                while index < frames.len() && sent_dgrams < MAX_DATAGRAMS_PER_FLUSH {
                     let seq = session.send_seq;
                     session.send_seq = session.send_seq.wrapping_add(1);
                     let dg = &mut session.dg_scratch;
                     dg.clear();
-                    dg.push(0x80);
-                    dg.push(seq as u8);
-                    dg.push((seq >> 8) as u8);
-                    dg.push((seq >> 16) as u8);
+                    dg.push(DATAGRAM_FLAG_VALID);
+                    write_u24_le(dg, seq);
                     while index < frames.len() && dg.len() + frames[index].len() <= session.mtu {
                         dg.extend_from_slice(&frames[index]);
                         index += 1;
@@ -400,10 +418,7 @@ impl RakNet {
                             attempts: 0,
                         },
                     );
-                    session.bytes_out += len;
-                    session.packets_out += 1;
-                    global.bytes_out += len;
-                    global.packets_out += 1;
+                    record_outbound(session, global, len);
                     out.push((*addr, data));
                     sent_dgrams += 1;
                 }
@@ -422,25 +437,26 @@ impl RakNet {
                 }
             }
             let mut resent = 0usize;
-            const MAX_RESENDS_PER_FLUSH: usize = 16;
+            let mut resent_bytes = 0u64;
             for rec in session.recovery.iter_mut() {
                 if resent >= MAX_RESENDS_PER_FLUSH {
                     break;
                 }
-                if rec.attempts < 8 && now.duration_since(rec.sent) > session.rto {
+                if rec.attempts < MAX_RESEND_ATTEMPTS && now.duration_since(rec.sent) > session.rto
+                {
                     rec.attempts += 1;
                     rec.sent = now;
                     let resend = Arc::clone(&rec.data);
-                    let len = resend.len() as u64;
-                    session.bytes_out += len;
-                    session.packets_out += 1;
-                    session.retransmits += 1;
-                    global.bytes_out += len;
-                    global.packets_out += 1;
+                    resent_bytes += resend.len() as u64;
                     out.push((*addr, resend));
                     resent += 1;
                 }
             }
+            session.bytes_out += resent_bytes;
+            session.packets_out += resent as u64;
+            session.retransmits += resent as u64;
+            global.bytes_out += resent_bytes;
+            global.packets_out += resent as u64;
             session
                 .recovery
                 .retain(|r| now.duration_since(r.sent) < SESSION_TIMEOUT);
@@ -467,7 +483,7 @@ impl RakNet {
         for s in self.sessions.values_mut() {
             s.splits
                 .retain(|(_, sp)| now.duration_since(sp.created) < SESSION_TIMEOUT);
-            if s.connected && now.duration_since(s.last_ping) >= Duration::from_secs(5) {
+            if s.connected && now.duration_since(s.last_ping) >= CONNECTED_PING_INTERVAL {
                 s.send_connected_ping();
             }
         }
@@ -479,6 +495,43 @@ impl RakNet {
 #[inline]
 fn read_u24(data: &[u8], pos: usize) -> u32 {
     protocol::read_u24(data, pos)
+}
+
+/// Flushes any pending ACK/NACK sets for a session into datagrams and updates
+/// both session and global counters.
+fn drain_ack_datagrams(
+    session: &mut Session,
+    global: &mut RakGlobalStats,
+    out: &mut Vec<(SocketAddr, Arc<[u8]>)>,
+    addr: SocketAddr,
+) {
+    for (packet_id, is_ack) in [(ACK_DATAGRAM_ID, true), (NACK_DATAGRAM_ID, false)] {
+        let set = if is_ack {
+            &session.acks
+        } else {
+            &session.nacks
+        };
+        if set.is_empty() {
+            continue;
+        }
+        let data = encode_ack_packet(packet_id, set);
+        let len = data.len() as u64;
+        record_outbound(session, global, len);
+        out.push((addr, Arc::<[u8]>::from(data)));
+        if is_ack {
+            session.acks.clear();
+        } else {
+            session.nacks.clear();
+        }
+    }
+}
+
+/// Accounts for one outbound packet on both the session and global counters.
+fn record_outbound(session: &mut Session, global: &mut RakGlobalStats, bytes: u64) {
+    session.bytes_out += bytes;
+    session.packets_out += 1;
+    global.bytes_out += bytes;
+    global.packets_out += 1;
 }
 
 #[cfg(test)]

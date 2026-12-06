@@ -3,8 +3,22 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use criterion::{black_box, criterion_group, criterion_main, BatchSize, Criterion};
-use raknet::protocol::{encode_frame_into, parse_frame, MAGIC, RAKNET_PROTOCOL};
+use raknet::ids::{
+    GAME_BATCH_PACKET_ID, ID_CONNECTION_REQUEST, ID_NEW_INCOMING_CONNECTION,
+    ID_OPEN_CONNECTION_REQUEST_1, ID_OPEN_CONNECTION_REQUEST_2,
+};
+use raknet::protocol::{
+    encode_frame_into, parse_frame, write_u24_le, ADDRESS_FAMILY_IPV4, DATAGRAM_FLAG_VALID,
+    DATAGRAM_HEADER_LEN, MAGIC, RAKNET_PROTOCOL,
+};
 use raknet::{RakNet, RELIABILITY_RELIABLE_ORDERED};
+
+/// Port the benchmark client binds to.
+const BENCH_PORT: u16 = 19132;
+/// MTU advertised by the benchmark client.
+const BENCH_MTU: u16 = 1400;
+/// Extra padding used to size the opening request datagram.
+const HANDSHAKE_PADDING: usize = 400;
 
 struct CountingAlloc;
 static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -47,58 +61,61 @@ fn make_frame_payload(id: u8, size: usize) -> Vec<u8> {
     v
 }
 
-fn make_connected_datagram(payload: &[u8]) -> Vec<u8> {
-    // Build a single reliable ordered frame in a datagram (seq=0)
+fn make_connected_datagram(seq: u32, payload: &[u8]) -> Vec<u8> {
+    // Build a single reliable ordered frame in a datagram.
     let mut frame = Vec::new();
-    encode_frame_into(&mut frame, 3, Some(0), None, Some(0), None, payload);
-    let mut d = Vec::with_capacity(4 + frame.len());
-    d.push(0x80);
-    d.extend_from_slice(&0u32.to_le_bytes()[0..3]); // seq 0, u24 LE
+    encode_frame_into(
+        &mut frame,
+        RELIABILITY_RELIABLE_ORDERED,
+        Some(0),
+        None,
+        Some(0),
+        None,
+        payload,
+    );
+    let mut d = Vec::with_capacity(DATAGRAM_HEADER_LEN + frame.len());
+    d.push(DATAGRAM_FLAG_VALID);
+    write_u24_le(&mut d, seq);
     d.extend_from_slice(&frame);
     d
 }
 
 fn setup_connected_raknet() -> (RakNet, SocketAddr) {
     let mut rak = RakNet::new(1234, "bench".to_string());
-    let addr: SocketAddr = "127.0.0.1:19132".parse().unwrap();
+    let addr: SocketAddr = format!("127.0.0.1:{BENCH_PORT}").parse().unwrap();
 
     // OpenConnectionRequest1
-    let mut ocr1 = vec![0x05];
+    let mut ocr1 = vec![ID_OPEN_CONNECTION_REQUEST_1];
     ocr1.extend_from_slice(&MAGIC);
     ocr1.push(RAKNET_PROTOCOL);
-    ocr1.extend(std::iter::repeat(0u8).take(400));
+    ocr1.extend(std::iter::repeat_n(0u8, HANDSHAKE_PADDING));
     rak.handle_datagram(&ocr1, addr);
     rak.flush_out();
 
     // OpenConnectionRequest2
-    let mut ocr2 = vec![0x07];
+    let mut ocr2 = vec![ID_OPEN_CONNECTION_REQUEST_2];
     ocr2.extend_from_slice(&MAGIC);
-    ocr2.push(4); // IPv4
+    ocr2.push(ADDRESS_FAMILY_IPV4);
     ocr2.extend_from_slice(&[127, 0, 0, 1]);
-    ocr2.extend_from_slice(&19132u16.to_be_bytes());
-    ocr2.extend_from_slice(&1400u16.to_be_bytes());
+    ocr2.extend_from_slice(&BENCH_PORT.to_be_bytes());
+    ocr2.extend_from_slice(&BENCH_MTU.to_be_bytes());
     ocr2.extend_from_slice(&0i64.to_be_bytes()); // client guid
     rak.handle_datagram(&ocr2, addr);
     rak.flush_out();
 
-    // ConnectionRequest (0x09) in datagram
-    let mut cr = vec![0x09];
+    // ConnectionRequest in datagram
+    let mut cr = vec![ID_CONNECTION_REQUEST];
     cr.extend_from_slice(&1i64.to_be_bytes());
     cr.extend_from_slice(&2i64.to_be_bytes());
     cr.extend_from_slice(&0i64.to_be_bytes());
-    let dg = make_connected_datagram(&cr);
+    let dg = make_connected_datagram(0, &cr);
     rak.handle_datagram(&dg, addr);
     rak.flush_out();
 
-    // NewIncomingConnection (0x13)
-    let mut nic = vec![0x13];
+    // NewIncomingConnection
+    let mut nic = vec![ID_NEW_INCOMING_CONNECTION];
     nic.extend_from_slice(&[0u8; 64]);
-    let mut dg2 = Vec::new();
-    let mut frame2 = Vec::new();
-    encode_frame_into(&mut frame2, 3, Some(1), None, Some(0), None, &nic);
-    dg2.push(0x80);
-    dg2.extend_from_slice(&1u32.to_le_bytes()[0..3]);
-    dg2.extend_from_slice(&frame2);
+    let dg2 = make_connected_datagram(1, &nic);
     rak.handle_datagram(&dg2, addr);
     rak.flush_out();
     rak.drain_events();
@@ -108,14 +125,14 @@ fn setup_connected_raknet() -> (RakNet, SocketAddr) {
 
 fn bench_encode_parse(c: &mut Criterion) {
     let mut group = c.benchmark_group("raknet_encode_parse");
-    let payload = make_frame_payload(0xfe, 256);
+    let payload = make_frame_payload(GAME_BATCH_PACKET_ID, 256);
 
     group.bench_function("encode_frame_into_256b", |b| {
         let mut buf = Vec::with_capacity(512);
         b.iter(|| {
             encode_frame_into(
                 &mut buf,
-                black_box(3),
+                black_box(RELIABILITY_RELIABLE_ORDERED),
                 Some(1),
                 None,
                 Some(0),
@@ -126,10 +143,10 @@ fn bench_encode_parse(c: &mut Criterion) {
         });
     });
 
-    let datagram = make_connected_datagram(&payload);
+    let datagram = make_connected_datagram(0, &payload);
     group.bench_function("parse_frame_256b", |b| {
         b.iter(|| {
-            let mut pos = 4;
+            let mut pos = DATAGRAM_HEADER_LEN;
             let f = parse_frame(black_box(&datagram), &mut pos).unwrap();
             black_box(f.payload.len());
         });
@@ -139,14 +156,22 @@ fn bench_encode_parse(c: &mut Criterion) {
     reset_alloc();
     let mut buf = Vec::with_capacity(512);
     for _ in 0..1000 {
-        encode_frame_into(&mut buf, 3, Some(1), None, Some(0), None, &payload);
+        encode_frame_into(
+            &mut buf,
+            RELIABILITY_RELIABLE_ORDERED,
+            Some(1),
+            None,
+            Some(0),
+            None,
+            &payload,
+        );
     }
     let (ac, ab) = alloc_snapshot();
     println!("alloc_count encode_frame_into_256b x1000: count={ac} bytes={ab}");
 
     reset_alloc();
     for _ in 0..1000 {
-        let mut pos = 4;
+        let mut pos = DATAGRAM_HEADER_LEN;
         let _ = parse_frame(&datagram, &mut pos);
     }
     let (ac, ab) = alloc_snapshot();
@@ -157,11 +182,11 @@ fn bench_encode_parse(c: &mut Criterion) {
 
 fn bench_queue_flush(c: &mut Criterion) {
     let mut group = c.benchmark_group("raknet_queue_flush");
-    let payload = make_frame_payload(0xfe, 256);
+    let payload = make_frame_payload(GAME_BATCH_PACKET_ID, 256);
 
     group.bench_function("send_flush_256b", |b| {
         b.iter_batched(
-            || setup_connected_raknet(),
+            setup_connected_raknet,
             |(mut rak, addr)| {
                 rak.send(&addr, black_box(&payload), RELIABILITY_RELIABLE_ORDERED);
                 let out = rak.flush_out();

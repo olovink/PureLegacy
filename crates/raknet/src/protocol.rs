@@ -10,6 +10,63 @@ pub const MAGIC: [u8; 16] = [
 ];
 pub const RAKNET_PROTOCOL: u8 = 6;
 
+/// Size of the magic handshake marker in bytes.
+pub const MAGIC_LEN: usize = MAGIC.len();
+
+// --- Fixed-width wire fields ---
+
+pub const U8_LEN: usize = 1;
+pub const U16_LEN: usize = 2;
+pub const U24_LEN: usize = 3;
+pub const U32_LEN: usize = 4;
+pub const U64_LEN: usize = 8;
+
+// --- Datagram layout ---
+
+/// Datagram header: flag byte + 3-byte little-endian sequence number.
+pub const DATAGRAM_HEADER_LEN: usize = U8_LEN + U24_LEN;
+/// A datagram carrying user data.
+pub const DATAGRAM_FLAG_VALID: u8 = 0x80;
+/// A datagram carrying ACK records.
+pub const DATAGRAM_FLAG_ACK: u8 = 0x40;
+/// A datagram carrying NACK records.
+pub const DATAGRAM_FLAG_NACK: u8 = 0x20;
+/// Complete ACK datagram identifier.
+pub const ACK_DATAGRAM_ID: u8 = DATAGRAM_FLAG_VALID | DATAGRAM_FLAG_ACK;
+/// Complete NACK datagram identifier.
+pub const NACK_DATAGRAM_ID: u8 = DATAGRAM_FLAG_VALID | DATAGRAM_FLAG_NACK;
+
+// --- Frame layout ---
+
+/// Frame header: flags byte + 2-byte big-endian bit length.
+pub const FRAME_HEADER_LEN: usize = U8_LEN + U16_LEN;
+/// Frame flag marking a split payload.
+pub const FRAME_FLAG_SPLIT: u8 = 0x10;
+/// Ordered frame trailer: 3-byte order index + 1-byte channel.
+pub const ORDER_HEADER_LEN: usize = U24_LEN + U8_LEN;
+/// Split frame trailer: count (u32) + id (u16) + index (u32).
+pub const SPLIT_HEADER_LEN: usize = U32_LEN + U16_LEN + U32_LEN;
+/// Worst-case frame header overhead, used for capacity reservations.
+pub const FRAME_MAX_OVERHEAD: usize =
+    FRAME_HEADER_LEN + U24_LEN + U24_LEN + ORDER_HEADER_LEN + SPLIT_HEADER_LEN;
+
+/// Bit position of the reliability field in the frame flags byte.
+pub const RELIABILITY_SHIFT: u8 = 5;
+/// Mask covering the reliability field.
+pub const RELIABILITY_MASK: u8 = 0x07;
+/// Number of bits in a byte, used for the frame bit-length field.
+const BITS_PER_BYTE: usize = 8;
+
+/// Default order channel used for ordered traffic.
+pub const DEFAULT_ORDER_CHANNEL: u8 = 0;
+
+// --- Address encoding ---
+
+/// Address family marker used by RakNet (IPv4).
+pub const ADDRESS_FAMILY_IPV4: u8 = 4;
+
+// --- Session limits ---
+
 pub const MAX_SPLIT_SIZE: u32 = 128;
 pub const MAX_SPLIT_COUNT: usize = 4;
 pub const MAX_ORDERED_QUEUE: usize = 1024;
@@ -22,9 +79,16 @@ pub const MAX_RELIABLE_SEEN: usize = 32768;
 pub const MAX_SEEN_SEQS: usize = 4096;
 pub const MAX_ORDER_CHANNELS: usize = 32;
 
+/// Largest payload that can be sent after splitting into frames.
+pub const MAX_MESSAGE_PAYLOAD: usize = MAX_FRAME_PAYLOAD * MAX_SPLIT_SIZE as usize;
+
+// --- Retransmission timing ---
+
 pub const DEFAULT_RTO_MS: u64 = 300;
 pub const MIN_RTO_MS: u64 = 50;
 pub const MAX_RTO_MS: u64 = 2000;
+/// RTT samples below this threshold are treated as noise.
+pub const MIN_RTO_SAMPLE_MS: f64 = 1.0;
 
 #[derive(Default, Clone)]
 pub struct Writer {
@@ -56,9 +120,7 @@ impl Writer {
         self
     }
     pub fn u24_le(&mut self, v: u32) -> &mut Self {
-        self.buf.push(v as u8);
-        self.buf.push((v >> 8) as u8);
-        self.buf.push((v >> 16) as u8);
+        write_u24_le(&mut self.buf, v);
         self
     }
     pub fn u32_be(&mut self, v: u32) -> &mut Self {
@@ -74,6 +136,12 @@ impl Writer {
     }
 }
 
+/// Appends a 3-byte little-endian integer.
+#[inline]
+pub fn write_u24_le(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes()[..U24_LEN]);
+}
+
 #[inline]
 pub fn now_ms() -> i64 {
     SystemTime::now()
@@ -84,7 +152,9 @@ pub fn now_ms() -> i64 {
 
 #[inline]
 pub fn read_u24(data: &[u8], pos: usize) -> u32 {
-    (data[pos] as u32) | ((data[pos + 1] as u32) << 8) | ((data[pos + 2] as u32) << 16)
+    let mut bytes = [0u8; U32_LEN];
+    bytes[..U24_LEN].copy_from_slice(&data[pos..pos + U24_LEN]);
+    u32::from_le_bytes(bytes)
 }
 
 pub struct Frame {
@@ -107,31 +177,23 @@ pub fn encode_frame_into(
     payload: &[u8],
 ) {
     out.clear();
-    out.reserve(payload.len() + 24);
-    let mut flags = reliability << 5;
+    out.reserve(payload.len() + FRAME_MAX_OVERHEAD);
+    let mut flags = reliability << RELIABILITY_SHIFT;
     if split.is_some() {
-        flags |= 0x10;
+        flags |= FRAME_FLAG_SPLIT;
     }
     out.push(flags);
-    out.extend_from_slice(&((payload.len() * 8) as u16).to_be_bytes());
+    let bit_len = (payload.len() * BITS_PER_BYTE) as u16;
+    out.extend_from_slice(&bit_len.to_be_bytes());
     if is_reliable(reliability) {
-        let v = message_index.unwrap_or(0);
-        out.push(v as u8);
-        out.push((v >> 8) as u8);
-        out.push((v >> 16) as u8);
+        write_u24_le(out, message_index.unwrap_or(0));
     }
     if is_sequenced(reliability) {
-        let v = sequence_index.unwrap_or(0);
-        out.push(v as u8);
-        out.push((v >> 8) as u8);
-        out.push((v >> 16) as u8);
+        write_u24_le(out, sequence_index.unwrap_or(0));
     }
     if is_seq_or_ord(reliability) {
-        let v = order_index.unwrap_or(0);
-        out.push(v as u8);
-        out.push((v >> 8) as u8);
-        out.push((v >> 16) as u8);
-        out.push(0);
+        write_u24_le(out, order_index.unwrap_or(0));
+        out.push(DEFAULT_ORDER_CHANNEL);
     }
     if let Some((count, id, index)) = split {
         out.extend_from_slice(&count.to_be_bytes());
@@ -149,7 +211,7 @@ pub fn encode_frame(
     split: Option<(u32, u16, u32)>,
     payload: &[u8],
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(payload.len() + 24);
+    let mut out = Vec::with_capacity(payload.len() + FRAME_MAX_OVERHEAD);
     encode_frame_into(
         &mut out,
         reliability,
@@ -164,65 +226,74 @@ pub fn encode_frame(
 
 pub fn parse_frame(data: &[u8], pos: &mut usize) -> Option<Frame> {
     let start = *pos;
-    if data.len() < start + 3 {
+    if data.len() < start + FRAME_HEADER_LEN {
         return None;
     }
     let flags = data[start];
-    let reliability = (flags >> 5) & 0x07;
-    let has_split = flags & 0x10 != 0;
-    let bit_len = u16::from_be_bytes([data[start + 1], data[start + 2]]) as usize;
-    let length = bit_len.div_ceil(8);
+    let reliability = (flags >> RELIABILITY_SHIFT) & RELIABILITY_MASK;
+    let has_split = flags & FRAME_FLAG_SPLIT != 0;
+    let bit_len = u16::from_be_bytes(
+        data[start + U8_LEN..start + FRAME_HEADER_LEN]
+            .try_into()
+            .ok()?,
+    ) as usize;
+    let length = bit_len.div_ceil(BITS_PER_BYTE);
     if length > MAX_FRAME_PARSE_PAYLOAD {
         return None;
     }
-    let mut p = start + 3;
+    let mut p = start + FRAME_HEADER_LEN;
 
     let message_index = if is_reliable(reliability) {
-        if data.len() < p + 3 {
+        if data.len() < p + U24_LEN {
             return None;
         }
         let v = read_u24(data, p);
-        p += 3;
+        p += U24_LEN;
         Some(v)
     } else {
         None
     };
     let sequence_index = if is_sequenced(reliability) {
-        if data.len() < p + 3 {
+        if data.len() < p + U24_LEN {
             return None;
         }
         let v = read_u24(data, p);
-        p += 3;
+        p += U24_LEN;
         Some(v)
     } else {
         None
     };
     let (order_index, order_channel) = if is_seq_or_ord(reliability) {
-        if data.len() < p + 4 {
+        if data.len() < p + ORDER_HEADER_LEN {
             return None;
         }
         let v = read_u24(data, p);
-        let ch = data[p + 3];
+        let ch = data[p + U24_LEN];
         if (ch as usize) >= MAX_ORDER_CHANNELS {
             return None;
         }
-        p += 4;
+        p += ORDER_HEADER_LEN;
         (Some(v), ch)
     } else {
-        (None, 0)
+        (None, DEFAULT_ORDER_CHANNEL)
     };
     let split = if has_split {
-        if data.len() < p + 10 {
+        if data.len() < p + SPLIT_HEADER_LEN {
             return None;
         }
-        let count = u32::from_be_bytes([data[p], data[p + 1], data[p + 2], data[p + 3]]);
-        let id = u16::from_be_bytes([data[p + 4], data[p + 5]]);
-        let index = u32::from_be_bytes([data[p + 6], data[p + 7], data[p + 8], data[p + 9]]);
-        p += 10;
+        let count = u32::from_be_bytes(data[p..p + U32_LEN].try_into().ok()?);
+        let split_id =
+            u16::from_be_bytes(data[p + U32_LEN..p + U32_LEN + U16_LEN].try_into().ok()?);
+        let index = u32::from_be_bytes(
+            data[p + U32_LEN + U16_LEN..p + SPLIT_HEADER_LEN]
+                .try_into()
+                .ok()?,
+        );
+        p += SPLIT_HEADER_LEN;
         if count == 0 || count > MAX_SPLIT_SIZE || index >= count {
             return None;
         }
-        Some((count, id, index))
+        Some((count, split_id, index))
     } else {
         None
     };
@@ -247,13 +318,13 @@ pub fn write_address(w: &mut Writer, addr: SocketAddr) {
     match addr {
         SocketAddr::V4(v4) => {
             let o = v4.ip().octets();
-            w.u8(4);
+            w.u8(ADDRESS_FAMILY_IPV4);
             w.bytes(&[!o[0], !o[1], !o[2], !o[3]]);
             w.u16_be(v4.port());
         }
         SocketAddr::V6(v6) => {
-            w.u8(4);
-            w.bytes(&[!0, !0, !0, !0]);
+            w.u8(ADDRESS_FAMILY_IPV4);
+            w.bytes(&[0xff; U32_LEN]);
             w.u16_be(v6.port());
         }
     }

@@ -194,6 +194,15 @@ pub fn update_block(x:i32,y:i32,z:i32, block_id:u32, block_data:u8, flags:u32)->
     w.block_pos(x,y,z); w.uvarint(block_id); w.uvarint(mask);
     w.into_vec()
 }
+
+/// Parse `UpdateBlock` (0x16), protocol-113 layout. Returns (x, y, z, block_id, block_data, flags).
+pub fn parse_update_block(payload:&[u8])->Result<(i32,i32,i32,u32,u8,u32)>{
+    let mut r=Reader::new(payload);
+    let (x,y,z)=r.block_pos()?;
+    let block_id=r.uvarint()?;
+    let mask=r.uvarint()?;
+    Ok((x,y,z,block_id,(mask & 0x0f) as u8,(mask >> 4) & 0x0f))
+}
 pub fn block_entity_data(x:i32,y:i32,z:i32,named_tag:&[u8])->Vec<u8>{ let mut w=Writer::with_id(ids::BLOCK_ENTITY_DATA); w.block_pos(x,y,z); w.bytes(named_tag); w.into_vec() }
 pub fn animate(action:i32, entity_runtime_id:u64)->Vec<u8>{ animate_with_float(action, entity_runtime_id, None) }
 pub fn animate_with_float(action:i32, entity_runtime_id:u64, float:Option<f32>)->Vec<u8>{
@@ -214,8 +223,22 @@ pub fn mob_armor_equipment(entity_runtime_id:u64, armor:&[Item;4])->Vec<u8>{
     w.into_vec()
 }
 pub fn respawn(x:f32,y:f32,z:f32)->Vec<u8>{ let mut w=Writer::with_id(ids::RESPAWN); w.vec3f(x,y,z); w.into_vec() }
+// SetTitle (0x59) type constants, protocol-113 SetTitlePacket.
+pub const SET_TITLE_TYPE_CLEAR: i32 = 0;
+pub const SET_TITLE_TYPE_RESET: i32 = 1;
+pub const SET_TITLE_TYPE_TITLE: i32 = 2;
+pub const SET_TITLE_TYPE_SUBTITLE: i32 = 3;
+pub const SET_TITLE_TYPE_ACTION_BAR: i32 = 4;
+pub const SET_TITLE_TYPE_TIMES: i32 = 5;
+
 pub fn set_title(type_:i32, text:&str, fade_in:i32, stay:i32, fade_out:i32)->Vec<u8>{
     let mut w=Writer::with_id(ids::SET_TITLE); w.varint(type_); w.string(text); w.varint(fade_in); w.varint(stay); w.varint(fade_out); w.into_vec()
+}
+
+pub fn parse_set_title(payload:&[u8])->Result<(i32,String,i32,i32,i32)>{
+    let mut r=Reader::new(payload);
+    let type_=r.varint()?; let text=r.string()?; let fade_in=r.varint()?; let stay=r.varint()?; let fade_out=r.varint()?;
+    Ok((type_,text,fade_in,stay,fade_out))
 }
 pub fn play_sound(name:&str, x:i32, y:i32, z:i32, volume:f32, pitch:f32)->Vec<u8>{
     let mut w=Writer::with_id(ids::PLAY_SOUND); w.string(name); w.block_pos(x,y,z); w.le_f32(volume); w.le_f32(pitch); w.into_vec()
@@ -1420,6 +1443,22 @@ mod tests {
         let _ = r.uvarint().unwrap();
         assert_eq!(r.uvarint().unwrap() & 0x0f, 0x0f);
     }
+
+    #[test]
+    fn update_block_parse_roundtrip() {
+        let pkt = update_block(-10, 64, 999, 17, 5, UPDATE_BLOCK_FLAG_ALL_PRIORITY);
+        let (x, y, z, id, data, flags) = parse_update_block(payload_id(&pkt, ids::UPDATE_BLOCK)).unwrap();
+        assert_eq!((x, y, z, id, data, flags), (-10, 64, 999, 17, 5, UPDATE_BLOCK_FLAG_ALL_PRIORITY));
+    }
+
+    #[test]
+    fn set_title_roundtrip() {
+        let pkt = set_title(SET_TITLE_TYPE_TITLE, "Hi", 10, 20, 30);
+        let (ty, text, fi, st, fo) = parse_set_title(payload_id(&pkt, ids::SET_TITLE)).unwrap();
+        assert_eq!((ty, text.as_str(), fi, st, fo), (SET_TITLE_TYPE_TITLE, "Hi", 10, 20, 30));
+    }
+
+    #[test]
     fn crafting_data_full_roundtrip() {
         let uuid = [7u8; 16];
         let entries = vec![

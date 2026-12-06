@@ -10,12 +10,15 @@ const ACTION_ABORT_BREAK: i32 = 1;
 const ACTION_STOP_BREAK: i32 = 2;
 const ACTION_RELEASE_ITEM: i32 = 5;
 const ACTION_STOP_SLEEPING: i32 = 6;
+// Protocol 113 uses action 7 (`ACTION_SPAWN_SAME_DIMENSION` in LiteCore) and
+// action 13 (`ACTION_SPAWN_OVERWORLD` / dimension-change request) to respawn.
 const ACTION_RESPAWN: i32 = 7;
 const ACTION_JUMP: i32 = 8;
 const ACTION_START_SPRINT: i32 = 9;
 const ACTION_STOP_SPRINT: i32 = 10;
 const ACTION_START_SNEAK: i32 = 11;
 const ACTION_STOP_SNEAK: i32 = 12;
+// Also sent as the respawn/"spawn overworld" action after death in 1.1.5.
 const ACTION_DIMENSION_CHANGE: i32 = 13;
 const ACTION_START_GLIDE: i32 = 15;
 const ACTION_STOP_GLIDE: i32 = 16;
@@ -51,7 +54,7 @@ impl Server {
                 return Ok(());
             }
             // Only respawn is allowed while dead.
-            if p.dead && i.action != ACTION_RESPAWN {
+            if p.dead && i.action != ACTION_RESPAWN && i.action != ACTION_DIMENSION_CHANGE {
                 return Ok(());
             }
         }
@@ -206,8 +209,13 @@ impl Server {
                     }
                 }
             }
+            // A dead client may ask to respawn through the dimension-change
+            // action; otherwise this is a normal dimension change.
             ACTION_DIMENSION_CHANGE => {
-                if let Some(p) = self.players.get_mut(&addr) {
+                let dead = self.players.get(&addr).map(|p| p.dead).unwrap_or(false);
+                if dead {
+                    self.respawn_player(addr);
+                } else if let Some(p) = self.players.get_mut(&addr) {
                     p.reset_movement_state();
                     metadata_packet = Some(p.metadata_packet());
                 }

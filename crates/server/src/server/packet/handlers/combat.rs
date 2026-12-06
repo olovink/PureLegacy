@@ -1,4 +1,4 @@
-use protocol::{packets, types::Item};
+use protocol::{packets, types::{Item, PLAYER_EYE_HEIGHT}};
 use std::net::SocketAddr;
 
 use crate::server::player::{MAX_HEALTH, VOID_DAMAGE_Y};
@@ -105,6 +105,13 @@ impl Server {
                     offset * DEATH_DROP_HORIZONTAL_VELOCITY_FACTOR,
                 );
             }
+            // Protocol 113 has no respawn-state field: sending Respawn with the
+            // spawn position puts the client into the death/"searching for
+            // spawn" state. The actual respawn is then driven by the client's
+            // PlayerActionPacket (ACTION_RESPAWN / same-dimension spawn).
+            let (sx, sy, sz) = self.world.spawn_point();
+            let respawn = packets::respawn(sx, sy + PLAYER_EYE_HEIGHT, sz);
+            self.send_mcpe_one(addr, respawn);
         }
         true
     }

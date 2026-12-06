@@ -1231,3 +1231,133 @@ pub(in crate::server::command) fn cmd_plugins(
     );
     false
 }
+
+pub(in crate::server::command) fn cmd_me(
+    server: &mut Server,
+    origin: &mut CommandOrigin<'_>,
+    args: &[&str],
+) -> bool {
+    let action = args.join(" ").trim().to_string();
+    if action.is_empty() {
+        origin.reply(server, "§cUsage: §e/me <action>");
+        return false;
+    }
+    let name = match origin {
+        CommandOrigin::Player(addr) => server
+            .players
+            .get(addr)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "Player".to_string()),
+        CommandOrigin::Console(_) => "Server".to_string(),
+    };
+    server.broadcast(
+        &[packets::text_system(&format!("* {} {}", name, action))],
+        None,
+    );
+    false
+}
+
+pub(in crate::server::command) fn cmd_msg(
+    server: &mut Server,
+    origin: &mut CommandOrigin<'_>,
+    args: &[&str],
+) -> bool {
+    if args.len() < 2 {
+        origin.reply(server, "§cUsage: §e/msg <player> <message>");
+        return false;
+    }
+    let target_name = args[0];
+    let message = args[1..].join(" ");
+    if message.trim().is_empty() {
+        origin.reply(server, "§cUsage: §e/msg <player> <message>");
+        return false;
+    }
+
+    let sender_name = match origin {
+        CommandOrigin::Player(addr) => server
+            .players
+            .get(addr)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "Player".to_string()),
+        CommandOrigin::Console(_) => "Server".to_string(),
+    };
+
+    let target = server
+        .players
+        .iter()
+        .find(|(_, p)| p.name.eq_ignore_ascii_case(target_name) && p.is_spawned())
+        .map(|(addr, p)| (*addr, p.name.clone()));
+
+    let Some((target_addr, target_display)) = target else {
+        origin.reply(server, format!("§cPlayer not found: §f{}", target_name));
+        return false;
+    };
+
+    let to_target = format!("§7[§d{} §7-> §dYou§7] §f{}", sender_name, message);
+    let to_sender = format!("§7[§dYou §7-> §d{}§7] §f{}", target_display, message);
+
+    server.send_mcpe_one(target_addr, packets::text_system(&to_target));
+    match origin {
+        CommandOrigin::Player(addr) if *addr == target_addr => {}
+        CommandOrigin::Player(addr) => server.send_mcpe_one(*addr, packets::text_system(&to_sender)),
+        CommandOrigin::Console(out) => {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("[You -> {}] {}", target_display, message));
+        }
+    }
+    false
+}
+
+pub(in crate::server::command) fn cmd_seed(
+    server: &mut Server,
+    origin: &mut CommandOrigin<'_>,
+    _args: &[&str],
+) -> bool {
+    origin.reply(server, format!("§6World seed: §f{}", server.world_seed));
+    false
+}
+
+pub(in crate::server::command) fn cmd_kill(
+    server: &mut Server,
+    origin: &mut CommandOrigin<'_>,
+    args: &[&str],
+) -> bool {
+    let target_addr = if let Some(name) = args.first() {
+        let found = server
+            .players
+            .iter()
+            .find(|(_, p)| p.name.eq_ignore_ascii_case(name) && p.is_spawned())
+            .map(|(addr, p)| (*addr, p.name.clone()));
+        let Some((addr, display)) = found else {
+            origin.reply(server, format!("§cPlayer not found: §f{}", name));
+            return false;
+        };
+        // Only allow killing others if console/op context already passed permission check.
+        // Permission is checked at dispatch; this is just the target resolution.
+        if let CommandOrigin::Player(sender) = origin {
+            if *sender != addr && !server.players.get(sender).is_some_and(|p| p.is_op || p.has_permission("purelegacy.command.kill.others")) {
+                origin.reply(server, "§cYou can only kill yourself.");
+                return false;
+            }
+        }
+        origin.reply(server, format!("§eKilled §f{}", display));
+        addr
+    } else {
+        match origin {
+            CommandOrigin::Player(addr) => *addr,
+            CommandOrigin::Console(_) => {
+                origin.reply(server, "§cUsage: §e/kill <player>");
+                return false;
+            }
+        }
+    };
+
+    if !server.damage_player(target_addr, 1_000_000) {
+        // If already dead or not damageable, still give feedback.
+        let msg = "§cTarget cannot be killed right now.";
+        origin.reply(server, msg);
+    }
+    false
+}

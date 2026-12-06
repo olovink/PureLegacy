@@ -41,6 +41,9 @@ pub fn default_permissions() -> HashSet<String> {
         "purelegacy.command.spawn",
         "purelegacy.command.time",
         "purelegacy.command.say",
+        "purelegacy.command.me",
+        "purelegacy.command.msg",
+        "purelegacy.command.seed",
     ]
     .into_iter()
     .map(String::from)

@@ -415,6 +415,42 @@ static COMMANDS: &[CommandSpec] = &[
         player_only: false,
         handler: cmd_camera,
     },
+    CommandSpec {
+        name: "me",
+        aliases: &[],
+        description: "Chat action message",
+        permission: "purelegacy.command.me",
+        params: &[p("action", "rawtext", false)],
+        player_only: false,
+        handler: cmd_me,
+    },
+    CommandSpec {
+        name: "msg",
+        aliases: &["tell", "w", "whisper"],
+        description: "Send private message",
+        permission: "purelegacy.command.msg",
+        params: &[p("player", "target", false), p("message", "rawtext", false)],
+        player_only: false,
+        handler: cmd_msg,
+    },
+    CommandSpec {
+        name: "seed",
+        aliases: &[],
+        description: "Show world seed",
+        permission: "purelegacy.command.seed",
+        params: &[],
+        player_only: false,
+        handler: cmd_seed,
+    },
+    CommandSpec {
+        name: "kill",
+        aliases: &["suicide"],
+        description: "Kill yourself or a target player",
+        permission: "purelegacy.command.kill",
+        params: &[p("player", "target", true)],
+        player_only: false,
+        handler: cmd_kill,
+    },
 ];
 
 pub fn registry() -> &'static [CommandSpec] {

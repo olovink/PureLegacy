@@ -244,6 +244,20 @@ pub struct LoadedWorldData {
     pub populated: HashSet<(i32, i32)>,
     pub modifications: ModMap,
     pub bedrock_chunks: Vec<RawBedrockChunk>,
+    /// Compact per-chunk index for lazy chunk loading (see `StoredChunkMeta`).
+    pub stored_index: HashMap<(i32, i32), StoredChunkMeta, BuildHasherDefault<FxHasher>>,
+}
+
+/// Compact per-chunk metadata kept in memory when the world is lazily loaded:
+/// which subchunk layers exist in the database, whether a 2D record is stored,
+/// and whether the chunk is populated. Payload bytes stay on disk until the
+/// chunk is actually needed.
+#[derive(Clone, Debug, Default)]
+pub struct StoredChunkMeta {
+    pub populated: bool,
+    /// Subchunk Y layers present in the database.
+    pub subchunk_ys: Vec<i8>,
+    pub has_data_2d: bool,
 }
 
 pub struct OpenedWorld {
@@ -256,7 +270,7 @@ pub struct OpenedWorld {
 /// Returns quickly; world data arrives via `OpenedWorld::load_rx`.
 #[allow(dead_code)]
 pub fn open_world(dir: impl AsRef<Path>, seed_fallback: i64) -> Result<OpenedWorld, String> {
-    open_world_named(dir, seed_fallback, "PureLegacy", 1)
+    open_world_named(dir, seed_fallback, "PureLegacy", 1, true)
 }
 
 /// Open a world using configured metadata for a newly-created `level.dat`.
@@ -266,6 +280,7 @@ pub fn open_world_named(
     seed_fallback: i64,
     world_name: &str,
     gamemode: i32,
+    preload: bool,
 ) -> Result<OpenedWorld, String> {
     let dir = dir.as_ref();
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -296,7 +311,7 @@ pub fn open_world_named(
     }
 
     let (load_tx, load_rx) = mpsc::channel::<LoadedWorldData>();
-    let worker = StorageWorker::spawn(db, load_tx);
+    let worker = StorageWorker::spawn(db, load_tx, preload);
     info!(
         "LevelDB world opening at {} (seed={}, db_open={:?}, background_scan=true)",
         dir.display(),
@@ -316,6 +331,7 @@ pub(super) struct ScanResult {
     pub populated: HashSet<(i32, i32)>,
     pub modifications: ModMap,
     pub bedrock_chunks: Vec<RawBedrockChunk>,
+    pub stored_index: HashMap<(i32, i32), StoredChunkMeta, BuildHasherDefault<FxHasher>>,
 }
 
 pub(in crate::world_storage) fn load_db(
@@ -324,11 +340,14 @@ pub(in crate::world_storage) fn load_db(
     done_tx: &Sender<Vec<SaveResult>>,
     metrics: &StorageMetrics,
     pending: &mut Vec<ChunkSnapshot>,
+    keep_chunks: bool,
 ) -> (ScanResult, bool) {
     let mut legacy_seed = None;
     let mut populated = HashSet::new();
     let mut modifications = ModMap::default();
     let mut bedrock: HashMap<(i32, i32), RawBedrockChunk, BuildHasherDefault<FxHasher>> =
+        HashMap::with_hasher(BuildHasherDefault::default());
+    let mut stored_index: HashMap<(i32, i32), StoredChunkMeta, BuildHasherDefault<FxHasher>> =
         HashMap::with_hasher(BuildHasherDefault::default());
     let mut finalised: HashMap<(i32, i32), bool, BuildHasherDefault<FxHasher>> =
         HashMap::with_hasher(BuildHasherDefault::default());
@@ -347,6 +366,7 @@ pub(in crate::world_storage) fn load_db(
                     populated,
                     modifications,
                     bedrock_chunks: Vec::new(),
+                    stored_index,
                 },
                 false,
             );
@@ -366,6 +386,7 @@ pub(in crate::world_storage) fn load_db(
                     populated,
                     modifications,
                     bedrock_chunks: Vec::new(),
+                    stored_index,
                 },
                 true,
             );
@@ -375,7 +396,7 @@ pub(in crate::world_storage) fn load_db(
             info!(
                 "World preload: scanning database... {} keys, {} chunks found",
                 scanned,
-                bedrock.len()
+                bedrock.len() + stored_index.len()
             );
             last_report = Instant::now();
         }
@@ -433,13 +454,17 @@ pub(in crate::world_storage) fn load_db(
             let coord = (cx, cz);
             match tag {
                 TAG_OLD_VERSION | TAG_NEW_VERSION if key.len() == 9 => {
-                    bedrock.entry(coord).or_insert_with(|| RawBedrockChunk {
-                        cx,
-                        cz,
-                        populated: true,
-                        subchunks: Vec::new(),
-                        data_2d: None,
-                    });
+                    if keep_chunks {
+                        bedrock.entry(coord).or_insert_with(|| RawBedrockChunk {
+                            cx,
+                            cz,
+                            populated: true,
+                            subchunks: Vec::new(),
+                            data_2d: None,
+                        });
+                    } else {
+                        stored_index.entry(coord).or_default();
+                    }
                 }
                 TAG_FINALIZED_STATE if key.len() == 9 => {
                     let done = value.first().copied() == Some(FINALIZED_DONE);
@@ -447,16 +472,20 @@ pub(in crate::world_storage) fn load_db(
                 }
                 TAG_DATA_2D if key.len() == 9 => {
                     if value.len() == DATA_2D_SIZE {
-                        bedrock
-                            .entry(coord)
-                            .or_insert_with(|| RawBedrockChunk {
-                                cx,
-                                cz,
-                                populated: true,
-                                subchunks: Vec::new(),
-                                data_2d: None,
-                            })
-                            .data_2d = Some(std::mem::take(&mut value));
+                        if keep_chunks {
+                            bedrock
+                                .entry(coord)
+                                .or_insert_with(|| RawBedrockChunk {
+                                    cx,
+                                    cz,
+                                    populated: true,
+                                    subchunks: Vec::new(),
+                                    data_2d: None,
+                                })
+                                .data_2d = Some(std::mem::take(&mut value));
+                        } else {
+                            stored_index.entry(coord).or_default().has_data_2d = true;
+                        }
                     }
                 }
                 TAG_SUBCHUNK
@@ -464,8 +493,16 @@ pub(in crate::world_storage) fn load_db(
                         == CHUNK_INDEX_KEY_SIZE + CHUNK_KEY_TAG_SIZE + SUBCHUNK_KEY_Y_SIZE =>
                 {
                     let sub_y = key[CHUNK_INDEX_KEY_SIZE + CHUNK_KEY_TAG_SIZE] as i8;
-                    // Don't decode during scan; collect coordinates + raw payload.
-                    raw_subs.push((coord, sub_y, std::mem::take(&mut value)));
+                    if keep_chunks {
+                        // Don't decode during scan; collect coordinates + raw payload.
+                        raw_subs.push((coord, sub_y, std::mem::take(&mut value)));
+                    } else {
+                        stored_index
+                            .entry(coord)
+                            .or_default()
+                            .subchunk_ys
+                            .push(sub_y);
+                    }
                 }
                 _ => {}
             }
@@ -497,6 +534,11 @@ pub(in crate::world_storage) fn load_db(
         chunk.subchunks.sort_by_key(|s| s.sub_y);
     }
 
+    for (coord, meta) in stored_index.iter_mut() {
+        meta.populated = finalised.get(coord).copied().unwrap_or(true);
+        meta.subchunk_ys.sort_unstable();
+    }
+
     let mut chunks: Vec<RawBedrockChunk> = bedrock.into_values().collect();
     chunks.sort_by_key(|c| (c.cx, c.cz));
     (
@@ -505,6 +547,7 @@ pub(in crate::world_storage) fn load_db(
             populated,
             modifications,
             bedrock_chunks: chunks,
+            stored_index,
         },
         false,
     )

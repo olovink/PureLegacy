@@ -6,6 +6,12 @@ pub(super) struct PreparedLoadedWorld {
     modifications: super::ModIndex,
     bedrock_chunks: HashMap<(i32, i32), Arc<crate::worldgen::generator::GeneratedChunk>>,
     populated_bedrock_chunks: std::collections::HashSet<(i32, i32)>,
+    /// Lazy-loading index (empty in preload mode).
+    stored_index: HashMap<
+        (i32, i32),
+        crate::world_storage::StoredChunkMeta,
+        std::hash::BuildHasherDefault<super::FxHasher>,
+    >,
     metadata_installed: bool,
     raw_chunk_count: usize,
     valid_chunk_count: usize,
@@ -18,7 +24,7 @@ fn prepare_loaded_world(
 ) -> PreparedLoadedWorld {
     let _prof = crate::profiler::scope("world.prepare_loaded_world");
     let started = std::time::Instant::now();
-    let raw_chunk_count = loaded.bedrock_chunks.len();
+    let raw_chunk_count = loaded.bedrock_chunks.len() + loaded.stored_index.len();
     let mut modifications = super::ModIndex::new();
     for (pos, state) in loaded.modifications {
         let (x, _, z) = pos;
@@ -95,13 +101,14 @@ fn prepare_loaded_world(
             populated_bedrock_chunks.insert(coord);
         }
     }
-    let valid_chunk_count = bedrock_chunks.len();
+    let valid_chunk_count = bedrock_chunks.len() + loaded.stored_index.len();
     PreparedLoadedWorld {
         legacy_seed: loaded.legacy_seed,
         populated: loaded.populated,
         modifications,
         bedrock_chunks,
         populated_bedrock_chunks,
+        stored_index: loaded.stored_index,
         metadata_installed: false,
         raw_chunk_count,
         valid_chunk_count,
@@ -117,7 +124,10 @@ impl World {
     pub(super) fn apply_loaded_world(&mut self, mut loaded: PreparedLoadedWorld) -> bool {
         let apply_started = std::time::Instant::now();
         if let Some(legacy_seed) = loaded.legacy_seed.take() {
-            if self.generator.seed() as u32 != legacy_seed && self.stored_chunks.is_empty() {
+            if self.generator.seed() as u32 != legacy_seed
+                && self.stored_index.is_empty()
+                && self.stored_loaded_len() == 0
+            {
                 tracing::warn!(
                     "Loaded legacy seed {} differs from startup seed {}; keeping startup seed",
                     legacy_seed,
@@ -144,6 +154,30 @@ impl World {
             loaded.metadata_installed = true;
         }
 
+        // Lazy mode: install the compact index and finish immediately; chunk
+        // payloads are read from LevelDB on demand (LRU bounded).
+        if !loaded.stored_index.is_empty() {
+            for (coord, meta) in loaded.stored_index.drain() {
+                self.stored_index.insert(coord, meta);
+            }
+            for coord in loaded.populated.drain() {
+                if !self.stored_index.contains_key(&coord) {
+                    self.pipeline.mark_generated(coord.0, coord.1);
+                    self.pipeline.mark_populated(coord.0, coord.1);
+                }
+            }
+            self.load_total = loaded.valid_chunk_count;
+            self.world_loaded = true;
+            tracing::info!(
+                "World index load complete: {} chunks indexed ({} total), prepared in {:?}, installed in {:?}",
+                self.stored_index.len(),
+                self.load_total,
+                loaded.prepare_time,
+                apply_started.elapsed()
+            );
+            return true;
+        }
+
         const LOAD_INSTALL_CHUNKS_PER_TICK: usize = 64;
         for _ in 0..LOAD_INSTALL_CHUNKS_PER_TICK {
             let Some(coord) = loaded.bedrock_chunks.keys().next().copied() else {
@@ -159,14 +193,14 @@ impl World {
             } else {
                 self.pipeline.clear_populated(coord.0, coord.1);
             }
-            self.stored_chunks.insert(coord, chunk);
+            self.stored_insert(coord, chunk);
         }
         for _ in 0..LOAD_INSTALL_CHUNKS_PER_TICK {
             let Some(coord) = loaded.populated.iter().next().copied() else {
                 break;
             };
             loaded.populated.remove(&coord);
-            if !self.stored_chunks.contains_key(&coord) {
+            if !self.stored_contains(&coord) {
                 self.pipeline.mark_generated(coord.0, coord.1);
                 self.pipeline.mark_populated(coord.0, coord.1);
             }
@@ -247,7 +281,7 @@ impl World {
         while !self.world_loaded {
             self.poll_world_load();
             if !self.world_loaded {
-                let status = (self.stored_chunks.len(), self.load_total);
+                let status = (self.stored_loaded_len() + self.stored_index.len(), self.load_total);
                 if last_status != Some(status)
                     && last_report.elapsed() >= std::time::Duration::from_millis(250)
                 {
@@ -271,9 +305,11 @@ impl World {
         // Drain any chunk-generation work before enabling the server.
         self.poll_chunk_workers();
         tracing::info!(
-            "World preload complete: {} persisted chunks, {} stored chunks in {:?}",
+            "World preload complete: {} persisted chunks, {} in memory ({} indexed, {} cached) in {:?}",
             self.load_total,
-            self.stored_chunks.len(),
+            self.stored_loaded_len() + self.stored_index.len(),
+            self.stored_index.len(),
+            self.stored_loaded_len(),
             started.elapsed()
         );
 
@@ -369,6 +405,7 @@ mod tests {
             modifications: super::ModIndex::new(),
             bedrock_chunks: chunks,
             populated_bedrock_chunks: std::collections::HashSet::new(),
+            stored_index: HashMap::with_hasher(std::hash::BuildHasherDefault::default()),
             metadata_installed: false,
             raw_chunk_count: 130,
             valid_chunk_count: 130,
@@ -376,17 +413,17 @@ mod tests {
         };
 
         assert!(!world.apply_loaded_world(prepared));
-        assert_eq!(world.stored_chunks.len(), 64);
+        assert_eq!(world.stored_loaded_len(), 64);
         assert!(!world.world_loaded);
 
         prepared = world.load_install.take().unwrap();
         assert!(!world.apply_loaded_world(prepared));
-        assert_eq!(world.stored_chunks.len(), 128);
+        assert_eq!(world.stored_loaded_len(), 128);
         assert!(!world.world_loaded);
 
         prepared = world.load_install.take().unwrap();
         assert!(world.apply_loaded_world(prepared));
-        assert_eq!(world.stored_chunks.len(), 130);
+        assert_eq!(world.stored_loaded_len(), 130);
         assert!(world.world_loaded);
     }
 }

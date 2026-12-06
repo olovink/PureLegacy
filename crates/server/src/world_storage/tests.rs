@@ -440,7 +440,7 @@ pub(super) fn load_db_skips_corrupt_records_without_panic() {
     let (done_tx, _done_rx) = std::sync::mpsc::channel::<Vec<SaveResult>>();
     let metrics = StorageMetrics::default();
     let mut pending = Vec::new();
-    let (scan, shutdown_requested) = load_db(&mut db, &rx, &done_tx, &metrics, &mut pending);
+    let (scan, shutdown_requested) = load_db(&mut db, &rx, &done_tx, &metrics, &mut pending, true);
     drop(tx);
     assert!(!shutdown_requested);
 

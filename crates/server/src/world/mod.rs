@@ -160,12 +160,27 @@ impl ModificationView for ModMap {
     }
 }
 
+/// Bounded LRU of stored chunks actually held in memory.
+pub(super) struct StoredChunkCache {
+    map: HashMap<(i32, i32), (Arc<GeneratedChunk>, u64)>,
+    clock: u64,
+}
+
 pub struct World {
     pub generator: Arc<dyn ChunkGenerator>,
     modifications: ModIndex,
-    /// Authoritative block data loaded from Bedrock storage. These are never
-    /// evicted; runtime modifications overlay them.
-    stored_chunks: HashMap<(i32, i32), Arc<GeneratedChunk>>,
+    /// Compact index of every chunk persisted on disk (lazy mode). Payloads
+    /// are read through the storage worker on demand.
+    stored_index: HashMap<
+        (i32, i32),
+        crate::world_storage::StoredChunkMeta,
+        BuildHasherDefault<FxHasher>,
+    >,
+    /// Recently used stored chunks (LRU). In preload mode this holds the whole
+    /// world and is never evicted.
+    stored_cache: Mutex<StoredChunkCache>,
+    stored_cache_limit: usize,
+    preload_world: bool,
     chunk_cache: HashMap<(i32, i32), Arc<[u8]>>,
     generated_cache: Mutex<HashMap<(i32, i32), Arc<GeneratedChunk>>>,
     pending_generation: std::collections::HashSet<(i32, i32)>,
@@ -221,7 +236,13 @@ impl World {
             ),
             generator,
             modifications: ModIndex::new(),
-            stored_chunks: HashMap::new(),
+            stored_index: HashMap::with_hasher(BuildHasherDefault::default()),
+            stored_cache: Mutex::new(StoredChunkCache {
+                map: HashMap::new(),
+                clock: 0,
+            }),
+            stored_cache_limit: usize::MAX,
+            preload_world: true,
             chunk_cache: HashMap::new(),
             generated_cache: Mutex::new(HashMap::new()),
             pending_generation: std::collections::HashSet::new(),
@@ -245,17 +266,23 @@ impl World {
 
     #[allow(dead_code)]
     pub fn open(dir: impl AsRef<std::path::Path>, seed_fallback: i64) -> Self {
-        Self::open_named(dir, seed_fallback, "PureLegacy", 1)
+        Self::open_named(dir, seed_fallback, "PureLegacy", 1, true, usize::MAX)
     }
 
+    /// `preload`: keep the whole world in memory (Bukkit-style). When false,
+    /// only a compact index is kept and chunks are read from LevelDB on demand
+    /// (LRU of `cached_chunks`).
     pub fn open_named(
         dir: impl AsRef<std::path::Path>,
         seed_fallback: i64,
         world_name: &str,
         gamemode: i32,
+        preload: bool,
+        cached_chunks: usize,
     ) -> Self {
         let dir = dir.as_ref();
-        match crate::world_storage::open_world_named(dir, seed_fallback, world_name, gamemode) {
+        match crate::world_storage::open_world_named(dir, seed_fallback, world_name, gamemode, preload)
+        {
             Ok(opened) => {
                 let generator: Arc<dyn ChunkGenerator> = Arc::new(WorldGenerator::new(opened.seed));
                 let (generation_workers, population_workers, chunk_data_workers) =
@@ -268,7 +295,13 @@ impl World {
                     ),
                     generator,
                     modifications: ModIndex::new(),
-                    stored_chunks: HashMap::new(),
+                    stored_index: HashMap::with_hasher(BuildHasherDefault::default()),
+                    stored_cache: Mutex::new(StoredChunkCache {
+                        map: HashMap::new(),
+                        clock: 0,
+                    }),
+                    stored_cache_limit: if preload { usize::MAX } else { cached_chunks.max(16) },
+                    preload_world: preload,
                     chunk_cache: HashMap::new(),
                     generated_cache: Mutex::new(HashMap::new()),
                     pending_generation: std::collections::HashSet::new(),

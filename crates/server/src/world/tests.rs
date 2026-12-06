@@ -205,6 +205,49 @@ fn block_edits_persist_across_world_reopen() {
 }
 
 #[test]
+fn lazy_loading_keeps_lru_bounded_and_persists_edits() {
+    let dir = std::env::temp_dir().join(format!("pl-world-lazy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    {
+        let mut world = World::open_named(&dir, 2, "PureLegacy", 1, false, 64);
+        world.wait_for_load();
+        ensure_populated_sync(&mut world, 0, 0);
+        world.set_block(1, 65, 1, 17, 0);
+        world.flush_save();
+        world.shutdown_storage();
+    }
+    {
+        let mut world = World::open_named(&dir, 2, "PureLegacy", 1, false, 64);
+        world.wait_for_load();
+        assert_eq!(world.get_block(1, 65, 1).0, 17);
+        // Flush any pending saves so eviction is not blocked by dirty chunks.
+        for _ in 0..200 {
+            world.flush_save();
+            world.take_dirty_chunks();
+            if world.save_dirty.is_empty() && world.save_inflight.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Touch far more chunks than the cache can hold: the LRU must stay bounded.
+        for cx in 0..40 {
+            for cz in 0..40 {
+                let _ = world.get_block(cx * 16 + 1, 65, cz * 16 + 1);
+            }
+        }
+        let protected = world.save_dirty.len() + world.save_inflight.len();
+        assert!(
+            world.stored_loaded_len() <= 64 + protected,
+            "LRU grew to {} (limit 64, protected {})",
+            world.stored_loaded_len(),
+            protected
+        );
+        world.shutdown_storage();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn extreme_coordinates_are_safe() {
     let mut world = World::new(1);
     let _ = world.peek_block(i32::MAX, 64, i32::MIN);

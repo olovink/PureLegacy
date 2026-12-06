@@ -175,7 +175,7 @@ impl World {
             // from storage. Purely generated/populated chunks are deterministic
             // and can be regenerated on restart, avoiding heavy DB writes.
             if self.modifications.contains_key(&(cx, cz))
-                || self.stored_chunks.contains_key(&(cx, cz))
+                || self.stored_contains(&(cx, cz))
             {
                 self.mark_save_dirty(cx, cz);
             }

@@ -10,6 +10,14 @@ pub(super) enum SaveMsg {
         key: Vec<u8>,
         resp: Sender<Option<Vec<u8>>>,
     },
+    /// Lazy chunk load: read one chunk's records from the database.
+    LoadChunk {
+        cx: i32,
+        cz: i32,
+        subchunk_ys: Vec<i8>,
+        has_data_2d: bool,
+        resp: Sender<Option<RawBedrockChunk>>,
+    },
     Flush(Sender<()>),
     Shutdown,
 }
@@ -19,9 +27,44 @@ pub(super) fn take_batch(msg: SaveMsg) -> Vec<ChunkSnapshot> {
         SaveMsg::Batch(batch) => batch,
         SaveMsg::SavePlayer { .. }
         | SaveMsg::LoadPlayer { .. }
+        | SaveMsg::LoadChunk { .. }
         | SaveMsg::Flush(_)
         | SaveMsg::Shutdown => Vec::new(),
     }
+}
+
+/// Read one chunk's persisted records (subchunks + 2D data) from the database.
+pub(super) fn handle_chunk_load(
+    db: &mut DB,
+    cx: i32,
+    cz: i32,
+    subchunk_ys: &[i8],
+    has_data_2d: bool,
+    resp: Sender<Option<RawBedrockChunk>>,
+) {
+    let mut chunk = RawBedrockChunk {
+        cx,
+        cz,
+        populated: true,
+        subchunks: Vec::new(),
+        data_2d: None,
+    };
+    for &y in subchunk_ys {
+        if let Some(data) = db.get(&subchunk_key(cx, cz, y)) {
+            if let Some(sub) = decode_subchunk(data, y) {
+                chunk.subchunks.push(sub);
+            }
+        }
+    }
+    if has_data_2d {
+        if let Some(data) = db.get(&key_with_tag(cx, cz, TAG_DATA_2D)) {
+            if data.len() == DATA_2D_SIZE {
+                chunk.data_2d = Some(data);
+            }
+        }
+    }
+    chunk.subchunks.sort_by_key(|s| s.sub_y);
+    let _ = resp.send(Some(chunk));
 }
 
 /// Service control messages while the initial DB scan is running.
@@ -40,6 +83,13 @@ pub(super) fn pump_during_scan(
             Ok(SaveMsg::LoadPlayer { key, resp }) => {
                 let _ = resp.send(handle_player_load(db, key));
             }
+            Ok(SaveMsg::LoadChunk {
+                cx,
+                cz,
+                subchunk_ys,
+                has_data_2d,
+                resp,
+            }) => handle_chunk_load(db, cx, cz, &subchunk_ys, has_data_2d, resp),
             Ok(SaveMsg::Flush(done)) => {
                 // Nothing to flush from scan itself; pending batches (if any) can wait.
                 flush_pending(db, pending, done_tx, metrics);
@@ -64,7 +114,7 @@ pub struct StorageWorker {
 }
 
 impl StorageWorker {
-    pub(super) fn spawn(mut db: DB, load_tx: Sender<LoadedWorldData>) -> Self {
+    pub(super) fn spawn(mut db: DB, load_tx: Sender<LoadedWorldData>, preload: bool) -> Self {
         let (tx, rx) = mpsc::sync_channel::<SaveMsg>(SAVE_QUEUE_BATCHES);
         let (done_tx, done_rx) = mpsc::channel::<Vec<SaveResult>>();
         let metrics = Arc::new(StorageMetrics::default());
@@ -79,7 +129,7 @@ impl StorageWorker {
                 let mut pending: Vec<ChunkSnapshot> = Vec::new();
                 let (scan, shutdown_requested) = {
                     let _prof = crate::profiler::scope("world_storage.load_db");
-                    load_db(&mut db, &rx, &done_tx, &thread_metrics, &mut pending)
+                    load_db(&mut db, &rx, &done_tx, &thread_metrics, &mut pending, preload)
                 };
                 let scan_ms = load_started.elapsed().as_secs_f64() * 1000.0;
                 crate::profiler::counter("world_storage.bedrock_chunks_scanned", scan.bedrock_chunks.len() as u64);
@@ -101,6 +151,7 @@ impl StorageWorker {
                         populated: scan.populated,
                         modifications: scan.modifications,
                         bedrock_chunks: scan.bedrock_chunks,
+                        stored_index: scan.stored_index,
                     });
                     worker_loop(&mut db, rx, done_tx, &thread_metrics, pending);
                 } else {
@@ -209,6 +260,31 @@ impl StorageWorker {
         resp_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
     }
 
+    /// Read one chunk's persisted records on the storage thread (lazy loading).
+    pub fn load_chunk(
+        &self,
+        cx: i32,
+        cz: i32,
+        subchunk_ys: &[i8],
+        has_data_2d: bool,
+    ) -> Option<RawBedrockChunk> {
+        let (resp_tx, resp_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(SaveMsg::LoadChunk {
+                cx,
+                cz,
+                subchunk_ys: subchunk_ys.to_vec(),
+                has_data_2d,
+                resp: resp_tx,
+            })
+            .is_err()
+        {
+            return None;
+        }
+        resp_rx.recv_timeout(Duration::from_secs(2)).ok().flatten()
+    }
+
     pub fn shutdown(&mut self) {
         if self.closed {
             return;
@@ -276,6 +352,13 @@ pub(super) fn worker_loop(
             SaveMsg::LoadPlayer { key, resp } => {
                 let _ = resp.send(handle_player_load(db, key));
             }
+            SaveMsg::LoadChunk {
+                cx,
+                cz,
+                subchunk_ys,
+                has_data_2d,
+                resp,
+            } => handle_chunk_load(db, cx, cz, &subchunk_ys, has_data_2d, resp),
             SaveMsg::Batch(batch) => {
                 pending.extend(batch);
                 // Coalesce whatever is already queued, up to one write batch.
@@ -289,6 +372,13 @@ pub(super) fn worker_loop(
                         Ok(SaveMsg::LoadPlayer { key, resp }) => {
                             let _ = resp.send(handle_player_load(db, key));
                         }
+                        Ok(SaveMsg::LoadChunk {
+                            cx,
+                            cz,
+                            subchunk_ys,
+                            has_data_2d,
+                            resp,
+                        }) => handle_chunk_load(db, cx, cz, &subchunk_ys, has_data_2d, resp),
                         Ok(SaveMsg::Flush(done)) => {
                             flush_pending(db, &mut pending, &done_tx, metrics);
                             if let Err(e) = db.flush() {

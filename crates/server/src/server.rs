@@ -20,8 +20,8 @@ const STORAGE_METRICS_WINDOW: std::time::Duration = std::time::Duration::from_se
 const MAX_BULK_PACKETS_PER_FLUSH: usize = 4;
 // Cap for compression jobs queued/in-progress (bounds packet + encoded memory).
 const MAX_COMPRESS_INFLIGHT: usize = 8;
-const MAX_OUTBOX_PACKETS: usize = 512;
-const MAX_OUTBOX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_OUTBOX_PACKETS: usize = 768;
+const MAX_OUTBOX_BYTES: usize = 6 * 1024 * 1024;
 const OUTBOX_PRESSURE_CHUNK_DROP_INCREMENT: u8 = 4;
 const OUTBOX_PRESSURE_PACKET_DROP_INCREMENT: u8 = 1;
 /// Ticks kept in the rolling TPS/MSPT windows (5 s at 20 TPS).
@@ -143,7 +143,14 @@ impl Server {
             "World '{}' at {} (seed fallback: {})",
             world_name, world_dir, seed
         );
-        let world = World::open_named(&world_dir, seed, &world_name, config.gamemode);
+        let world = World::open_named(
+            &world_dir,
+            seed,
+            &world_name,
+            config.gamemode,
+            config.world_preload,
+            config.world_cached_chunks,
+        );
         let world_time =
             crate::world_storage::read_level_dat_time(std::path::Path::new(&world_dir));
         let mut admin = admin::AdminLists::load(".");

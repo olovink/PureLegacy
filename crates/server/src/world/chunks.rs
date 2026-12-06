@@ -16,7 +16,7 @@ impl World {
         for (cx, cz, chunk) in self.chunk_worker.drain_completed(WORKER_RESULTS_PER_POLL) {
             let key = (cx, cz);
             self.pending_generation.remove(&key);
-            if self.stored_chunks.contains_key(&key) {
+            if self.stored_contains(&key) {
                 continue;
             }
             let mut cache = self
@@ -111,6 +111,108 @@ impl World {
         self.dirty_chunks.insert(key);
     }
 
+    /// Length of the in-memory stored-chunk cache.
+    pub(super) fn stored_loaded_len(&self) -> usize {
+        let cache = self
+            .stored_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cache.map.len()
+    }
+
+    /// Is the chunk persisted on disk (loaded or indexed)?
+    pub(super) fn stored_contains(&self, key: &(i32, i32)) -> bool {
+        {
+            let cache = self
+                .stored_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if cache.map.contains_key(key) {
+                return true;
+            }
+        }
+        self.stored_index.contains_key(key)
+    }
+
+    /// Insert a stored chunk into the bounded LRU.
+    pub(super) fn stored_insert(&self, key: (i32, i32), chunk: Arc<GeneratedChunk>) {
+        let mut cache = self
+            .stored_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cache.clock += 1;
+        let now = cache.clock;
+        cache.map.insert(key, (chunk, now));
+        self.evict_stored_cache(&mut cache);
+    }
+
+    /// Get a stored chunk from the LRU, loading it from LevelDB if indexed.
+    /// Returns `None` when the chunk is neither cached nor persisted.
+    pub(super) fn stored_get(&self, key: (i32, i32)) -> Option<Arc<GeneratedChunk>> {
+        let key = (clamp_chunk(key.0), clamp_chunk(key.1));
+        let mut cache = self
+            .stored_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cache.clock += 1;
+        let now = cache.clock;
+        if let Some((chunk, used)) = cache.map.get_mut(&key) {
+            *used = now;
+            return Some(Arc::clone(chunk));
+        }
+        if !self.stored_index.contains_key(&key) || self.storage.is_none() {
+            return None;
+        }
+        drop(cache);
+        let chunk = self.load_stored_chunk(key)?;
+        self.stored_insert(key, Arc::clone(&chunk));
+        Some(chunk)
+    }
+
+    /// Read one indexed chunk from LevelDB and convert it to the in-memory form.
+    fn load_stored_chunk(&self, key: (i32, i32)) -> Option<Arc<GeneratedChunk>> {
+        let meta = self.stored_index.get(&key)?;
+        let storage = self.storage.as_ref()?;
+        let raw = storage.load_chunk(key.0, key.1, &meta.subchunk_ys, meta.has_data_2d)?;
+        let (_, (generated, _populated)) =
+            Self::stored_chunk_to_generated(self.generator.as_ref(), raw)?;
+        Some(Arc::new(generated))
+    }
+
+    fn stored_meta_populated(&self, key: &(i32, i32)) -> bool {
+        self.stored_index
+            .get(key)
+            .map(|m| m.populated)
+            .unwrap_or(false)
+    }
+
+    /// Evict least-recently-used stored chunks, never dropping unsaved edits.
+    fn evict_stored_cache(&self, cache: &mut super::StoredChunkCache) {
+        if self.preload_world {
+            return;
+        }
+        while cache.map.len() > self.stored_cache_limit {
+            let mut victim: Option<(i32, i32)> = None;
+            let mut oldest = u64::MAX;
+            for (k, (_, used)) in cache.map.iter() {
+                // Never drop chunks whose edits are not durable yet.
+                if self.save_dirty.contains_key(k) || self.save_inflight.contains_key(k) {
+                    continue;
+                }
+                if *used < oldest {
+                    oldest = *used;
+                    victim = Some(*k);
+                }
+            }
+            match victim {
+                Some(k) => {
+                    cache.map.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
     pub(super) fn try_ready_generated_chunk(
         &mut self,
         chunk_x: i32,
@@ -119,8 +221,14 @@ impl World {
         let chunk_x = clamp_chunk(chunk_x);
         let chunk_z = clamp_chunk(chunk_z);
         let key = (chunk_x, chunk_z);
-        if let Some(chunk) = self.stored_chunks.get(&key) {
-            return Some(Arc::clone(chunk));
+        if let Some(chunk) = self.stored_get(key) {
+            // Persisted chunks are authoritative: mark the pipeline so no
+            // population/worldgen pass regenerates them from scratch.
+            if self.stored_meta_populated(&key) {
+                self.pipeline.mark_generated(chunk_x, chunk_z);
+                self.pipeline.mark_populated(chunk_x, chunk_z);
+            }
+            return Some(chunk);
         }
         {
             let cache = self
@@ -143,8 +251,8 @@ impl World {
         let chunk_x = clamp_chunk(chunk_x);
         let chunk_z = clamp_chunk(chunk_z);
         let key = (chunk_x, chunk_z);
-        if let Some(chunk) = self.stored_chunks.get(&key) {
-            return Arc::clone(chunk);
+        if let Some(chunk) = self.stored_get(key) {
+            return chunk;
         }
         {
             let cache = self
@@ -170,7 +278,7 @@ impl World {
                     break;
                 }
                 // Keep chunks that are currently stored/authoritative references.
-                if self.stored_chunks.contains_key(k) {
+                if self.stored_contains(k) {
                     continue;
                 }
                 remove.push(*k);
@@ -224,8 +332,8 @@ impl World {
         if !self.pipeline.is_populated(chunk_x, chunk_z) {
             return;
         }
-        let chunk = if let Some(c) = self.stored_chunks.get(&key) {
-            Arc::clone(c)
+        let chunk = if let Some(c) = self.stored_get(key) {
+            c
         } else {
             let cache = self
                 .generated_cache
@@ -346,8 +454,8 @@ impl World {
         let mut out: [Option<Arc<GeneratedChunk>>; 4] = [None, None, None, None];
         let mut need_cache = false;
         for (i, key) in coords.iter().copied().enumerate() {
-            if let Some(c) = self.stored_chunks.get(&key) {
-                out[i] = Some(Arc::clone(c));
+            if let Some(c) = self.stored_get(key) {
+                out[i] = Some(c);
             } else {
                 need_cache = true;
             }

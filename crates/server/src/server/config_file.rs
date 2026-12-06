@@ -63,6 +63,11 @@ pub struct Config {
     pub world_seed: Option<i64>,
     /// Optional explicit world directory (`world-directory`).
     pub world_directory: Option<String>,
+    /// Keep the whole world in RAM at startup (Bukkit-style preload).
+    /// When false, only a compact index is kept and chunks are read on demand.
+    pub world_preload: bool,
+    /// Max stored chunks kept in RAM when `world_preload` is false (LRU).
+    pub world_cached_chunks: usize,
 
     /// zlib compression level for protocol batch packets (`network.compression-level`),
     /// `0..=9`, default 6 (LiteCore). `0` = stored zlib; small batches below the
@@ -101,6 +106,8 @@ impl Default for Config {
             world_name: "world".into(),
             world_seed: None,
             world_directory: None,
+            world_preload: false,
+            world_cached_chunks: 1024,
             compression_level: 9,
             plugins_dir: "plugins".into(),
         }
@@ -120,6 +127,12 @@ const DEFAULT_PURE_CONFIG: &str = r#"# PureLegacy settings (pure.yml)
 chunk-sending:
   per-tick: 32
   spawn-radius: 4
+
+world:
+  # true = keep the whole world in RAM at startup (Bukkit-style preload)
+  # false = compact index + on-demand chunk loading (low memory)
+  preload: false
+  max-cached-chunks: 1024
 
 network:
   query: true
@@ -521,6 +534,17 @@ fn apply_pure_section_key(config: &mut Config, section: &str, key: &str, value: 
             } else {
                 Some(value.to_string())
             };
+        }
+        ("world", "preload") => {
+            config.world_preload = matches!(
+                value.to_ascii_lowercase().as_str(),
+                "true" | "1" | "yes" | "on"
+            );
+        }
+        ("world", "max-cached-chunks") | ("world", "cached-chunks") => {
+            if let Ok(n) = value.parse::<usize>() {
+                config.world_cached_chunks = n.clamp(16, 1_000_000);
+            }
         }
         ("plugins", "directory")
         | ("plugins", "dir")

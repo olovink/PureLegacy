@@ -362,7 +362,10 @@ impl Server {
                     }
                     let wire_len = encoded.len() as u64;
                     let ok = if let Some(session) = encryptions.get_mut(addr) {
-                        let encrypted = session.encrypt(&encoded);
+                        let encrypted = {
+                            let _e = crate::profiler::scope("net.encrypt");
+                            session.encrypt(&encoded)
+                        };
                         let _s = crate::profiler::scope("net.rak_send");
                         rak.send(addr, &encrypted, RELIABILITY_RELIABLE_ORDERED)
                     } else {
@@ -385,7 +388,10 @@ impl Server {
                     } else {
                         if let Some(session) = encryptions.get_mut(addr) {
                             send_bulk_prefix(&bulk, MAX_BULK_PACKETS_PER_FLUSH, |packet| {
-                                let encrypted = session.encrypt(packet);
+                                let encrypted = {
+                                    let _e = crate::profiler::scope("net.encrypt");
+                                    session.encrypt(packet)
+                                };
                                 let _s = crate::profiler::scope("net.rak_send");
                                 rak.send(addr, &encrypted, RELIABILITY_RELIABLE_ORDERED)
                             })

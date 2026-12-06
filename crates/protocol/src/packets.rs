@@ -102,10 +102,21 @@ pub fn start_game(
     w.string(""); // premiumWorldTemplateId
     w.into_vec()
 }
+/// `SetTimePacket` (0x0a), protocol-113 layout: `time` (varint).
 pub fn set_time(time: i32) -> Vec<u8> {
     let mut w = Writer::with_id(ids::SET_TIME);
     w.varint(time);
     w.into_vec()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetTimeInput {
+    pub time: i32,
+}
+
+pub fn parse_set_time_full(payload: &[u8]) -> Result<SetTimeInput> {
+    let mut r = Reader::new(payload);
+    Ok(SetTimeInput { time: r.varint()? })
 }
 pub fn set_spawn_position(spawn_type: i32, x: i32, y: i32, z: i32, forced: bool) -> Vec<u8> {
     let mut w = Writer::with_id(ids::SET_SPAWN_POSITION);
@@ -622,6 +633,21 @@ pub fn mob_armor_equipment(entity_runtime_id: u64, armor: &[Item; 4]) -> Vec<u8>
     }
     w.into_vec()
 }
+/// `RespawnPacket` (0x2d) state values.
+///
+/// Protocol 113 (1.1.5) carries only the position, so these values are not
+/// written on the wire. They document the later (protocol 385+) state machine
+/// and are kept for callers that mirror it.
+pub const RESPAWN_STATE_SEARCHING_FOR_SPAWN: u8 = 0;
+pub const RESPAWN_STATE_READY_TO_SPAWN: u8 = 1;
+pub const RESPAWN_STATE_CLIENT_READY_TO_SPAWN: u8 = 2;
+
+/// Build a `RespawnPacket` (0x2d) for protocol 113.
+///
+/// The wire layout is a single `vec3f` (three little-endian `f32`): the
+/// position the client should respawn at, normally eye height. The state byte
+/// and actor runtime id were added in protocol 385, so position-only is the
+/// complete packet for 1.1.5.
 pub fn respawn(x: f32, y: f32, z: f32) -> Vec<u8> {
     let mut w = Writer::with_id(ids::RESPAWN);
     w.vec3f(x, y, z);
@@ -1208,12 +1234,16 @@ pub fn parse_interact(payload: &[u8]) -> Result<InteractInput> {
     })
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RespawnInput {
     pub x: f32,
     pub y: f32,
     pub z: f32,
 }
+/// Decode the `vec3f` body of a protocol-113 `RespawnPacket`.
+///
+/// 1.1.5 clients normally respawn via `PlayerActionPacket` (`ACTION_RESPAWN`),
+/// but some send this packet directly, so the body is accepted as well.
 pub fn parse_respawn(payload: &[u8]) -> Result<RespawnInput> {
     let mut r = Reader::new(payload);
     let (x, y, z) = r.vec3f()?;
@@ -3105,6 +3135,24 @@ mod tests {
     }
 
     #[test]
+    fn respawn_wire_layout_is_protocol_113_vec3f() {
+        let pkt = respawn(1.5, 64.0, -2.25);
+        assert_eq!(pkt[0], ids::RESPAWN);
+        // protocol 113: packet id + vec3f only (no state byte/runtime id).
+        assert_eq!(pkt.len(), 1 + 3 * std::mem::size_of::<f32>());
+        assert_eq!(
+            parse_respawn(&pkt[1..]).unwrap(),
+            RespawnInput {
+                x: 1.5,
+                y: 64.0,
+                z: -2.25,
+            }
+        );
+        // A truncated body is rejected instead of being read as zeros.
+        assert!(parse_respawn(&pkt[1..pkt.len() - 1]).is_err());
+    }
+
+    #[test]
     fn more_simple_packet_parsers_roundtrip() {
         assert_eq!(
             parse_container_close(payload_id(&container_close(5), ids::CONTAINER_CLOSE))
@@ -3202,6 +3250,19 @@ mod tests {
         assert_eq!(
             (p.kind, p.source.as_str(), p.message.as_str()),
             (TEXT_CHAT, "s", "m")
+        );
+    }
+
+    #[test]
+    fn set_time_roundtrip() {
+        let pkt = set_time(6000);
+        assert_eq!(
+            parse_set_time(payload_id(&pkt, ids::SET_TIME)).unwrap(),
+            6000
+        );
+        assert_eq!(
+            parse_set_time_full(payload_id(&pkt, ids::SET_TIME)).unwrap(),
+            SetTimeInput { time: 6000 }
         );
     }
 

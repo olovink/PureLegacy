@@ -1,4 +1,4 @@
-﻿//! Core server orchestrator: RakNet events, tick loop, outbound batching, and player lifecycle.
+//! Core server orchestrator: RakNet events, tick loop, outbound batching, and player lifecycle.
 
 use protocol::{batch, ids, packets, Reader};
 use raknet::{RakEvent, RakNet, RELIABILITY_RELIABLE_ORDERED};
@@ -193,6 +193,10 @@ impl Server {
         let _prof = crate::profiler::scope("server.tick");
         self.tick += 1;
         self.world_time = (self.world_time + 1).rem_euclid(DAY_LENGTH_TICKS);
+        // Periodic time sync (vanilla clients expect SetTimePacket updates).
+        if self.tick % 200 == 0 {
+            self.broadcast(&[packets::set_time(self.world_time)], None);
+        }
         if !self.spawn_prewarmed && self.world.is_world_loaded() {
             self.spawn_prewarmed = true;
             let (sx, _sy, sz) = self.world.spawn_point();
@@ -242,7 +246,11 @@ impl Server {
     fn tick_plugins(&mut self) {
         let uptime = self.started_at.elapsed().as_secs_f64().max(0.001);
         let tps = (self.tick as f64 / uptime).min(20.0);
-        let mspt = if self.tick > 0 { 1000.0 / tps.max(0.001) } else { 0.0 };
+        let mspt = if self.tick > 0 {
+            1000.0 / tps.max(0.001)
+        } else {
+            0.0
+        };
 
         let sessions = self.rak.session_stats();
         let avg_ping_ms = if sessions.is_empty() {
@@ -714,5 +722,3 @@ mod outbox_tests {
         assert_eq!(sent, 8);
     }
 }
-
-

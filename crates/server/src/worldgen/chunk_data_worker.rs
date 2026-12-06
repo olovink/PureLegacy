@@ -283,6 +283,7 @@ fn worker_loop(job_rx: Arc<Mutex<Receiver<ChunkDataJob>>>, res_tx: SyncSender<Ch
     }
 }
 
+#[allow(dead_code)]
 pub fn build_chunk_payload(
     cx: i32,
     cz: i32,

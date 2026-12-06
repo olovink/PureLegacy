@@ -456,33 +456,6 @@ impl Server {
         false
     }
 
-    fn rak_send(&mut self, addr: &SocketAddr, payload: &[u8], reliability: u8) -> bool {
-        if tracing::enabled!(tracing::Level::DEBUG) {
-            let preview_len = payload.len().min(64);
-            let mut hex = String::with_capacity(preview_len * 2);
-            for b in &payload[..preview_len] {
-                use std::fmt::Write as _;
-                let _ = write!(&mut hex, "{:02x}", b);
-            }
-            tracing::debug!(
-                %addr,
-                payload_len = payload.len(),
-                first_byte = payload.first().copied().unwrap_or(0),
-                encrypted_session = self.encryptions.contains_key(addr),
-                reliability,
-                preview_len,
-                preview_hex = %hex,
-                "outgoing game packet"
-            );
-        }
-        if let Some(session) = self.encryptions.get_mut(addr) {
-            let encrypted = session.encrypt(payload);
-            self.rak.send(addr, &encrypted, reliability)
-        } else {
-            self.rak.send(addr, payload, reliability)
-        }
-    }
-
     pub(crate) fn send_mcpe(&mut self, addr: SocketAddr, pkts: &[Vec<u8>]) {
         if pkts.is_empty() {
             return;

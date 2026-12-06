@@ -1,4 +1,7 @@
-﻿use std::ffi::{c_char, c_void, CStr, CString};
+﻿// Plugin ABI surface is consumed dynamically by loaded plugins.
+#![allow(dead_code)]
+
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 
 use tracing::{error, info, warn};

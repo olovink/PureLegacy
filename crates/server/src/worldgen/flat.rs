@@ -9,6 +9,10 @@
 //! Block identifiers accept numeric Bedrock ids (`1`, `3:0`), `minecraft:`
 //! resource names, or short names (`bedrock`, `dirt`, `grass`, `stone`…).
 
+// Reference port kept for parity with vanilla; not every path is wired into
+// the active world generator yet.
+#![allow(dead_code)]
+
 use super::biome::Biome;
 use super::block_access::GenWorld;
 use super::features::{gen_dungeon, gen_lake};
@@ -322,7 +326,7 @@ impl ChunkGeneratorFlat {
     }
 
     /// `ChunkGeneratorFlat.provideChunk`.
-    pub fn generate_chunk(&self, chunk_x: i32, chunk_z: i32) -> GeneratedChunk {
+    pub fn generate_chunk(&self, _chunk_x: i32, _chunk_z: i32) -> GeneratedChunk {
         let mut primer = ChunkPrimer::new();
 
         for (y, state) in self.cached_blocks.iter().enumerate() {

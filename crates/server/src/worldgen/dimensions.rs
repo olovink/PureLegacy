@@ -5,6 +5,9 @@
 //! `ChunkGeneratorEnd`, allowing the same asynchronous chunk pipeline to be
 //! reused for Nether and End worlds.
 
+// These generators are not wired into world selection yet.
+#![allow(dead_code)]
+
 use super::biome::Biome;
 use super::generator::{ChunkGenerator, GeneratedChunk};
 use super::java_random::JavaRandom;

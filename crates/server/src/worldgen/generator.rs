@@ -173,6 +173,7 @@ impl WorldGenerator {
     }
 
     /// `worldObj.setSeaLevel(settings.seaLevel)`.
+    #[allow(dead_code)]
     pub fn sea_level(&self) -> i32 {
         self.settings.sea_level
     }
@@ -585,6 +586,7 @@ impl WorldGenerator {
         }
     }
 
+    #[allow(dead_code)]
     pub fn generate_chunk(&self, chunk_x: i32, chunk_z: i32) -> GeneratedChunk {
         self.generate_base_chunk(chunk_x, chunk_z)
     }

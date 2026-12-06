@@ -62,6 +62,7 @@ struct VillagePalette {
     foundation: u8,
     log: u8,
     log_meta: u8,
+    #[allow(dead_code)]
     stair: u8,
 }
 

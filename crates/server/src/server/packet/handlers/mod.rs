@@ -39,10 +39,7 @@ impl Server {
         let payload: &[u8] = if self.encryptions.contains_key(&addr) {
             let session = self.encryptions.get_mut(&addr).unwrap();
             match session.decrypt(payload) {
-                Ok(p) => {
-                    payload_owned = Some(p);
-                    payload_owned.as_deref().unwrap()
-                }
+                Ok(p) => payload_owned.get_or_insert(p).as_slice(),
                 Err(e) => {
                     warn!(%addr, error=%e, "encrypted packet decrypt failed");
                     return;
@@ -73,11 +70,11 @@ impl Server {
                 }
             }
             if let Some((p, session)) = chosen {
-                payload_owned = Some(p);
+                let decrypted = payload_owned.get_or_insert(p).as_slice();
                 self.encryptions.insert(addr, session);
                 self.pending_encryptions.remove(&addr);
                 warn!(%addr, tried, derivation_ok, matched=matched_name, "pending encryption speculative decrypt succeeded");
-                payload_owned.as_deref().unwrap()
+                decrypted
             } else {
                 let (salt_len, client_pub_len) = pending
                     .as_ref()

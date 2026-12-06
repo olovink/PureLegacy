@@ -253,6 +253,7 @@ pub struct OpenedWorld {
 
 /// Open the database and start background scan + write-behind worker.
 /// Returns quickly; world data arrives via `OpenedWorld::load_rx`.
+#[allow(dead_code)]
 pub fn open_world(dir: impl AsRef<Path>, seed_fallback: i64) -> Result<OpenedWorld, String> {
     open_world_named(dir, seed_fallback, "PureLegacy", 1)
 }
@@ -316,7 +317,7 @@ pub(super) struct ScanResult {
     pub bedrock_chunks: Vec<RawBedrockChunk>,
 }
 
-pub(super) fn load_db(
+pub(in crate::world_storage) fn load_db(
     db: &mut DB,
     rx: &Receiver<worker::SaveMsg>,
     done_tx: &Sender<Vec<SaveResult>>,

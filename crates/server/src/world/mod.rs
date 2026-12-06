@@ -240,6 +240,7 @@ impl World {
         }
     }
 
+    #[allow(dead_code)]
     pub fn open(dir: impl AsRef<std::path::Path>, seed_fallback: i64) -> Self {
         Self::open_named(dir, seed_fallback, "PureLegacy", 1)
     }

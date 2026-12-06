@@ -4,6 +4,9 @@
 //! `ServerToClientHandshake`, expects `ClientToServerHandshake`, then encrypts
 //! all game packets with AES-256-CFB8 and an 8-byte SHA-256 checksum trailer.
 
+// Handshake helpers stay compiled even while encryption is disabled by default.
+#![allow(dead_code)]
+
 use aes::Aes256;
 use cfb8::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use p384::ecdh::diffie_hellman;

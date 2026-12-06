@@ -2398,9 +2398,6 @@ mod populator_facing_tests {
 
     #[test]
     fn big_mushroom_cap_facing_is_per_position() {
-        let mut w = MockWorld::default();
-        w.set_block(0, 0, 0, DIRT, 0);
-        let mut rng = JavaRandom::new(42);
         // force brown mushroom + no height doubling by retrying seeds until placed
         for seed in 0..50 {
             let mut w = MockWorld::default();

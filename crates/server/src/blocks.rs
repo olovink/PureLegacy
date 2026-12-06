@@ -28,6 +28,5 @@ include!("blocks/runtime/queries.rs");
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::types::Item;
     include!("blocks/runtime/tests.rs");
 }

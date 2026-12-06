@@ -1,7 +1,4 @@
 
-    use super::*;
-    use protocol::types::Item;
-
     fn tool(id: i32) -> Item {
         Item::new(id, 0, 1)
     }

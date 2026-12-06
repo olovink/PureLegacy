@@ -438,9 +438,12 @@ pub fn write_report_file(rows: &[(String, u64, f64, f64, f64, f64)]) -> std::io:
 }
 
 /// Write a complete report: timing scopes (rich percentiles) + counters +
-/// gauges + system metrics. `logs/profiler-latest.txt`.
+/// gauges + system metrics. `logs/profiler-full.txt`.
+///
+/// Separate from `logs/profiler-latest.txt` (periodic 6-column scope dump and
+/// `write_report_file`) so a periodic `log_report` can't clobber this.
 pub fn write_full_report() -> std::io::Result<PathBuf> {
-    let path = PathBuf::from("logs/profiler-latest.txt");
+    let path = PathBuf::from("logs/profiler-full.txt");
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

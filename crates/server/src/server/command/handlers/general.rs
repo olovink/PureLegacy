@@ -410,7 +410,7 @@ pub(in crate::server::command) fn cmd_profiler(
                 }
             }
             lines.extend(system_lines(&sys));
-            lines.push("§7File: logs/profiler-latest.txt".to_string());
+            lines.push("§7File: logs/profiler-full.txt".to_string());
             origin.reply(server, lines.join("\n"));
         }
         _ => {

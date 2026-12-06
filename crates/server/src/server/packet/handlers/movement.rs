@@ -1,12 +1,9 @@
 use protocol::packets;
-use protocol::types;
 use std::net::SocketAddr;
 
 use crate::server::Server;
 
 const TELEPORT_MOVE_MODE: u8 = 2;
-const FALL_DAMAGE_THRESHOLD: f32 = 3.0;
-const VERTICAL_MOVEMENT_EPSILON: f32 = 0.001;
 
 impl Server {
     pub(crate) fn teleport_player(
@@ -80,89 +77,35 @@ impl Server {
             return Ok(());
         }
 
-        let (old_cx, old_cz, pkt, fall_damage, metadata) = {
+        let (_old_cx, _old_cz, pkt, fall_damage, metadata, mode) = {
             let Some(p) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
-            if !p.is_spawned() || i.entity_runtime_id != p.runtime_id {
-                return Ok(());
-            }
-            // Dead players cannot move or relay positions until respawn.
-            if p.dead {
-                return Ok(());
-            }
-
-            let old = p.chunk_pos();
-            let teleport = i.mode == TELEPORT_MOVE_MODE;
-            let old_riding = p.riding_runtime_id;
-            // A client may not ride itself. The riding runtime id is retained
-            // for metadata and future vehicle handling.
-            p.riding_runtime_id = if i.riding_runtime_id == p.runtime_id {
-                0
-            } else {
-                i.riding_runtime_id
-            };
-            if teleport {
-                // Teleport ACKs never contribute to fall distance.
-                p.fall_distance = 0.0;
-                p.jumping = false;
-            }
-
-            // Track fall distance from authoritative y deltas. Teleports and
-            // creative/spectator movement bypass fall damage.
-            let new_feet = i.position.1 - types::PLAYER_EYE_HEIGHT;
-            let can_fall = i.mode != TELEPORT_MOVE_MODE && (p.gamemode == 0 || p.gamemode == 2);
-            let mut fall_damage = 0i32;
-            if can_fall {
-                if i.on_ground {
-                    if !p.on_ground && p.fall_distance > FALL_DAMAGE_THRESHOLD {
-                        fall_damage = crate::server::player::fall_damage(p.fall_distance);
-                    }
-                    p.fall_distance = 0.0;
-                } else if new_feet < p.y - VERTICAL_MOVEMENT_EPSILON {
-                    p.fall_distance += p.y - new_feet;
-                } else if new_feet > p.y + VERTICAL_MOVEMENT_EPSILON {
-                    p.fall_distance = 0.0;
-                }
-            } else {
-                p.fall_distance = 0.0;
-            }
-
-            // Finite + clamped: a hostile client can't poison world state,
-            // chunk coordinates, or downstream `i32` chunk arithmetic.
-            p.apply_move(
-                i.position.0,
-                i.position.1,
-                i.position.2,
-                i.pitch,
-                i.yaw,
-                i.body_yaw,
-                i.on_ground,
-            );
-
+            let mode = i.mode;
+            // Server-authoritative movement + fall accounting in `Player`.
+            let outcome = p.apply_move_player(&i);
             let pkt = packets::move_player_with_head_yaw(
                 p.runtime_id,
                 (p.x, p.eye_y(), p.z),
                 p.pitch,
                 p.yaw,
                 p.head_yaw,
-                i.mode,
+                mode,
                 p.on_ground,
             );
-            let metadata = if p.riding_runtime_id != old_riding {
+            let metadata = if outcome.metadata_changed {
                 Some(p.metadata_packet())
             } else {
                 None
             };
-
-            (old.0, old.1, pkt, fall_damage, metadata)
+            (outcome.old_chunk.0, outcome.old_chunk.1, pkt, outcome.fall_damage, metadata, mode)
         };
 
         if fall_damage > 0 {
             self.damage_player(addr, fall_damage);
         }
 
-        if i.mode == TELEPORT_MOVE_MODE {
+        if mode == crate::server::player::movement::TELEPORT_MOVE_MODE {
             tracing::debug!(
                 %addr,
                 cause = i.teleport_int1,
@@ -176,13 +119,6 @@ impl Server {
         self.broadcast(&[pkt], Some(addr));
         if let Some(metadata) = metadata {
             self.broadcast(&[metadata], None);
-        }
-
-        if let Some(p) = self.players.get_mut(&addr) {
-            let (cx, cz) = p.chunk_pos();
-            if (cx, cz) != (old_cx, old_cz) {
-                p.on_chunk_changed(old_cx, old_cz);
-            }
         }
 
         // Chunk streaming is handled once by the game tick after this packet.

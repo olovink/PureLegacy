@@ -75,3 +75,81 @@ impl Player {
         sneaking_changed
     }
 }
+
+/// `MovePlayer` teleport mode.
+pub const TELEPORT_MOVE_MODE: u8 = 2;
+const FALL_DAMAGE_THRESHOLD: f32 = 3.0;
+const VERTICAL_MOVEMENT_EPSILON: f32 = 0.001;
+
+/// Result of `Player::apply_move_player`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MoveOutcome {
+    pub fall_damage: i32,
+    pub metadata_changed: bool,
+    pub old_chunk: (i32, i32),
+}
+
+impl Player {
+    /// Apply a `MovePlayerPacket`, server-authoritative (finite+clamped).
+    ///
+    /// Returns `MoveOutcome` (`fall_damage`, `metadata_changed`, `old_chunk`).
+    /// Broadcasting stays in `packet::handlers`. Dead/unspawned/self-riding/
+    /// non-finite are handled; teleport clears fall; survival/adventure fall
+    /// damage tracked from authoritative y; creative/spectator reset fall.
+    pub fn apply_move_player(&mut self, i: &protocol::packets::MovePlayerInput) -> MoveOutcome {
+        let mut out = MoveOutcome::default();
+        if !i.position.0.is_finite()
+            || !i.position.1.is_finite()
+            || !i.position.2.is_finite()
+            || !i.pitch.is_finite()
+            || !i.yaw.is_finite()
+            || !i.body_yaw.is_finite()
+        {
+            return out;
+        }
+        if !self.is_spawned() || i.entity_runtime_id != self.runtime_id || self.dead {
+            return out;
+        }
+
+        out.old_chunk = self.chunk_pos();
+        let teleport = i.mode == TELEPORT_MOVE_MODE;
+        let old_riding = self.riding_runtime_id;
+        // A client may not ride itself.
+        self.riding_runtime_id = if i.riding_runtime_id == self.runtime_id {
+            0
+        } else {
+            i.riding_runtime_id
+        };
+        if teleport {
+            self.fall_distance = 0.0;
+            self.jumping = false;
+        }
+
+        let new_feet = i.position.1 - types::PLAYER_EYE_HEIGHT;
+        let can_fall = !teleport && (self.is_survival() || self.is_adventure());
+        if can_fall {
+            if i.on_ground {
+                if !self.on_ground && self.fall_distance > FALL_DAMAGE_THRESHOLD {
+                    out.fall_damage = super::fall_damage(self.fall_distance);
+                }
+                self.fall_distance = 0.0;
+            } else if new_feet < self.y - VERTICAL_MOVEMENT_EPSILON {
+                self.fall_distance += self.y - new_feet;
+            } else if new_feet > self.y + VERTICAL_MOVEMENT_EPSILON {
+                self.fall_distance = 0.0;
+            }
+        } else {
+            self.fall_distance = 0.0;
+        }
+
+        self.apply_move(i.position.0, i.position.1, i.position.2, i.pitch, i.yaw, i.body_yaw, i.on_ground);
+        out.metadata_changed = self.riding_runtime_id != old_riding;
+
+        // chunk streaming happens in `packet::handlers`.
+        let new_chunk = self.chunk_pos();
+        if new_chunk != out.old_chunk {
+            self.on_chunk_changed(out.old_chunk.0, out.old_chunk.1);
+        }
+        out
+    }
+}

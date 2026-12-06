@@ -843,4 +843,18 @@ mod tests {
         p.set_gamemode(2);
         assert!(!p.flying);
     }
+
+    #[test]
+    fn fall_damage_with_landing_blocks() {
+        use crate::blocks::ids;
+        use crate::server::player::combat::fall_damage_with_landing;
+        let d = 10.0f32;
+        assert_eq!(fall_damage_with_landing(d, ids::WATER), 0);
+        assert_eq!(fall_damage_with_landing(d, ids::SLIME), 0);
+        assert_eq!(fall_damage_with_landing(d, ids::AIR), 7); // base fall_damage(10)=7
+        assert_eq!(fall_damage_with_landing(d, ids::HAY_BLOCK), 1); // 7*0.2 floor=1
+        assert_eq!(fall_damage_with_landing(d, ids::BED), 3); // 7*0.5 floor=3
+        assert_eq!(fall_damage_with_landing(d, ids::BED), 3);
+        assert_eq!(fall_damage_with_landing(2.0, ids::AIR), 0); // <=3
+    }
 }

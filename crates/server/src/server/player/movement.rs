@@ -96,7 +96,7 @@ impl Player {
     /// Broadcasting stays in `packet::handlers`. Dead/unspawned/self-riding/
     /// non-finite are handled; teleport clears fall; survival/adventure fall
     /// damage tracked from authoritative y; creative/spectator reset fall.
-    pub fn apply_move_player(&mut self, i: &protocol::packets::MovePlayerInput) -> MoveOutcome {
+    pub fn apply_move_player(&mut self, i: &protocol::packets::MovePlayerInput, world: &crate::world::World) -> MoveOutcome {
         let mut out = MoveOutcome::default();
         if !i.position.0.is_finite()
             || !i.position.1.is_finite()
@@ -130,7 +130,7 @@ impl Player {
         if can_fall {
             if i.on_ground {
                 if !self.on_ground && self.fall_distance > FALL_DAMAGE_THRESHOLD {
-                    out.fall_damage = super::fall_damage(self.fall_distance);
+                    out.fall_damage = super::combat::fall_damage_with_landing(self.fall_distance, super::combat::landing_block_id(world, i.position.0, new_feet, i.position.2));
                 }
                 self.fall_distance = 0.0;
             } else if new_feet < self.y - VERTICAL_MOVEMENT_EPSILON {

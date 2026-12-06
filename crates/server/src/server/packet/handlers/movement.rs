@@ -83,7 +83,7 @@ impl Server {
             };
             let mode = i.mode;
             // Server-authoritative movement + fall accounting in `Player`.
-            let outcome = p.apply_move_player(&i);
+            let outcome = p.apply_move_player(&i, &self.world);
             let pkt = packets::move_player_with_head_yaw(
                 p.runtime_id,
                 (p.x, p.eye_y(), p.z),

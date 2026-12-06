@@ -139,7 +139,7 @@ impl Server {
             let Some(player) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
-            player.apply_entity_fall(i.entity_runtime_id, i.fall_distance)
+            player.apply_entity_fall(i.entity_runtime_id, i.fall_distance, &self.world)
         };
         if let Some(damage) = damage {
             self.damage_player(addr, damage);

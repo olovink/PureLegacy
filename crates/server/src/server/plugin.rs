@@ -76,6 +76,15 @@ unsafe extern "C" fn host_broadcast_popup(ctx: *mut c_void, msg: *const c_char) 
     state.popup_queue.push(text);
 }
 
+unsafe extern "C" fn host_broadcast_chat(ctx: *mut c_void, msg: *const c_char) {
+    if msg.is_null() {
+        return;
+    }
+    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else { return; };
+    let text = unsafe { CStr::from_ptr(msg) }.to_string_lossy().into_owned();
+    state.chat_queue.push(text);
+}
+
 static HOST_API: HostApi = HostApi {
     api_version: PLUGIN_API_VERSION,
     log: host_log,
@@ -86,6 +95,7 @@ static HOST_API: HostApi = HostApi {
     get_avg_ping_ms: host_get_avg_ping_ms,
     broadcast_tip: host_broadcast_tip,
     broadcast_popup: host_broadcast_popup,
+    broadcast_chat: host_broadcast_chat,
 };
 
 /// Host API passed to plugins. Function pointers are C ABI.
@@ -100,6 +110,8 @@ pub struct HostApi {
     pub get_avg_ping_ms: unsafe extern "C" fn(ctx: *mut c_void) -> f64,
     pub broadcast_tip: unsafe extern "C" fn(ctx: *mut c_void, msg: *const c_char),
     pub broadcast_popup: unsafe extern "C" fn(ctx: *mut c_void, msg: *const c_char),
+    // ABI v1 extension (appended for backward compat; old plugins don't read past this).
+    pub broadcast_chat: unsafe extern "C" fn(ctx: *mut c_void, msg: *const c_char),
 }
 
 /// Plugin metadata returned by the plugin.
@@ -142,6 +154,7 @@ pub struct HostState {
     pub tick: u64,
     pub tip_queue: Vec<String>,
     pub popup_queue: Vec<String>,
+    pub chat_queue: Vec<String>,
 }
 
 impl HostState {
@@ -165,6 +178,10 @@ impl HostState {
 
     pub fn drain_popups(&mut self) -> Vec<String> {
         std::mem::take(&mut self.popup_queue)
+    }
+
+    pub fn drain_chat(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.chat_queue)
     }
 }
 
@@ -472,12 +489,16 @@ impl PluginManager {
     }
 
     /// Tick all enabled plugins and return queued messages.
-    pub fn tick(&mut self) -> (Vec<String>, Vec<String>) {
+    pub fn tick(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
         let ctx = self.host_ctx();
         for plugin in self.plugins.iter_mut() {
             plugin.call_tick(ctx);
         }
-        (self.host_state.drain_tips(), self.host_state.drain_popups())
+        (
+            self.host_state.drain_tips(),
+            self.host_state.drain_popups(),
+            self.host_state.drain_chat(),
+        )
     }
 
     /// Disable and unload all plugins in reverse load order.

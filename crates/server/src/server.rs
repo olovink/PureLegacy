@@ -264,8 +264,8 @@ impl Server {
             state.tick = self.tick as u64;
         }
 
-        let (tips, popups) = self.plugins.tick();
-        if tips.is_empty() && popups.is_empty() {
+        let (tips, popups, chats) = self.plugins.tick();
+        if tips.is_empty() && popups.is_empty() && chats.is_empty() {
             return;
         }
         for msg in tips {
@@ -274,6 +274,10 @@ impl Server {
         }
         for msg in popups {
             let pkt = packets::text_popup(&msg);
+            self.broadcast(&[pkt], None);
+        }
+        for msg in chats {
+            let pkt = packets::text_raw(&msg);
             self.broadcast(&[pkt], None);
         }
     }

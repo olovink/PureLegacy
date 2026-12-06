@@ -5,6 +5,7 @@ pub mod chunks;
 pub mod combat;
 pub mod gamemode;
 pub mod inventory;
+pub mod metadata;
 pub mod movement;
 pub mod permissions;
 pub mod session;
@@ -13,7 +14,7 @@ pub mod persistence;
 pub use permissions::default_permissions;
 pub use inventory::{InventoryTransactionResult, PendingInventoryTransaction};
 
-use protocol::types::{self, Item, Metadata};
+use protocol::types::{self, Item};
 use std::collections::{HashSet, VecDeque};
 use std::hash::BuildHasherDefault;
 use std::sync::Arc;
@@ -280,20 +281,9 @@ impl Player {
 
     // --- Gameplay / inventory ---
 
-    pub fn metadata(&self) -> Metadata {
-        types::player_metadata(
-            &self.name,
-            self.sneaking,
-            self.sprinting,
-            self.gliding,
-            self.riding_runtime_id != 0,
-            self.using_item,
-        )
-    }
 
-    pub fn metadata_packet(&self) -> Vec<u8> {
-        protocol::packets::set_entity_data(self.runtime_id, &self.metadata())
-    }
+
+
 
     /// Inventory slot linked to the held hotbar slot; `None` when the link is
     /// cleared (`-1`), matching PMMP's `getItemInHand()`.

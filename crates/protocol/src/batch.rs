@@ -62,6 +62,48 @@ pub fn encode<P: AsRef<[u8]>>(packets: &[P]) -> Vec<u8> {
     out
 }
 
+/// Like [`encode`], but always uses zlib `Compression::fast` (level 1) for
+/// batches at/above `BATCH_THRESHOLD` instead of level 6.
+///
+/// **Wire-compatible**: output is still a valid zlib stream; any standard
+/// decoder (`decode`, clients) reads it identically. Trades a little output
+/// size for markedly less server CPU on large chunk batches. Small batches
+/// below the threshold keep `Compression::none`, same as [`encode`].
+pub fn encode_fast<P: AsRef<[u8]>>(packets: &[P]) -> Vec<u8> {
+    encode_with_compression(packets, Compression::fast())
+}
+
+fn encode_with_compression<P: AsRef<[u8]>>(packets: &[P], big_compression: Compression) -> Vec<u8> {
+    let inner_len = packets.iter().fold(0usize, |total, packet| {
+        let len = packet.as_ref().len();
+        total
+            .saturating_add(len)
+            .saturating_add(uvarint_len(len as u32))
+    });
+    let mut inner = Vec::with_capacity(inner_len);
+    let mut len_buf = [0u8; MAX_UVARINT_BYTES];
+    for packet in packets {
+        let packet = packet.as_ref();
+        let n = write_uvarint(&mut len_buf, packet.len() as u32);
+        inner.extend_from_slice(&len_buf[..n]);
+        inner.extend_from_slice(packet);
+    }
+
+    let compression = if inner_len >= BATCH_THRESHOLD {
+        big_compression
+    } else {
+        Compression::none()
+    };
+    let mut encoder = ZlibEncoder::new(Vec::new(), compression);
+    encoder.write_all(&inner).expect("zlib write cannot fail");
+    let compressed = encoder.finish().expect("zlib finish cannot fail");
+
+    let mut out = Vec::with_capacity(compressed.len() + 1);
+    out.push(ids::BATCH);
+    out.extend_from_slice(&compressed);
+    out
+}
+
 fn read_bounded<R: Read>(mut r: R, limit: usize) -> std::io::Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut buf = [0u8; IO_BUFFER_SIZE];
@@ -206,6 +248,22 @@ mod tests {
         let packets = vec![vec![0x5a; 96 * 1024]];
         let batch = encode(&packets);
         assert_eq!(decode(&batch).expect("large batch decode"), packets);
+    }
+
+    #[test]
+    fn encode_fast_is_wire_compatible_roundtrip() {
+        // Mixed content so compression level is exercised.
+        let packets = vec![
+            vec![0x5a; 96 * 1024],
+            (0..512u32).map(|i| i as u8).collect::<Vec<u8>>(),
+            vec![1, 2, 3, 4],
+        ];
+        let batch = encode_fast(&packets);
+        assert_eq!(batch[0], ids::BATCH);
+        assert_eq!(decode(&batch).expect("encode_fast decode"), packets);
+        // Small batch (below threshold) still valid (uncompressed zlib).
+        let small = encode_fast(&[vec![1, 2, 3]]);
+        assert_eq!(decode(&small).expect("small decode"), vec![vec![1, 2, 3]]);
     }
 
     #[test]

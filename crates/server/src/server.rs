@@ -53,7 +53,7 @@ pub mod admin;
 pub mod command;
 pub mod config_file;
 pub mod console;
-pub mod encryption;
+
 pub mod entity;
 pub mod packet;
 pub mod player;
@@ -110,10 +110,6 @@ pub struct Server {
     pub(crate) scratch_addrs: Vec<SocketAddr>,
     pub(crate) spawn_prewarmed: bool,
     pub(crate) spawn_prewarm_pending: std::collections::VecDeque<(i32, i32)>,
-    /// Optional Bedrock encryption (disabled by default).
-    pub(crate) encryption: Option<encryption::ServerEncryption>,
-    pub(crate) pending_encryptions: HashMap<SocketAddr, encryption::PendingHandshake>,
-    pub(crate) encryptions: HashMap<SocketAddr, encryption::EncryptionSession>,
     pub(crate) plugins: plugin::PluginManager,
 }
 impl Server {
@@ -134,11 +130,6 @@ impl Server {
         let world_time = crate::world_storage::read_level_dat_time(std::path::Path::new(&world_dir));
         let mut admin = admin::AdminLists::load(".");
         admin.set_whitelist_enabled(config.whitelist);
-        let encryption = if config.encryption {
-            Some(encryption::ServerEncryption::new())
-        } else {
-            None
-        };
         let mut plugins = plugin::PluginManager::new(config.plugins_dir.clone());
         plugins.load_all();
         Self {
@@ -161,9 +152,6 @@ impl Server {
             scratch_addrs: Vec::new(),
             spawn_prewarmed: false,
             spawn_prewarm_pending: std::collections::VecDeque::new(),
-            encryption,
-            pending_encryptions: HashMap::new(),
-            encryptions: HashMap::new(),
             plugins,
         }
     }
@@ -328,7 +316,7 @@ impl Server {
         {
             let rak = &mut self.rak;
             let dropped = &mut self.outbox_dropped;
-            let encryptions = &mut self.encryptions;
+
             for (addr, p) in self.players.iter_mut() {
                 if p.outbox.is_empty() {
                     continue;
@@ -365,14 +353,7 @@ impl Server {
                         tracing::trace!(%addr, payload_len=encoded.len(), first_byte=encoded.first().copied().unwrap_or(0), preview_len, preview_hex=%hex, packets=critical.len(), "flush outbox critical");
                     }
                     let wire_len = encoded.len() as u64;
-                    let ok = if let Some(session) = encryptions.get_mut(addr) {
-                        let encrypted = {
-                            let _e = crate::profiler::scope("net.encrypt");
-                            session.encrypt(&encoded)
-                        };
-                        let _s = crate::profiler::scope("net.rak_send");
-                        rak.send(addr, &encrypted, RELIABILITY_RELIABLE_ORDERED)
-                    } else {
+                    let ok = {
                         let _s = crate::profiler::scope("net.rak_send");
                         rak.send(addr, &encoded, RELIABILITY_RELIABLE_ORDERED)
                     };
@@ -390,21 +371,10 @@ impl Server {
                     let sent = if rak_full {
                         0
                     } else {
-                        if let Some(session) = encryptions.get_mut(addr) {
-                            send_bulk_prefix(&bulk, MAX_BULK_PACKETS_PER_FLUSH, |packet| {
-                                let encrypted = {
-                                    let _e = crate::profiler::scope("net.encrypt");
-                                    session.encrypt(packet)
-                                };
-                                let _s = crate::profiler::scope("net.rak_send");
-                                rak.send(addr, &encrypted, RELIABILITY_RELIABLE_ORDERED)
-                            })
-                        } else {
-                            send_bulk_prefix(&bulk, MAX_BULK_PACKETS_PER_FLUSH, |packet| {
-                                let _s = crate::profiler::scope("net.rak_send");
-                                rak.send(addr, packet, RELIABILITY_RELIABLE_ORDERED)
-                            })
-                        }
+                        send_bulk_prefix(&bulk, MAX_BULK_PACKETS_PER_FLUSH, |packet| {
+                            let _s = crate::profiler::scope("net.rak_send");
+                            rak.send(addr, packet, RELIABILITY_RELIABLE_ORDERED)
+                        })
                     };
                     // `bulk` is exclusively FULL_CHUNK_DATA chunks.
                     crate::profiler::counter("net.chunks_sent", sent as u64);
@@ -688,12 +658,8 @@ impl Server {
 
     pub(crate) fn on_disconnect(&mut self, addr: SocketAddr, reason: &str) {
         let Some(player) = self.players.remove(&addr) else {
-            self.pending_encryptions.remove(&addr);
-            self.encryptions.remove(&addr);
             return;
         };
-        self.pending_encryptions.remove(&addr);
-        self.encryptions.remove(&addr);
         self.entities.forget_player(addr);
         self.rak.remove(&addr);
         if !player.completed_login {

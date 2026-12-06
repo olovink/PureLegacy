@@ -29,63 +29,13 @@ impl Server {
                 %addr,
                 payload_len = payload.len(),
                 first_byte = payload.first().copied().unwrap_or(0),
-                encrypted_session = self.encryptions.contains_key(&addr),
                 preview_len,
                 preview_hex = %hex,
                 "incoming game packet"
             );
         }
-        let mut payload_owned: Option<Vec<u8>> = None;
-        let payload: &[u8] = if self.encryptions.contains_key(&addr) {
-            let session = self.encryptions.get_mut(&addr).unwrap();
-            match session.decrypt(payload) {
-                Ok(p) => payload_owned.get_or_insert(p).as_slice(),
-                Err(e) => {
-                    warn!(%addr, error=%e, "encrypted packet decrypt failed");
-                    return;
-                }
-            }
-        } else if self.pending_encryptions.contains_key(&addr) {
-            // ClientToServerHandshake may arrive encrypted (real 1.1.5 clients do this).
-            // Decrypt speculatively and promote the session so recv_counter stays in sync.
-            let pending = self.pending_encryptions.get(&addr).cloned();
-            let mut chosen: Option<(Vec<u8>, crate::server::encryption::EncryptionSession)> = None;
-            let mut tried = 0usize;
-            let mut derivation_ok = 0usize;
-            let mut last_err = String::new();
-            let mut matched_name = "";
-            if let (Some(pending), Some(enc)) = (pending.as_ref(), self.encryption.as_ref()) {
-                match enc.complete_handshake_variants(pending) {
-                    Ok(candidates) => {
-                        for (name, mut session) in candidates {
-                            derivation_ok += 1;
-                            tried += 1;
-                            match session.decrypt(payload) {
-                                Ok(p) => { matched_name = name; chosen = Some((p, session)); break; }
-                                Err(e) => { last_err = format!("{name}:{e}"); }
-                            }
-                        }
-                    }
-                    Err(e) => { last_err = format!("derive:{e}"); }
-                }
-            }
-            if let Some((p, session)) = chosen {
-                let decrypted = payload_owned.get_or_insert(p).as_slice();
-                self.encryptions.insert(addr, session);
-                self.pending_encryptions.remove(&addr);
-                warn!(%addr, tried, derivation_ok, matched=matched_name, "pending encryption speculative decrypt succeeded");
-                decrypted
-            } else {
-                let (salt_len, client_pub_len) = pending
-                    .as_ref()
-                    .map(|p| (p.salt.len(), p.client_public_key_der.len()))
-                    .unwrap_or((0, 0));
-                warn!(%addr, payload_len=payload.len(), first_byte=payload.first().copied().unwrap_or(0), tried, derivation_ok, salt_len, client_pub_len, last_err=%last_err, "pending encryption speculative decrypt failed");
-                payload // not encrypted / wrong key; keep pending
-            }
-        } else {
-            payload
-        };
+        // Encryption removed from core: inbound packets are always raw.
+        let payload: &[u8] = payload;
         let pkts = if payload.first() == Some(&ids::BATCH) {
             match batch::decode(payload) {
                 Ok(p) => p,

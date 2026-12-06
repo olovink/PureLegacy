@@ -122,39 +122,7 @@ impl Server {
             name, addr, entity_id, ld.edition, ld.client_random_id
         );
 
-        if self.config.encryption {
-            if let (Some(enc), Some(client_key_b64)) =
-                (self.encryption.as_ref(), ld.identity_public_key.as_deref())
-            {
-                match login::base64_decode(client_key_b64) {
-                    client_key_der if !client_key_der.is_empty() => {
-                        // Protocol 113 (<130): ServerToClientHandshake sends (publicKey, serverToken)
-                        // where serverToken is the raw salt bytes (not a JWT).
-                        use rand::RngCore as _;
-                        let mut salt = [0u8; 16];
-                        rand::thread_rng().fill_bytes(&mut salt);
-                        let salt = salt.to_vec();
-                        self.pending_encryptions.insert(
-                            addr,
-                            crate::server::encryption::PendingHandshake {
-                                salt: salt.clone(),
-                                client_public_key_der: client_key_der,
-                            },
-                        );
-                        self.send_mcpe_one(
-                            addr,
-                            packets::server_to_client_handshake(&enc.public_key_b64, &salt),
-                        );
-                        return Ok(());
-                    }
-                    _ => {}
-                }
-            }
-            // If encryption is enabled but no usable client key was found, fall back
-            // to unencrypted login for compatibility.
-            debug!(%addr, "encryption enabled but client key missing; continuing without encryption");
-        }
-
+        // Encryption removed from core; login is always unencrypted.
         self.send_mcpe(
             addr,
             &[packets::play_status(0), packets::resource_packs_info()],
@@ -406,26 +374,10 @@ impl Server {
 
     pub(super) fn handle_client_to_server_handshake(
         &mut self,
-        addr: SocketAddr,
+        _addr: SocketAddr,
     ) -> Result<(), String> {
-        if let Some(pending) = self.pending_encryptions.remove(&addr) {
-            let Some(enc) = self.encryption.as_ref() else {
-                return Ok(());
-            };
-            let session = enc
-                .complete_handshake(pending)
-                .map_err(|e| format!("encryption handshake: {e}"))?;
-            self.encryptions.insert(addr, session);
-        } else if !self.encryptions.contains_key(&addr) {
-            // No pending encryption and no active session; harmless no-op.
-            return Ok(());
-        }
-        // Session is active (installed here or speculatively promoted during decrypt).
-        // Continue normal login.
-        self.send_mcpe(
-            addr,
-            &[packets::play_status(0), packets::resource_packs_info()],
-        );
+        // Encryption removed from core; `ClientToServerHandshake` is accepted
+        // for compatibility and is a no-op. `handle_login` already advanced login.
         Ok(())
     }
 

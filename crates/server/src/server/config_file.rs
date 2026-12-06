@@ -24,7 +24,6 @@ chunk-sending:
   spawn-radius: 4
 
 network:
-  encryption: false
   query: true
   compression-level: 6
 
@@ -41,7 +40,6 @@ gamemode=1
 server-port=19132
 query=true
 xbox-auth=false
-encryption=false
 auth-mode=offline
 whitelist=false
 rcon=false
@@ -194,11 +192,7 @@ pub fn apply_server_properties_text(config: &mut Config, text: &str) {
                     config.whitelist = b;
                 }
             }
-            "encryption" | "network-encryption" | "enable-encryption" => {
-                if let Some(b) = parse_bool(value) {
-                    config.encryption = b;
-                }
-            }
+            // `encryption` removed from core; ignored for compatibility.
             "rcon" | "rcon-enabled" | "enable-rcon" => {
                 if let Some(b) = parse_bool(value) {
                     config.rcon_enabled = b;
@@ -353,11 +347,7 @@ fn apply_pure_section_key(config: &mut Config, section: &str, key: &str, value: 
                     n.clamp(MIN_CHUNK_SPAWN_RADIUS, MAX_CHUNK_SPAWN_RADIUS);
             }
         }
-        ("network", "encryption") | ("", "encryption") => {
-            if let Some(b) = parse_bool(value) {
-                config.encryption = b;
-            }
-        }
+        // `network.encryption` removed; ignored for compatibility.
         ("network", "query") | ("", "query") => {
             if let Some(b) = parse_bool(value) {
                 config.query_enabled = b;
@@ -620,7 +610,6 @@ unknown-key=ignored
             &mut c,
             r#"
 network:
-  encryption: true
   query: false
 
 server:
@@ -637,7 +626,6 @@ world:
   directory: "custom/world"
 "#,
         );
-        assert!(c.encryption);
         assert!(!c.query_enabled);
         assert!(c.whitelist);
         assert!(c.profile);

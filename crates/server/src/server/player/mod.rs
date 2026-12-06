@@ -71,8 +71,7 @@ pub struct Config {
     pub world_seed: Option<i64>,
     /// Optional explicit world directory (`world-directory`).
     pub world_directory: Option<String>,
-    /// Enable Bedrock encryption handshake (ServerToClientHandshake + AES-256-CFB8).
-    pub encryption: bool,
+
     /// zlib compression level for protocol batch packets (`network.compression-level`),
     /// `0..=9`, default 6 (LiteCore). `0` = stored zlib; small batches below the
     /// 256-byte threshold are always stored. Forwarded to `protocol::batch`.
@@ -110,7 +109,6 @@ impl Default for Config {
             world_name: "world".into(),
             world_seed: None,
             world_directory: None,
-            encryption: false,
             compression_level: protocol::batch::DEFAULT_COMPRESSION_LEVEL,
             plugins_dir: "plugins".into(),
         }

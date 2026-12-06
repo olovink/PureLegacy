@@ -22,7 +22,5 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde_json = "1"
 rusty-leveldb = "3"
 flate2 = "1"
-p384 = { version = "0.13", features = ["ecdsa", "ecdh", "pem"] }
-aes = "0.8"
-cfb8 = "0.8"
+# Bedrock encryption removed from core; no aes/cfb8/p384.
 libloading = "0.8"

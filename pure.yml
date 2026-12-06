@@ -6,6 +6,5 @@ chunk-sending:
   spawn-radius: 4
 
 network:
-  encryption: false
   query: true
   compression-level: 6

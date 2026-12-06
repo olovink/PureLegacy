@@ -333,7 +333,9 @@ pub(in crate::world_storage) fn load_db(
     let mut finalised: HashMap<(i32, i32), bool, BuildHasherDefault<FxHasher>> =
         HashMap::with_hasher(BuildHasherDefault::default());
     // Collect raw subchunk payloads during scan; decode after scan (deferred/lazy).
-    let mut raw_subs: Vec<((i32, i32), i8, Vec<u8>)> = Vec::new();
+    // Pre-sized: a loaded world has ~16 subchunks per chunk; avoids repeated
+    // growth copies of large entries while scanning hundreds of thousands of keys.
+    let mut raw_subs: Vec<((i32, i32), i8, Vec<u8>)> = Vec::with_capacity(16 * 1024);
 
     let mut iter = match db.new_iter() {
         Ok(iter) => iter,

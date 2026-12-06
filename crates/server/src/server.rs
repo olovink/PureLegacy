@@ -24,6 +24,8 @@ const MAX_OUTBOX_PACKETS: usize = 512;
 const MAX_OUTBOX_BYTES: usize = 4 * 1024 * 1024;
 const OUTBOX_PRESSURE_CHUNK_DROP_INCREMENT: u8 = 4;
 const OUTBOX_PRESSURE_PACKET_DROP_INCREMENT: u8 = 1;
+/// Ticks kept in the rolling TPS/MSPT windows (5 s at 20 TPS).
+const TPS_WINDOW: usize = 100;
 
 /// Send the largest prefix that fits the transport, reducing the batch on
 /// failure so one oversized chunk batch cannot permanently block the outbox.
@@ -119,8 +121,13 @@ pub struct Server {
     pub(crate) spawn_prewarmed: bool,
     pub(crate) spawn_prewarm_pending: std::collections::VecDeque<(i32, i32)>,
     pub(crate) plugins: plugin::PluginManager,
-    /// `net-compress` ordered + sync-drained batch-compression worker.
+    /// `net-compress` async batch-compression worker.
     pub(crate) net_compress: net_compress::NetCompress,
+    /// Rolling window of wall-clock intervals between ticks (for real TPS).
+    tick_interval_ms: std::collections::VecDeque<f64>,
+    /// Rolling window of measured tick work time (for MSPT).
+    tick_work_ms: std::collections::VecDeque<f64>,
+    last_tick_at: Option<Instant>,
 }
 impl Server {
     pub fn new(config: Config, rak: RakNet) -> Self {
@@ -165,7 +172,28 @@ impl Server {
             spawn_prewarm_pending: std::collections::VecDeque::new(),
             plugins,
             net_compress: net_compress::NetCompress::new(),
+            tick_interval_ms: std::collections::VecDeque::new(),
+            tick_work_ms: std::collections::VecDeque::new(),
+            last_tick_at: None,
         }
+    }
+
+    /// Real TPS from the rolling tick-interval window (not diluted by world
+    /// preload time before the server starts ticking).
+    pub fn tps(&self) -> f64 {
+        if self.tick_interval_ms.is_empty() {
+            return TICKS_PER_SECOND as f64;
+        }
+        let avg = self.tick_interval_ms.iter().sum::<f64>() / self.tick_interval_ms.len() as f64;
+        (1000.0 / avg.max(0.001)).min(TICKS_PER_SECOND as f64)
+    }
+
+    /// Average tick work time in milliseconds (MSPT).
+    pub fn mspt(&self) -> f64 {
+        if self.tick_work_ms.is_empty() {
+            return 0.0;
+        }
+        self.tick_work_ms.iter().sum::<f64>() / self.tick_work_ms.len() as f64
     }
     pub fn handle_datagram(&mut self, data: &[u8], addr: SocketAddr) {
         self.rak.handle_datagram(data, addr);
@@ -202,6 +230,16 @@ impl Server {
     }
     pub fn tick(&mut self) {
         let _prof = crate::profiler::scope("server.tick");
+        let tick_started = Instant::now();
+        if let Some(last) = self.last_tick_at {
+            let interval_ms = tick_started.duration_since(last).as_secs_f64() * 1000.0;
+            let window = &mut self.tick_interval_ms;
+            if window.len() >= TPS_WINDOW {
+                window.pop_front();
+            }
+            window.push_back(interval_ms);
+        }
+        self.last_tick_at = Some(tick_started);
         self.tick += 1;
         self.world_time = (self.world_time + 1).rem_euclid(DAY_LENGTH_TICKS);
         // Periodic time sync (vanilla clients expect SetTimePacket updates).
@@ -257,16 +295,17 @@ impl Server {
             }
             crate::profiler::log_report(STORAGE_METRICS_WINDOW);
         }
+        let work_ms = tick_started.elapsed().as_secs_f64() * 1000.0;
+        let window = &mut self.tick_work_ms;
+        if window.len() >= TPS_WINDOW {
+            window.pop_front();
+        }
+        window.push_back(work_ms);
     }
 
     fn tick_plugins(&mut self) {
-        let uptime = self.started_at.elapsed().as_secs_f64().max(0.001);
-        let tps = (self.tick as f64 / uptime).min(20.0);
-        let mspt = if self.tick > 0 {
-            1000.0 / tps.max(0.001)
-        } else {
-            0.0
-        };
+        let tps = self.tps();
+        let mspt = self.mspt();
 
         let sessions = self.rak.session_stats();
         let avg_ping_ms = if sessions.is_empty() {

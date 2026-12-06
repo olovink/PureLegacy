@@ -28,7 +28,20 @@ debug = 1
 incremental = true
 
 # Keep the server hot paths optimized even when launched with plain `cargo run`.
-# This avoids the large world-generation penalty of an unoptimized dev build,
-# while dependencies retain fast incremental debug builds.
+# This avoids the large world-generation penalty of an unoptimized dev build.
 [profile.dev.package.purelegacy-server]
+opt-level = 3
+
+# Optimize dependencies in dev builds too: LevelDB block decompression
+# (zlib-rs/flate2) and the storage scan are CPU-bound, and unoptimized
+# dependency code makes world preload several times slower.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Path dependencies are workspace members (not matched by "*"), and the
+# protocol crate carries the zlib batch codec used by the network workers.
+[profile.dev.package.protocol]
+opt-level = 3
+
+[profile.dev.package.raknet]
 opt-level = 3

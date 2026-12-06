@@ -299,11 +299,8 @@ pub(in crate::server::command) fn cmd_status(
     let h = secs / 3600;
     let m = (secs % 3600) / 60;
     let s = secs % 60;
-    let tps = if uptime.as_secs_f64() > 0.0 {
-        server.tick as f64 / uptime.as_secs_f64()
-    } else {
-        0.0
-    };
+    let tps = server.tps();
+    let mspt = server.mspt();
     let online = server
         .players
         .values()
@@ -329,7 +326,7 @@ pub(in crate::server::command) fn cmd_status(
     let lines = vec![
         format!("§6=== Server Status ==="),
         format!("§7Version: §f{} §7(MCPE {} / proto {})", server.config.name, protocol::ids::MINECRAFT_VERSION_NETWORK, protocol::ids::CURRENT_PROTOCOL),
-        format!("§7Uptime: §f{:02}:{:02}:{:02} §7Tick: §f{} §7TPS: §f{:.2}", h, m, s, server.tick, tps),
+        format!("§7Uptime: §f{:02}:{:02}:{:02} §7Tick: §f{} §7TPS: §f{:.2} §7MSPT: §f{:.2}ms", h, m, s, server.tick, tps, mspt),
         format!("§7Players: §f{}/{} §7(connected: {})", online, server.config.max_players, total),
         format!("§7Outbox: §f{} pkts §7/ §f{:.1} KiB §7Dropped: §f{} §7Pressure max: §f{} §7Chunk queue: §f{}", outbox, outbox_bytes as f64 / 1024.0, server.outbox_dropped, outbox_pressure_max, chunks_queued),
         format!("§7Net: §f{}§7 sess, in §f{}§7/§f{}B§7, out §f{}§7/§f{}B§7, retrans §f{}§7, drop §f{}§7, bad §f{}",

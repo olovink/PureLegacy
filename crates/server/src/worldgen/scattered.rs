@@ -33,7 +33,7 @@ pub enum Facing {
 }
 
 impl Facing {
-    fn horizontal_random(random: &mut JavaRandom) -> Self {
+    pub(crate) fn horizontal_random(random: &mut JavaRandom) -> Self {
         match random.next_int_bounded(4) {
             0 => Self::North,
             1 => Self::East,
@@ -42,12 +42,12 @@ impl Facing {
         }
     }
 
-    fn is_z_axis(self) -> bool {
+    pub(crate) fn is_z_axis(self) -> bool {
         matches!(self, Self::North | Self::South)
     }
 
     /// `EnumFacing.getFrontOffsetX`.
-    fn offset_x(self) -> i32 {
+    pub(crate) fn offset_x(self) -> i32 {
         match self {
             Self::East => 1,
             Self::West => -1,
@@ -56,7 +56,7 @@ impl Facing {
     }
 
     /// `EnumFacing.getFrontOffsetZ`.
-    fn offset_z(self) -> i32 {
+    pub(crate) fn offset_z(self) -> i32 {
         match self {
             Self::South => 1,
             Self::North => -1,
@@ -65,7 +65,7 @@ impl Facing {
     }
 
     /// `EnumFacing.getHorizontalIndex`: SOUTH=0, WEST=1, NORTH=2, EAST=3.
-    fn horizontal_index(self) -> i32 {
+    pub(crate) fn horizontal_index(self) -> i32 {
         match self {
             Self::South => 0,
             Self::West => 1,
@@ -75,7 +75,7 @@ impl Facing {
     }
 
     /// `EnumFacing.rotateY` (clockwise seen from above).
-    fn rotate_y(self) -> Self {
+    pub(crate) fn rotate_y(self) -> Self {
         match self {
             Self::North => Self::East,
             Self::East => Self::South,
@@ -85,7 +85,7 @@ impl Facing {
     }
 
     /// `Mirror.LEFT_RIGHT`.
-    fn mirror_left_right(self) -> Self {
+    pub(crate) fn mirror_left_right(self) -> Self {
         match self {
             Self::East => Self::West,
             Self::West => Self::East,
@@ -106,7 +106,14 @@ pub struct BoundingBox {
 }
 
 impl BoundingBox {
-    fn new(min_x: i32, min_y: i32, min_z: i32, max_x: i32, max_y: i32, max_z: i32) -> Self {
+    pub(crate) fn new(
+        min_x: i32,
+        min_y: i32,
+        min_z: i32,
+        max_x: i32,
+        max_y: i32,
+        max_z: i32,
+    ) -> Self {
         Self {
             min_x,
             min_y,
@@ -119,13 +126,13 @@ impl BoundingBox {
 
     /// 4-argument constructor used for the post-process window: Y covers the
     /// full world column.
-    fn post_process(chunk_x: i32, chunk_z: i32, world_height: i32) -> Self {
+    pub(crate) fn post_process(chunk_x: i32, chunk_z: i32, world_height: i32) -> Self {
         let x = chunk_x * 16 + 8;
         let z = chunk_z * 16 + 8;
         Self::new(x, 0, z, x + 15, world_height - 1, z + 15)
     }
 
-    fn intersects(&self, other: &Self) -> bool {
+    pub(crate) fn intersects(&self, other: &Self) -> bool {
         self.max_x >= other.min_x
             && self.min_x <= other.max_x
             && self.max_z >= other.min_z
@@ -134,7 +141,7 @@ impl BoundingBox {
             && self.min_y <= other.max_y
     }
 
-    fn is_inside(&self, x: i32, y: i32, z: i32) -> bool {
+    pub(crate) fn is_inside(&self, x: i32, y: i32, z: i32) -> bool {
         x >= self.min_x
             && x <= self.max_x
             && z >= self.min_z
@@ -143,7 +150,7 @@ impl BoundingBox {
             && y <= self.max_y
     }
 
-    fn offset(&mut self, x: i32, y: i32, z: i32) {
+    pub(crate) fn offset(&mut self, x: i32, y: i32, z: i32) {
         self.min_x += x;
         self.min_y += y;
         self.min_z += z;
@@ -151,11 +158,20 @@ impl BoundingBox {
         self.max_y += y;
         self.max_z += z;
     }
+
+    pub(crate) fn expand_to(&mut self, other: &Self) {
+        self.min_x = self.min_x.min(other.min_x);
+        self.min_y = self.min_y.min(other.min_y);
+        self.min_z = self.min_z.min(other.min_z);
+        self.max_x = self.max_x.max(other.max_x);
+        self.max_y = self.max_y.max(other.max_y);
+        self.max_z = self.max_z.max(other.max_z);
+    }
 }
 
 /// Shared `StructureComponent` state (`boundingBox`, `coordBaseMode`, sizes).
 pub struct PieceBase {
-    coord: Facing,
+    coord: Option<Facing>,
     bbox: BoundingBox,
     size_x: i32,
     size_z: i32,
@@ -165,7 +181,7 @@ pub struct PieceBase {
 }
 
 impl PieceBase {
-    fn new(
+    pub(crate) fn new(
         random: &mut JavaRandom,
         x: i32,
         y: i32,
@@ -182,7 +198,7 @@ impl PieceBase {
             BoundingBox::new(x, y, z, x + size_z - 1, y + size_y - 1, z + size_x - 1)
         };
         Self {
-            coord,
+            coord: Some(coord),
             bbox,
             size_x,
             size_z,
@@ -191,31 +207,58 @@ impl PieceBase {
         }
     }
 
-    fn bbox(&self) -> &BoundingBox {
+    /// Piece with an explicit bounding box and orientation (mineshaft
+    /// components, which do not roll a random rotation).
+    pub(crate) fn from_bbox(coord: Option<Facing>, bbox: BoundingBox, piece_seed: u64) -> Self {
+        Self {
+            coord,
+            bbox,
+            size_x: bbox.max_x - bbox.min_x + 1,
+            size_z: bbox.max_z - bbox.min_z + 1,
+            horizontal_pos: -1,
+            piece_seed,
+        }
+    }
+
+    pub(crate) fn piece_seed(&self) -> u64 {
+        self.piece_seed
+    }
+
+    pub(crate) fn coord(&self) -> Option<Facing> {
+        self.coord
+    }
+
+    pub(crate) fn offset(&mut self, x: i32, y: i32, z: i32) {
+        self.bbox.offset(x, y, z);
+    }
+
+    pub(crate) fn bbox(&self) -> &BoundingBox {
         &self.bbox
     }
 
-    fn x_with_offset(&self, x: i32, z: i32) -> i32 {
+    pub(crate) fn x_with_offset(&self, x: i32, z: i32) -> i32 {
         match self.coord {
-            Facing::North | Facing::South => self.bbox.min_x + x,
-            Facing::West => self.bbox.max_x - z,
-            Facing::East => self.bbox.min_x + z,
+            None => x,
+            Some(Facing::North | Facing::South) => self.bbox.min_x + x,
+            Some(Facing::West) => self.bbox.max_x - z,
+            Some(Facing::East) => self.bbox.min_x + z,
         }
     }
 
-    fn y_with_offset(&self, y: i32) -> i32 {
+    pub(crate) fn y_with_offset(&self, y: i32) -> i32 {
         y + self.bbox.min_y
     }
 
-    fn z_with_offset(&self, x: i32, z: i32) -> i32 {
+    pub(crate) fn z_with_offset(&self, x: i32, z: i32) -> i32 {
         match self.coord {
-            Facing::North => self.bbox.max_z - z,
-            Facing::South => self.bbox.min_z + z,
-            Facing::West | Facing::East => self.bbox.min_z + x,
+            None => z,
+            Some(Facing::North) => self.bbox.max_z - z,
+            Some(Facing::South) => self.bbox.min_z + z,
+            Some(Facing::West | Facing::East) => self.bbox.min_z + x,
         }
     }
 
-    fn world_pos(&self, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
+    pub(crate) fn world_pos(&self, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
         (
             self.x_with_offset(x, z),
             self.y_with_offset(y),
@@ -224,7 +267,7 @@ impl PieceBase {
     }
 
     /// `StructureComponent.setBlockState`: clip, then apply mirror/rotation.
-    fn set_block<W: GenWorld>(
+    pub(crate) fn set_block<W: GenWorld>(
         &self,
         world: &mut W,
         clip: &BoundingBox,
@@ -235,13 +278,16 @@ impl PieceBase {
     ) {
         let (bx, by, bz) = self.world_pos(x, y, z);
         if clip.is_inside(bx, by, bz) {
-            let state = rotate_state(state, self.coord);
+            let state = match self.coord {
+                Some(mode) => rotate_state(state, mode),
+                None => state,
+            };
             world.set_block(bx, by, bz, state.0, state.1);
         }
     }
 
     /// `StructureComponent.getBlockStateFromPos`: air outside the clip.
-    fn block_at<W: GenWorld>(
+    pub(crate) fn block_at<W: GenWorld>(
         &self,
         world: &W,
         clip: &BoundingBox,
@@ -257,7 +303,7 @@ impl PieceBase {
         }
     }
 
-    fn fill_with_blocks<W: GenWorld>(
+    pub(crate) fn fill_with_blocks<W: GenWorld>(
         &self,
         world: &mut W,
         clip: &BoundingBox,
@@ -293,7 +339,7 @@ impl PieceBase {
         }
     }
 
-    fn fill_with_air<W: GenWorld>(
+    pub(crate) fn fill_with_air<W: GenWorld>(
         &self,
         world: &mut W,
         clip: &BoundingBox,
@@ -320,7 +366,7 @@ impl PieceBase {
     }
 
     /// `StructureComponent.fillWithRandomizedBlocks`.
-    fn fill_with_randomized<W: GenWorld>(
+    pub(crate) fn fill_with_randomized<W: GenWorld>(
         &self,
         world: &mut W,
         clip: &BoundingBox,
@@ -346,7 +392,7 @@ impl PieceBase {
     }
 
     /// `StructureComponent.replaceAirAndLiquidDownwards`.
-    fn replace_air_and_liquid_downwards<W: GenWorld>(
+    pub(crate) fn replace_air_and_liquid_downwards<W: GenWorld>(
         &self,
         world: &mut W,
         clip: &BoundingBox,
@@ -376,7 +422,7 @@ impl PieceBase {
     /// stateless population pass has no piece lifetime, so the average is taken
     /// over the start chunk: it is deterministic, always inside the 3x3
     /// workspace, and keeps a structure at one height across chunk borders.
-    fn offset_to_average_ground_level<W: GenWorld>(
+    pub(crate) fn offset_to_average_ground_level<W: GenWorld>(
         &mut self,
         world: &W,
         start_chunk_x: i32,
@@ -408,13 +454,13 @@ impl PieceBase {
 
 /// `StructureComponent.BlockSelector`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BlockSelector {
+pub(crate) enum BlockSelector {
     /// `ComponentScatteredFeaturePieces.JunglePyramid.Stones`.
     JungleStones,
 }
 
 impl BlockSelector {
-    fn select(self, roll: f32) -> (u8, u8) {
+    pub(crate) fn select(self, roll: f32) -> (u8, u8) {
         match self {
             Self::JungleStones => {
                 if roll < 0.4 {
@@ -431,7 +477,7 @@ impl BlockSelector {
 /// `Random` of `fillWithRandomizedBlocks`. A sequential RNG cannot be replayed
 /// per chunk with the same results, while a coordinate hash gives every chunk
 /// of one structure the same block choices.
-fn hash_float(seed: u64, x: i32, y: i32, z: i32) -> f32 {
+pub(crate) fn hash_float(seed: u64, x: i32, y: i32, z: i32) -> f32 {
     let mut h = seed
         ^ (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
@@ -611,14 +657,14 @@ struct DesertPyramid {
 }
 
 impl DesertPyramid {
-    fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
+    pub(crate) fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
         Self {
             base: PieceBase::new(random, x, 64, z, 21, 15, 21, seed),
             placed_chest: [false; 4],
         }
     }
 
-    fn generate<W: GenWorld>(
+    pub(crate) fn generate<W: GenWorld>(
         &mut self,
         world: &mut W,
         start_chunk_x: i32,
@@ -1227,7 +1273,10 @@ fn place_chest<W: GenWorld>(
 ) -> bool {
     let (bx, by, bz) = base.world_pos(x, y, z);
     if clip.is_inside(bx, by, bz) && world.block(bx, by, bz).0 != CHEST {
-        let state = rotate_state((CHEST, container_meta(facing)), base.coord);
+        let state = rotate_state(
+            (CHEST, container_meta(facing)),
+            base.coord.unwrap_or(Facing::North),
+        );
         world.set_block(bx, by, bz, state.0, state.1);
         true
     } else {
@@ -1244,13 +1293,13 @@ struct SwampHut {
 }
 
 impl SwampHut {
-    fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
+    pub(crate) fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
         Self {
             base: PieceBase::new(random, x, 64, z, 7, 7, 9, seed),
         }
     }
 
-    fn generate<W: GenWorld>(
+    pub(crate) fn generate<W: GenWorld>(
         &mut self,
         world: &mut W,
         start_chunk_x: i32,
@@ -1322,13 +1371,13 @@ struct Igloo {
 }
 
 impl Igloo {
-    fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
+    pub(crate) fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
         Self {
             base: PieceBase::new(random, x, 64, z, 7, 5, 8, seed),
         }
     }
 
-    fn generate<W: GenWorld>(
+    pub(crate) fn generate<W: GenWorld>(
         &mut self,
         world: &mut W,
         start_chunk_x: i32,
@@ -1435,7 +1484,7 @@ struct JunglePyramid {
 }
 
 impl JunglePyramid {
-    fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
+    pub(crate) fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
         Self {
             base: PieceBase::new(random, x, 64, z, 12, 10, 15, seed),
             placed_main_chest: false,
@@ -1445,7 +1494,7 @@ impl JunglePyramid {
         }
     }
 
-    fn generate<W: GenWorld>(
+    pub(crate) fn generate<W: GenWorld>(
         &mut self,
         world: &mut W,
         start_chunk_x: i32,
@@ -1652,7 +1701,7 @@ fn place_dispenser<W: GenWorld>(
 ) -> bool {
     let (bx, by, bz) = base.world_pos(x, y, z);
     if clip.is_inside(bx, by, bz) && world.block(bx, by, bz).0 != DISPENSER {
-        let state = rotate_state(dispenser(facing), base.coord);
+        let state = rotate_state(dispenser(facing), base.coord.unwrap_or(Facing::North));
         world.set_block(bx, by, bz, state.0, state.1);
         true
     } else {
@@ -1668,7 +1717,7 @@ enum ScatteredPiece {
 }
 
 impl ScatteredPiece {
-    fn bbox(&self) -> &BoundingBox {
+    pub(crate) fn bbox(&self) -> &BoundingBox {
         match self {
             Self::Desert(piece) => piece.base.bbox(),
             Self::Jungle(piece) => piece.base.bbox(),
@@ -1677,7 +1726,7 @@ impl ScatteredPiece {
         }
     }
 
-    fn generate<W: GenWorld>(
+    pub(crate) fn generate<W: GenWorld>(
         &mut self,
         world: &mut W,
         start_chunk_x: i32,
@@ -1695,7 +1744,7 @@ impl ScatteredPiece {
 
 /// `MapGenBase` RNG for one chunk: `rand.setSeed(seed); j = nextLong();
 /// k = nextLong(); rand.setSeed(chunkX * j ^ chunkZ * k ^ seed)`.
-fn map_gen_random(seed: i64, chunk_x: i32, chunk_z: i32) -> JavaRandom {
+pub(crate) fn map_gen_random(seed: i64, chunk_x: i32, chunk_z: i32) -> JavaRandom {
     let mut random = JavaRandom::new(seed);
     let j = random.next_long();
     let k = random.next_long();
@@ -1849,7 +1898,7 @@ mod tests {
         }
     }
 
-    fn generate_all(seed: i64, biome: Biome) -> MockWorld {
+    pub(crate) fn generate_all(seed: i64, biome: Biome) -> MockWorld {
         let mut world = MockWorld::new(biome);
         for cx in 0..28 {
             for cz in 0..28 {
@@ -1859,7 +1908,7 @@ mod tests {
         world
     }
 
-    fn count(world: &MockWorld, id: u8) -> usize {
+    pub(crate) fn count(world: &MockWorld, id: u8) -> usize {
         world
             .blocks
             .values()
@@ -1868,7 +1917,7 @@ mod tests {
     }
 
     #[test]
-    fn desert_pyramid_is_deterministic_and_assembled_across_chunks() {
+    pub(crate) fn desert_pyramid_is_deterministic_and_assembled_across_chunks() {
         let first = generate_all(1234, Biome::DESERT);
         let second = generate_all(1234, Biome::DESERT);
         assert_eq!(first.blocks, second.blocks);
@@ -1893,7 +1942,7 @@ mod tests {
     }
 
     #[test]
-    fn swamp_hut_places_vanilla_pieces() {
+    pub(crate) fn swamp_hut_places_vanilla_pieces() {
         let world = generate_all(1234, Biome::SWAMP);
         assert!(count(&world, PLANKS) > 0, "no spruce planks");
         assert!(count(&world, CAULDRON) > 0, "no cauldron");
@@ -1901,7 +1950,7 @@ mod tests {
     }
 
     #[test]
-    fn jungle_temple_places_vanilla_pieces() {
+    pub(crate) fn jungle_temple_places_vanilla_pieces() {
         let world = generate_all(1234, Biome(21));
         assert!(count(&world, MOSSY_COBBLESTONE) > 0, "no mossy cobblestone");
         assert!(count(&world, DISPENSER) > 0, "no trap dispenser");
@@ -1910,7 +1959,7 @@ mod tests {
     }
 
     #[test]
-    fn igloo_places_snow_and_basement() {
+    pub(crate) fn igloo_places_snow_and_basement() {
         let world = generate_all(1234, Biome::ICE_PLAINS);
         assert!(count(&world, SNOW) > 0, "no snow shell");
         assert!(count(&world, LADDER) > 0, "no basement ladder");

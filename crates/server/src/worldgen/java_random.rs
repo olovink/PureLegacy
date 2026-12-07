@@ -29,6 +29,10 @@ impl JavaRandom {
         self.next(32)
     }
 
+    pub fn next_boolean(&mut self) -> bool {
+        self.next(1) != 0
+    }
+
     pub fn next_int_bounded(&mut self, bound: i32) -> i32 {
         debug_assert!(bound > 0);
         if bound & (bound - 1) == 0 {

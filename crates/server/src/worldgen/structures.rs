@@ -354,27 +354,6 @@ pub fn generate_village(world: &mut impl GenWorld, seed: i64, chunk_x: i32, chun
     true
 }
 
-/// Compact mineshaft entrance. The corridor can be extended by future pieces
-/// while retaining deterministic placement and population safety today.
-pub fn generate_mineshaft(
-    world: &mut impl GenWorld,
-    seed: i64,
-    chunk_x: i32,
-    chunk_z: i32,
-) -> bool {
-    if (chunk_x * 31 + chunk_z * 17).rem_euclid(40) != 0 {
-        return false;
-    }
-    let mut random = structure_seed(seed, chunk_x, chunk_z, 0x4d494e4553484146);
-    let x = chunk_x * 16 + random.next_int_bounded(16);
-    let z = chunk_z * 16 + random.next_int_bounded(16);
-    let y = 20 + random.next_int_bounded(24);
-    for i in 0..12 {
-        world.set_block(x + i, y, z, PLANKS, WOOD_OAK);
-    }
-    true
-}
-
 pub fn generate_temple(world: &mut impl GenWorld, seed: i64, chunk_x: i32, chunk_z: i32) -> bool {
     // `MapGenScatteredFeature`: desert pyramid / jungle temple / swamp hut /
     // igloo, placed on the vanilla 32-chunk region grid.

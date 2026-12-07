@@ -337,7 +337,7 @@ pub fn populate_chunk(
     };
     if map_features_enabled {
         if settings.use_mine_shafts {
-            let _ = super::structures::generate_mineshaft(world, seed, chunk_x, chunk_z);
+            let _ = super::mineshaft::generate_mineshaft(world, seed, chunk_x, chunk_z);
         }
         if settings.use_temples {
             let _ = super::structures::generate_temple(world, seed, chunk_x, chunk_z);

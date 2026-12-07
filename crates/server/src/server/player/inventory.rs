@@ -6,6 +6,10 @@ use super::{Player, MAX_STACK};
 
 const TRANSACTION_GROUP_TIMEOUT_SECS: f64 = 8.0;
 
+/// Transaction slot-key base for the open container window. Player inventory
+/// slots are `0..36`, armor `100..104`, so container slots live above that.
+pub const CONTAINER_SLOT_BASE: usize = 200;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingInventoryTransaction {
     pub slot: usize,
@@ -192,15 +196,7 @@ impl Player {
 
         let transactions = std::mem::take(&mut self.current_transaction);
         self.current_transaction_started = None;
-        for tx in transactions {
-            if tx.slot < 36 {
-                if let Some(slot) = self.inventory.get_mut(tx.slot) {
-                    *slot = tx.target_item;
-                }
-            } else if (100..104).contains(&tx.slot) {
-                self.armor[tx.slot - 100] = tx.target_item;
-            }
-        }
+        self.commit_transactions(transactions);
         InventoryTransactionResult::Applied
     }
 
@@ -209,6 +205,125 @@ impl Player {
         self.current_transaction.clear();
         self.current_transaction_started = None;
         had_pending
+    }
+
+    /// Feed a `ContainerSetSlot` for the currently open container window
+    /// (chest minecart) into the same transaction group as the player
+    /// inventory, so taking an item is atomic: the container slot is cleared
+    /// only if the matching inventory slot receives it.
+    pub fn apply_container_window_slot(
+        &mut self,
+        window_id: u8,
+        slot: usize,
+        target: Item,
+    ) -> InventoryTransactionResult {
+        let Some(window) = self.open_window.as_ref() else {
+            return InventoryTransactionResult::Rejected;
+        };
+        if window.window_id != window_id {
+            return InventoryTransactionResult::Rejected;
+        }
+        let Some(source) = window.slots.get(slot).cloned() else {
+            return InventoryTransactionResult::Rejected;
+        };
+        let target = if target.is_air() { Item::AIR } else { target };
+        if !target.is_air()
+            && (target.id <= 0
+                || target.count > 64
+                || target.damage < 0
+                || target.damage == i16::MAX)
+        {
+            self.reset_inventory_transaction();
+            return InventoryTransactionResult::Rejected;
+        }
+        if source == target {
+            return InventoryTransactionResult::Unchanged;
+        }
+
+        let now = std::time::Instant::now();
+        let mut expired = false;
+        if let Some(started) = self.current_transaction_started {
+            if now.duration_since(started).as_secs_f64() > TRANSACTION_GROUP_TIMEOUT_SECS {
+                self.current_transaction.clear();
+                expired = true;
+            }
+        }
+        if self.current_transaction.is_empty() {
+            self.current_transaction_started = Some(now);
+        }
+
+        let key = CONTAINER_SLOT_BASE + slot;
+        self.current_transaction.retain(|tx| tx.slot != key);
+        self.current_transaction.push(PendingInventoryTransaction {
+            slot: key,
+            source_item: source,
+            target_item: target,
+        });
+
+        if !self.can_execute_mixed_transaction(self.is_creative()) {
+            if expired {
+                self.current_transaction.clear();
+                self.current_transaction_started = None;
+                return InventoryTransactionResult::Rejected;
+            }
+            return InventoryTransactionResult::Pending;
+        }
+
+        let transactions = std::mem::take(&mut self.current_transaction);
+        self.current_transaction_started = None;
+        self.commit_transactions(transactions);
+        InventoryTransactionResult::Applied
+    }
+
+    /// Apply a validated transaction group to every inventory it touched.
+    fn commit_transactions(&mut self, transactions: Vec<PendingInventoryTransaction>) {
+        for tx in transactions {
+            if tx.slot < 36 {
+                if let Some(slot) = self.inventory.get_mut(tx.slot) {
+                    *slot = tx.target_item;
+                }
+            } else if (100..104).contains(&tx.slot) {
+                self.armor[tx.slot - 100] = tx.target_item;
+            } else if tx.slot >= CONTAINER_SLOT_BASE {
+                if let Some(window) = self.open_window.as_mut() {
+                    if let Some(slot) = window.slots.get_mut(tx.slot - CONTAINER_SLOT_BASE) {
+                        *slot = tx.target_item;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Register an open container window. Only one window can be open at a time.
+    pub fn open_container_window(
+        &mut self,
+        window_id: u8,
+        entity_unique_id: i64,
+        slots: Vec<Item>,
+    ) -> bool {
+        if self.open_window.is_some() {
+            return false;
+        }
+        self.open_window = Some(super::OpenWindow {
+            window_id,
+            entity_unique_id,
+            slots,
+        });
+        true
+    }
+
+    /// Close `window_id` if it is the open one. Returns the container slots so
+    /// the caller can persist them back to the owning entity.
+    pub fn close_container_window(&mut self, window_id: u8) -> Option<Vec<Item>> {
+        let is_open = self
+            .open_window
+            .as_ref()
+            .is_some_and(|w| w.window_id == window_id);
+        if !is_open {
+            return None;
+        }
+        self.reset_inventory_transaction();
+        self.open_window.take().map(|w| w.slots)
     }
 
     pub fn apply_armor_slot_transaction(
@@ -266,13 +381,7 @@ impl Player {
 
         let transactions = std::mem::take(&mut self.current_transaction);
         self.current_transaction_started = None;
-        for tx in transactions {
-            if tx.slot < 36 {
-                self.inventory[tx.slot] = tx.target_item;
-            } else if (100..104).contains(&tx.slot) {
-                self.armor[tx.slot - 100] = tx.target_item;
-            }
-        }
+        self.commit_transactions(transactions);
         InventoryTransactionResult::Applied
     }
 

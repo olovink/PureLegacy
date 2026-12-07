@@ -130,10 +130,26 @@ impl Server {
         };
 
         match i.action {
-            INTERACT_RIGHT_CLICK | INTERACT_MOUSEOVER => {
-                // No entity interaction/trading system exists yet. Validate
-                // that the client is referring to a real entity instead of
-                // silently accepting arbitrary runtime ids.
+            INTERACT_RIGHT_CLICK => {
+                // Right-clicking a chest minecart opens its container.
+                if let Some((id, mx, my, mz)) = target_minecart {
+                    let dx = mx - source_eye.0;
+                    let dy = my - source_eye.1;
+                    let dz = mz - source_eye.2;
+                    if dx * dx + dy * dy + dz * dz > MAX_INTERACT_DISTANCE_SQ {
+                        return Ok(());
+                    }
+                    self.open_minecart_window(addr, id);
+                    return Ok(());
+                }
+                // No other entity interaction/trading system exists yet.
+                // Validate that the client is referring to a real entity
+                // instead of silently accepting arbitrary runtime ids.
+                if i.target_runtime_id != 0 && target_addr.is_none() && !target_is_item {
+                    return Ok(());
+                }
+            }
+            INTERACT_MOUSEOVER => {
                 if i.target_runtime_id != 0
                     && target_addr.is_none()
                     && !target_is_item

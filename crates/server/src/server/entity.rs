@@ -42,6 +42,11 @@ const GROUND_PROBE_DEPTH: f32 = 0.05;
 const PLAYER_ITEM_PICKUP_Y_OFFSET: f32 = 0.9;
 const ITEM_POSITION_PACKET_INTERVAL_TICKS: u32 = 2;
 
+/// Window id reserved for the chest-minecart container (0 = inventory).
+const MINECART_WINDOW_ID: u8 = 1;
+/// `InventoryNetworkIds::MINECART_CHEST` in protocol 113.
+const MINECART_WINDOW_TYPE: u8 = 10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityKind {
     Item,
@@ -297,6 +302,21 @@ impl EntityManager {
         self.entities
             .values()
             .filter(|e| e.kind == EntityKind::MinecartChest)
+    }
+
+    pub fn minecart(&self, unique_id: i64) -> Option<&Entity> {
+        self.entities
+            .get(&unique_id)
+            .filter(|e| e.kind == EntityKind::MinecartChest)
+    }
+
+    /// Replace a chest minecart's stored loot after a container transaction.
+    pub fn set_minecart_loot(&mut self, unique_id: i64, loot: Vec<Item>) {
+        if let Some(entity) = self.entities.get_mut(&unique_id) {
+            if entity.kind == EntityKind::MinecartChest {
+                entity.loot = Some(loot);
+            }
+        }
     }
 
     /// Find a nearby item entity with the same stack that no player has seen
@@ -616,6 +636,24 @@ impl Server {
 
     /// Remove a chest minecart and scatter its contents as item entities.
     pub(crate) fn destroy_minecart(&mut self, id: i64) {
+        // Close windows backed by this minecart before it disappears.
+        let open: Vec<(SocketAddr, u8)> = self
+            .players
+            .iter()
+            .filter_map(|(addr, p)| {
+                p.open_window
+                    .as_ref()
+                    .filter(|w| w.entity_unique_id == id)
+                    .map(|w| (*addr, w.window_id))
+            })
+            .collect();
+        for (addr, window_id) in open {
+            if let Some(p) = self.players.get_mut(&addr) {
+                p.close_container_window(window_id);
+            }
+            self.send_mcpe_one(addr, packets::container_close(window_id));
+        }
+
         let Some((entity, known)) = self.entities.remove(id) else {
             return;
         };
@@ -635,6 +673,52 @@ impl Server {
                 phase.cos() * 0.12,
             );
         }
+    }
+
+    /// Open the chest-minecart container for `addr`.
+    pub(crate) fn open_minecart_window(&mut self, addr: SocketAddr, unique_id: i64) {
+        let Some(entity) = self.entities.minecart(unique_id) else {
+            return;
+        };
+        let slots = entity.loot.clone().unwrap_or_default();
+        let (x, y, z) = (
+            entity.x.floor() as i32,
+            entity.y.floor() as i32,
+            entity.z.floor() as i32,
+        );
+        let Some(p) = self.players.get_mut(&addr) else {
+            return;
+        };
+        if !p.is_spawned() || p.dead {
+            return;
+        }
+        if !p.open_container_window(MINECART_WINDOW_ID, unique_id, slots.clone()) {
+            return;
+        }
+        self.send_mcpe(
+            addr,
+            &[
+                packets::container_open(MINECART_WINDOW_ID, MINECART_WINDOW_TYPE, x, y, z, unique_id),
+                packets::container_set_content(MINECART_WINDOW_ID, unique_id, &slots, &[]),
+            ],
+        );
+    }
+
+    /// Close the container window currently open for `addr`, if any.
+    pub(crate) fn close_player_window(&mut self, addr: SocketAddr) {
+        let Some(p) = self.players.get_mut(&addr) else {
+            return;
+        };
+        let Some(window_id) = p.open_window.as_ref().map(|w| w.window_id) else {
+            return;
+        };
+        let entity_id = p.open_window.as_ref().map(|w| w.entity_unique_id);
+        if let Some(slots) = p.close_container_window(window_id) {
+            if let Some(entity_id) = entity_id {
+                self.entities.set_minecart_loot(entity_id, slots);
+            }
+        }
+        self.send_mcpe_one(addr, packets::container_close(window_id));
     }
 
     /// Modern tick hook: physics, movement broadcast, pickup and per-player

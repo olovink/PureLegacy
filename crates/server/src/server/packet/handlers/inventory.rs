@@ -52,6 +52,22 @@ impl Server {
     ) -> Result<(), String> {
         let i = packets::parse_container_close(body).map_err(|e| e.to_string())?;
         self.send_mcpe_one(addr, packets::container_close(i.window_id));
+        // Persist an open container window back to its entity before closing.
+        let window_entity = self.players.get_mut(&addr).and_then(|p| {
+            let entity_id = p
+                .open_window
+                .as_ref()
+                .filter(|w| w.window_id == i.window_id)
+                .map(|w| w.entity_unique_id);
+            let slots = p.close_container_window(i.window_id);
+            match (entity_id, slots) {
+                (Some(entity_id), Some(slots)) => Some((entity_id, slots)),
+                _ => None,
+            }
+        });
+        if let Some((entity_id, slots)) = window_entity {
+            self.entities.set_minecart_loot(entity_id, slots);
+        }
         // Closing a window aborts any half-finished transaction group. If one
         // was pending, the client's predicted inventory is stale, so resend the
         // authoritative window-0 contents.
@@ -83,6 +99,8 @@ impl Server {
         let mut resync = false;
         let mut reset_transaction = false;
         let mut armor_applied: Option<(Vec<u8>, Vec<u8>)> = None;
+        let mut container_sync: Option<(u8, i64, Vec<Item>)> = None;
+        let open_window_id = p.open_window.as_ref().map(|w| w.window_id);
         match i.window_id {
             0 => {
                 if !(0..36).contains(&i.slot) {
@@ -133,6 +151,29 @@ impl Server {
                     p.set_hotbar_slot(i.hotbar_slot, i.slot - 9);
                 }
             }
+            // Open container window (chest minecart).
+            window if Some(window) == open_window_id => {
+                let slot_count = p.open_window.as_ref().map_or(0, |w| w.slots.len());
+                if !(0..slot_count).contains(&(i.slot as usize)) {
+                    resync = true;
+                    reset_transaction = true;
+                } else {
+                    use crate::server::player::InventoryTransactionResult::*;
+                    let result =
+                        p.apply_container_window_slot(window, i.slot as usize, i.item);
+                    if matches!(result, Applied | Rejected) {
+                        // The group may have changed both the container and the
+                        // player inventory; echo the authoritative state.
+                        resync = true;
+                        container_sync = p.open_window.as_ref().map(|w| {
+                            (w.window_id, w.entity_unique_id, w.slots.clone())
+                        });
+                    }
+                    if result == Rejected {
+                        reset_transaction = true;
+                    }
+                }
+            }
             // Creative (121) and unknown windows: do not model as authoritative.
             _ => {
                 resync = true;
@@ -162,6 +203,13 @@ impl Server {
         };
         let _ = p;
 
+        if let Some((window_id, entity_id, slots)) = container_sync {
+            self.entities.set_minecart_loot(entity_id, slots.clone());
+            self.send_mcpe_one(
+                addr,
+                packets::container_set_content(window_id, entity_id, &slots, &[]),
+            );
+        }
         if let Some((armor_sync, equip)) = armor_applied {
             self.send_mcpe_one(addr, armor_sync);
             self.broadcast(&[equip], Some(addr));

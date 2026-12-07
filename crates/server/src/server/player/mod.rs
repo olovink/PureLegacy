@@ -41,6 +41,16 @@ pub const VOID_DAMAGE_Y: f32 = -8.0;
 /// - chunk view: `used_chunks`/`sent_chunks` + `load_queue`/`chunk_queue`
 /// - spawn/login lifecycle flags
 /// - position/inventory/permissions helpers
+/// A container window (e.g. chest minecart) open for one player.
+#[derive(Debug, Clone)]
+pub struct OpenWindow {
+    pub window_id: u8,
+    /// Unique id of the entity owning the container.
+    pub entity_unique_id: i64,
+    /// Server-authoritative container slots, as last confirmed with the client.
+    pub slots: Vec<Item>,
+}
+
 pub struct Player {
     pub name: String,
     pub uuid_wire: [u8; 16],
@@ -88,6 +98,8 @@ pub struct Player {
     pub inventory: [Item; 36],
     /// Armor slots: [helmet, chestplate, leggings, boots].
     pub armor: [Item; 4],
+    /// A container window (chest minecart) currently open for this player.
+    pub open_window: Option<OpenWindow>,
     /// Pending server-validated inventory transaction group (never trusted raw).
     pub current_transaction: Vec<PendingInventoryTransaction>,
     /// Creation time of the current transaction group; stale groups expire.
@@ -182,6 +194,7 @@ impl Player {
             permissions: default_permissions(),
             inventory: std::array::from_fn(|_| Item::AIR),
             armor: std::array::from_fn(|_| Item::AIR),
+            open_window: None,
             current_transaction: Vec::new(),
             current_transaction_started: None,
             // Default hotbar links: hotbar slot i selects inventory slot i.
@@ -356,6 +369,10 @@ impl Player {
                 self.inventory.get(tx.slot)
             } else if (100..104).contains(&tx.slot) {
                 self.armor.get(tx.slot - 100)
+            } else if tx.slot >= inventory::CONTAINER_SLOT_BASE {
+                self.open_window
+                    .as_ref()
+                    .and_then(|w| w.slots.get(tx.slot - inventory::CONTAINER_SLOT_BASE))
             } else {
                 None
             };
@@ -521,6 +538,61 @@ mod tests {
         assert!(p.add_item(Item::new(5, 0, 10)));
         assert_eq!(p.inventory[0], Item::new(5, 0, 64));
         assert_eq!(p.inventory[1], Item::new(5, 0, 6));
+    }
+
+    #[test]
+    fn container_window_take_is_atomic_with_inventory() {
+        let mut p = player();
+        assert!(p.open_container_window(1, 42, vec![Item::new(263, 0, 2)]));
+        // Taking from the chest alone is unbalanced: the matching inventory
+        // gain must arrive in the same transaction group.
+        assert_eq!(
+            p.apply_container_window_slot(1, 0, Item::AIR),
+            InventoryTransactionResult::Pending
+        );
+        assert_eq!(
+            p.open_window.as_ref().unwrap().slots[0],
+            Item::new(263, 0, 2)
+        );
+        // The client reports the destination inventory slot.
+        assert_eq!(
+            p.apply_container_set_slot_transaction(0, Item::new(263, 0, 2)),
+            InventoryTransactionResult::Applied
+        );
+        assert!(p.open_window.as_ref().unwrap().slots[0].is_air());
+        assert_eq!(p.inventory[0], Item::new(263, 0, 2));
+    }
+
+    #[test]
+    fn container_window_rejects_free_items() {
+        let mut p = player();
+        assert!(p.open_container_window(1, 42, vec![Item::new(263, 0, 2)]));
+        // Clearing the chest without receiving the stack in the inventory must
+        // not execute: the group stays pending and nothing is committed.
+        assert_eq!(
+            p.apply_container_window_slot(1, 0, Item::AIR),
+            InventoryTransactionResult::Pending
+        );
+        assert!(!p.open_window.as_ref().unwrap().slots[0].is_air());
+        // A window the player does not have open is rejected outright.
+        assert_eq!(
+            p.apply_container_window_slot(2, 0, Item::AIR),
+            InventoryTransactionResult::Rejected
+        );
+    }
+
+    #[test]
+    fn closing_container_window_drops_pending_group() {
+        let mut p = player();
+        assert!(p.open_container_window(1, 42, vec![Item::new(263, 0, 2)]));
+        assert_eq!(
+            p.apply_container_window_slot(1, 0, Item::AIR),
+            InventoryTransactionResult::Pending
+        );
+        let slots = p.close_container_window(1).unwrap();
+        assert_eq!(slots[0], Item::new(263, 0, 2));
+        assert!(p.current_transaction.is_empty());
+        assert!(p.open_window.is_none());
     }
 
     #[test]

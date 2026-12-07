@@ -10,7 +10,7 @@ pub(in crate::server::command) fn cmd_help(
     origin: &mut CommandOrigin<'_>,
     _args: &[&str],
 ) -> bool {
-    origin.reply(server, usage());
+    origin.reply(server, usage(server));
     false
 }
 
@@ -22,14 +22,34 @@ pub(in crate::server::command) fn cmd_netstats(
     let g = server.rak.global_stats();
     let sessions = server.rak.session_stats();
     let retrans: u64 = sessions.iter().map(|s| s.retransmits).sum();
-    let mut lines = vec![format!(
-        "§6Net: §f{}§7 sess, in §f{}§7/§f{}B§7, out §f{}§7/§f{}B§7, retrans §f{}§7, dropped §f{}§7, malformed §f{}",
-        g.sessions, g.packets_in, g.bytes_in, g.packets_out, g.bytes_out, retrans, g.dropped_frames, g.malformed_packets
+    let mut lines = vec![server.tf(
+        "status.net",
+        &[
+            &g.sessions,
+            &g.packets_in,
+            &g.bytes_in,
+            &g.packets_out,
+            &g.bytes_out,
+            &retrans,
+            &g.dropped_frames,
+            &g.malformed_packets,
+        ],
     )];
     for s in &sessions {
-        lines.push(format!(
-            "§7- §f{}§7 mtu §f{} §7ping §f{:.1}ms §7rto §f{}ms §7rec §f{} §7q §f{} §7ord §f{} §7split §f{} §7ret §f{} §7drop §f{}",
-            s.addr, s.mtu, s.srtt_ms, s.rto_ms, s.recovery, s.queued_frames, s.ordered_queue, s.splits, s.retransmits, s.dropped_frames
+        lines.push(server.tf(
+            "status.net_session",
+            &[
+                &s.addr,
+                &s.mtu,
+                &format!("{:.1}", s.srtt_ms),
+                &s.rto_ms,
+                &s.recovery,
+                &s.queued_frames,
+                &s.ordered_queue,
+                &s.splits,
+                &s.retransmits,
+                &s.dropped_frames,
+            ],
         ));
     }
     origin.reply(server, lines.join("\n"));
@@ -71,13 +91,51 @@ pub(in crate::server::command) fn cmd_status(
     let sessions = server.rak.session_stats();
     let retrans: u64 = sessions.iter().map(|x| x.retransmits).sum();
     let lines = vec![
-        format!("§6=== Server Status ==="),
-        format!("§7Version: §f{} §7(MCPE {} / proto {})", server.config.name, protocol::ids::MINECRAFT_VERSION_NETWORK, protocol::ids::CURRENT_PROTOCOL),
-        format!("§7Uptime: §f{:02}:{:02}:{:02} §7Tick: §f{} §7TPS: §f{:.2} §7MSPT: §f{:.2}ms", h, m, s, server.tick, tps, mspt),
-        format!("§7Players: §f{}/{} §7(connected: {})", online, server.config.max_players, total),
-        format!("§7Outbox: §f{} pkts §7/ §f{:.1} KiB §7Dropped: §f{} §7Pressure max: §f{} §7Chunk queue: §f{}", outbox, outbox_bytes as f64 / 1024.0, server.outbox_dropped, outbox_pressure_max, chunks_queued),
-        format!("§7Net: §f{}§7 sess, in §f{}§7/§f{}B§7, out §f{}§7/§f{}B§7, retrans §f{}§7, drop §f{}§7, bad §f{}",
-            g.sessions, g.packets_in, g.bytes_in, g.packets_out, g.bytes_out, retrans, g.dropped_frames, g.malformed_packets),
+        server.t("status.header"),
+        server.tf(
+            "status.version",
+            &[
+                &server.config.name,
+                &protocol::ids::MINECRAFT_VERSION_NETWORK,
+                &protocol::ids::CURRENT_PROTOCOL,
+            ],
+        ),
+        server.tf(
+            "status.uptime",
+            &[
+                &format!("{h:02}:{m:02}:{s:02}"),
+                &server.tick,
+                &format!("{tps:.2}"),
+                &format!("{mspt:.2}"),
+            ],
+        ),
+        server.tf(
+            "status.players",
+            &[&online, &server.config.max_players, &total],
+        ),
+        server.tf(
+            "status.outbox",
+            &[
+                &outbox,
+                &format!("{:.1}", outbox_bytes as f64 / 1024.0),
+                &server.outbox_dropped,
+                &outbox_pressure_max,
+                &chunks_queued,
+            ],
+        ),
+        server.tf(
+            "status.net_line",
+            &[
+                &g.sessions,
+                &g.packets_in,
+                &g.bytes_in,
+                &g.packets_out,
+                &g.bytes_out,
+                &retrans,
+                &g.dropped_frames,
+                &g.malformed_packets,
+            ],
+        ),
     ];
     origin.reply(server, lines.join("\n"));
     false
@@ -129,34 +187,43 @@ pub(in crate::server::command) fn cmd_profiler(
             }
 
             let mut lines = Vec::new();
-            lines.push(format!(
-                "§6=== Profiler {} ===",
-                if reset { "report" } else { "snapshot" }
+            lines.push(server.tf(
+                if reset {
+                    "profiler.header_report"
+                } else {
+                    "profiler.header_snapshot"
+                },
+                &[],
             ));
             for r in rows.iter().take(20) {
-                lines.push(format!(
-                    "§7{} §fcount={} §7total=§f{:.2}ms §7avg=§f{:.3}ms §7p50=§f{:.3}ms §7p95=§f{:.3}ms §7p99=§f{:.3}ms §7max=§f{:.3}ms",
-                    r.name, r.count, r.total_ms, r.avg_ms, r.p50_ms, r.p95_ms, r.p99_ms, r.max_ms
+                lines.push(server.tf(
+                    "profiler.row",
+                    &[
+                        &r.name,
+                        &r.count,
+                        &format!("{:.2}", r.total_ms),
+                        &format!("{:.3}", r.avg_ms),
+                        &format!("{:.3}", r.p50_ms),
+                        &format!("{:.3}", r.p95_ms),
+                        &format!("{:.3}", r.p99_ms),
+                        &format!("{:.3}", r.max_ms),
+                    ],
                 ));
             }
             if !counters.is_empty() {
-                lines.push("§6-- counters --".to_string());
+                lines.push(server.t("profiler.counters"));
                 for (name, total) in counters.iter().take(15) {
-                    lines.push(format!(
-                        "§7{name} §f{total}"
-                    ));
+                    lines.push(format!("§7{name} §f{total}"));
                 }
             }
             if !gauges.is_empty() {
-                lines.push("§6-- gauges --".to_string());
+                lines.push(server.t("profiler.gauges"));
                 for (name, value) in gauges.iter().take(15) {
-                    lines.push(format!(
-                        "§7{name} §f{value:.3}"
-                    ));
+                    lines.push(format!("§7{name} §f{value:.3}"));
                 }
             }
             lines.extend(system_lines(&sys));
-            lines.push("§7File: logs/profiler-full.txt".to_string());
+            lines.push(server.t("profiler.file"));
             origin.reply(server, lines.join("\n"));
         }
         _ => {

@@ -470,9 +470,10 @@ pub fn find(name: &str) -> Option<&'static CommandSpec> {
         .find(|c| c.name == name || c.aliases.iter().any(|a| *a == name))
 }
 
-pub fn usage() -> String {
+pub fn usage(server: &Server) -> String {
+    let language = server.language();
     let mut lines = Vec::new();
-    lines.push("§l§6Commands§r".to_string());
+    lines.push(server.t("command.help.header"));
     for c in COMMANDS {
         let mut s = format!("§e/{}", c.name);
         if !c.aliases.is_empty() {
@@ -485,27 +486,33 @@ pub fn usage() -> String {
                 s.push_str(&format!(" §f<{}>", p.name));
             }
         }
-        s.push_str(&format!(" §8- §7{}", c.description));
+        s.push_str(&format!(
+            " §8- §7{}",
+            crate::server::i18n::command_description(language, c.name, c.description)
+        ));
         lines.push(s);
     }
     lines.join("\n")
 }
 pub fn command_defs() -> Vec<CommandDef> {
-    COMMANDS.iter().map(spec_to_def).collect()
+    let language = crate::server::i18n::detected_language();
+    COMMANDS.iter().map(|c| spec_to_def(c, language)).collect()
 }
 
 pub fn command_defs_for(player: &Player) -> Vec<CommandDef> {
+    let language = crate::server::i18n::detected_language();
     COMMANDS
         .iter()
         .filter(|c| c.permission == "any" || player.has_permission(c.permission))
-        .map(spec_to_def)
+        .map(|c| spec_to_def(c, language))
         .collect()
 }
 
-fn spec_to_def(c: &CommandSpec) -> CommandDef {
+fn spec_to_def(c: &CommandSpec, language: crate::server::i18n::Language) -> CommandDef {
     CommandDef {
         name: c.name.to_string(),
-        description: c.description.to_string(),
+        description: crate::server::i18n::command_description(language, c.name, c.description)
+            .to_string(),
         aliases: c.aliases.iter().map(|s| s.to_string()).collect(),
         permission: c.permission.to_string(),
         params: c

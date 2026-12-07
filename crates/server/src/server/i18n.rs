@@ -56,6 +56,22 @@ pub fn detected_language() -> Language {
     *DETECTED.get_or_init(Language::from_locale)
 }
 
+/// Command description in `language`, or the English fallback.
+pub fn command_description(
+    language: Language,
+    name: &str,
+    fallback: &'static str,
+) -> &'static str {
+    match language {
+        Language::Ru => ru::COMMAND_DESCRIPTIONS
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, d)| *d)
+            .unwrap_or(fallback),
+        Language::En => fallback,
+    }
+}
+
 #[cfg(windows)]
 fn os_locale() -> Option<String> {
     // SAFETY: `GetUserDefaultLocaleName` writes at most `cchLocaleName` UTF-16
@@ -235,5 +251,18 @@ mod tests {
         assert_eq!(Language::from_locale_name("en-US"), Language::En);
         assert_eq!(Language::from_locale_name("de-DE"), Language::En);
         assert_eq!(Language::from_locale_name(""), Language::En);
+    }
+
+    #[test]
+    fn every_command_has_a_russian_description() {
+        for spec in crate::server::command::registry() {
+            assert!(
+                ru::COMMAND_DESCRIPTIONS
+                    .iter()
+                    .any(|(name, _)| *name == spec.name),
+                "missing ru description for /{}",
+                spec.name
+            );
+        }
     }
 }

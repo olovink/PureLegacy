@@ -19,7 +19,7 @@
 | Метрика | Значение |
 |---|---|
 | Крейты | `protocol`, `raknet`, `purelegacy-server` (bin) |
-| Rust-файлы | 367 (protocol 9, raknet 7, server 350) |
+| Rust-файлы | 374 (protocol 15, raknet 7, server 352) |
 | Строк Rust | ≈ 52 600 |
 | Размер исходников | ≈ 1.86 МБ |
 | Тесты | 204 `#[test]`, 3 `#[ignore]` (бенчмарки/инспекция) |
@@ -29,7 +29,7 @@
 | `.unwrap()` / `.expect()` | 341 / 33 |
 | `unsafe` блоки/функции | 37 (22 в `server/plugin.rs`) |
 | `#[allow(dead_code)]` | 64 |
-| Самые крупные файлы | `protocol/packets.rs` 3556, `worldgen/ocean_monument.rs` 2539, `worldgen/features.rs` 2493, `worldgen/mineshaft.rs` 1952, `worldgen/scattered.rs` 1875, `command/handlers/general.rs` 1317 |
+| Самые крупные файлы | `worldgen/ocean_monument.rs` 2539, `worldgen/features.rs` 2493, `worldgen/mineshaft.rs` 1952, `worldgen/scattered.rs` 1875, `command/handlers/general.rs` 1317 |
 
 ## Краткий вывод
 
@@ -139,6 +139,8 @@ Workspace здоровый: чистое разделение на wire-format, 
 
 ### P2-9. `protocol/packets.rs` — монолит на 3556 строк
 
+- **Статус (2026-12-07)**: исправлено. Файл разбит на `packets/{mod,session,world,entities,inventory,tests}.rs`;
+  внешние пути `protocol::packets::*` сохранены через реэкспорты.
 - **Где**: `crates/protocol/src/packets.rs`.
 - **Почему важно**: сложно навигировать, ревьюить и расширять; 90+ пакетов в одном файле.
 - **Решение**: разбить по семействам (`login.rs`, `world.rs`, `entities.rs`, `inventory.rs`, `commands.rs`, `ui.rs`, `handshake.rs`) с `pub use` в `packets/mod.rs`, чтобы внешние пути не изменились. Тесты пакетов перенести рядом.

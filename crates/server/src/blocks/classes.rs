@@ -162,10 +162,6 @@ macro_rules! define_block_class {
                 Self::PROPERTIES
             }
 
-            fn meta_names(&self) -> &'static [(u8, &'static str)] {
-                Self::META_NAMES
-            }
-
             fn name_for_meta(&self, meta: u8) -> &'static str {
                 let variant = meta & Self::META_MASK;
                 Self::META_NAMES

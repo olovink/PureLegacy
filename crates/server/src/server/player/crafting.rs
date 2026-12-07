@@ -24,113 +24,12 @@ impl Recipe {
     }
 }
 
-/// `blocks::ids` constants (Bedrock 1.1.5).
-const LOG: i32 = 17;
-const PLANKS: i32 = 5;
-const STICK: i32 = 280;
-const CRAFTING_TABLE: i32 = 58;
-const COBBLESTONE: i32 = 4;
-const STONE: i32 = 1;
-const COAL: i32 = 263;
-const TORCH: i32 = 50;
-const IRON_INGOT: i32 = 265;
-const GOLD_INGOT: i32 = 266;
-const DIAMOND: i32 = 264;
-const IRON_PICKAXE: i32 = 257;
-const IRON_AXE: i32 = 258;
-const IRON_SHOVEL: i32 = 256;
-const IRON_SWORD: i32 = 267;
-const WOODEN_PICKAXE: i32 = 270;
-const STONE_PICKAXE: i32 = 274;
-const STONE_AXE: i32 = 275;
-const STONE_SHOVEL: i32 = 273;
-const STONE_SWORD: i32 = 272;
-const WOODEN_AXE: i32 = 271;
-const WOODEN_SHOVEL: i32 = 269;
-const WOODEN_SWORD: i32 = 268;
-const BUCKET: i32 = 325;
-const FURNACE: i32 = 61;
-const CHEST: i32 = 54;
-const BOWL: i32 = 281;
-const MUSHROOM_STEW: i32 = 282;
-const RED_MUSHROOM: i32 = 40;
-const BROWN_MUSHROOM: i32 = 39;
-const IRON_BLOCK: i32 = 42;
-const GOLD_BLOCK: i32 = 41;
-const DIAMOND_BLOCK: i32 = 57;
-const WOODEN_SLAB: i32 = 44;
-const DOOR_WOOD: i32 = 324;
-const LADDER: i32 = 65;
-const WOODEN_PRESSURE_PLATE: i32 = 72;
-const WOODEN_BUTTON: i32 = 143;
-const WOOL: i32 = 35;
-const STRING: i32 = 287;
-const LEATHER: i32 = 334;
-const SUGARCANE: i32 = 338;
-const PAPER: i32 = 339;
-const BOOK: i32 = 340;
-const SAND: i32 = 12;
-const GLASS: i32 = 20;
-const SANDSTONE: i32 = 24;
-const BRICK: i32 = 336;
-const BRICKS: i32 = 45;
-const STONE_BRICKS: i32 = 98;
-
-/// Authoritative recipe table (subset of vanilla basics + originals).
-/// Matching is order-insensitive on `(id,damage)` with totals; output
-/// `(id,damage,count)` must match exactly for a `CraftingEvent` to be accepted.
-pub static RECIPES: &[Recipe] = &[
-    // original
-    Recipe::new(&[(LOG, 0, 1)], (PLANKS, 0, 4)),
-    Recipe::new(&[(PLANKS, 0, 2)], (STICK, 0, 4)),
-    Recipe::new(&[(PLANKS, 0, 4)], (CRAFTING_TABLE, 0, 1)),
-    // tools
-    Recipe::new(&[(PLANKS, 0, 3), (STICK, 0, 2)], (WOODEN_PICKAXE, 0, 1)),
-    Recipe::new(&[(COBBLESTONE, 0, 3), (STICK, 0, 2)], (STONE_PICKAXE, 0, 1)),
-    Recipe::new(&[(IRON_INGOT, 0, 3), (STICK, 0, 2)], (IRON_PICKAXE, 0, 1)),
-    Recipe::new(&[(PLANKS, 0, 3), (STICK, 0, 2)], (WOODEN_AXE, 0, 1)),
-    Recipe::new(&[(COBBLESTONE, 0, 3), (STICK, 0, 2)], (STONE_AXE, 0, 1)),
-    Recipe::new(&[(IRON_INGOT, 0, 3), (STICK, 0, 2)], (IRON_AXE, 0, 1)),
-    Recipe::new(&[(PLANKS, 0, 1), (STICK, 0, 2)], (WOODEN_SHOVEL, 0, 1)),
-    Recipe::new(&[(COBBLESTONE, 0, 1), (STICK, 0, 2)], (STONE_SHOVEL, 0, 1)),
-    Recipe::new(&[(IRON_INGOT, 0, 1), (STICK, 0, 2)], (IRON_SHOVEL, 0, 1)),
-    Recipe::new(&[(PLANKS, 0, 2), (STICK, 0, 1)], (WOODEN_SWORD, 0, 1)),
-    Recipe::new(&[(COBBLESTONE, 0, 2), (STICK, 0, 1)], (STONE_SWORD, 0, 1)),
-    Recipe::new(&[(IRON_INGOT, 0, 2), (STICK, 0, 1)], (IRON_SWORD, 0, 1)),
-    // torch
-    Recipe::new(&[(COAL, 0, 1), (STICK, 0, 1)], (TORCH, 0, 4)),
-    // iron/gold/diamond blocks
-    Recipe::new(&[(IRON_INGOT, 0, 9)], (IRON_BLOCK, 0, 1)),
-    Recipe::new(&[(IRON_BLOCK, 0, 1)], (IRON_INGOT, 0, 9)),
-    Recipe::new(&[(GOLD_INGOT, 0, 9)], (GOLD_BLOCK, 0, 1)),
-    Recipe::new(&[(GOLD_BLOCK, 0, 1)], (GOLD_INGOT, 0, 9)),
-    Recipe::new(&[(DIAMOND, 0, 9)], (DIAMOND_BLOCK, 0, 1)),
-    Recipe::new(&[(DIAMOND_BLOCK, 0, 1)], (DIAMOND, 0, 9)),
-    // bucket + furnace + chest
-    Recipe::new(&[(IRON_INGOT, 0, 3)], (BUCKET, 0, 1)),
-    Recipe::new(&[(COBBLESTONE, 0, 8)], (FURNACE, 0, 1)),
-    Recipe::new(&[(PLANKS, 0, 8)], (CHEST, 0, 1)),
-    // slabs / doors / misc
-    Recipe::new(&[(PLANKS, 0, 3)], (WOODEN_SLAB, 0, 6)),
-    Recipe::new(&[(PLANKS, 0, 6)], (DOOR_WOOD, 0, 3)),
-    Recipe::new(&[(STICK, 0, 7)], (LADDER, 0, 3)),
-    Recipe::new(&[(PLANKS, 0, 1), (PLANKS, 0, 1)], (WOODEN_PRESSURE_PLATE, 0, 1)),
-    Recipe::new(&[(PLANKS, 0, 1)], (WOODEN_BUTTON, 0, 1)),
-    // wool -> string
-    Recipe::new(&[(WOOL, 0, 1)], (STRING, 0, 4)),
-    // paper / book
-    Recipe::new(&[(SUGARCANE, 0, 3)], (PAPER, 0, 3)),
-    Recipe::new(&[(PAPER, 0, 3), (LEATHER, 0, 1)], (BOOK, 0, 1)),
-    // glass
-    Recipe::new(&[(SAND, 0, 1)], (GLASS, 0, 1)),
-    // bricks / sandstone / stone bricks
-    Recipe::new(&[(BRICK, 0, 4)], (BRICKS, 0, 1)),
-    Recipe::new(&[(SAND, 0, 4)], (SANDSTONE, 0, 1)),
-    Recipe::new(&[(STONE, 0, 4)], (STONE_BRICKS, 0, 1)),
-    // bowl + mushroom stew
-    Recipe::new(&[(PLANKS, 0, 3)], (BOWL, 0, 4)),
-    Recipe::new(&[(BOWL, 0, 1), (RED_MUSHROOM, 0, 1), (BROWN_MUSHROOM, 0, 1)], (MUSHROOM_STEW, 0, 1)),
-];
+/// Authoritative tables generated from the pinned 1.1.5 reference resources
+/// (see `vanilla_data.rs`). Matching is order-insensitive on `(id, damage)`
+/// with totals; `damage == -1` matches any variant. Output
+/// `(id, damage, count)` must match exactly for a `CraftingEvent` to be
+/// accepted.
+pub use super::vanilla_data::{FURNACE_RECIPES, RECIPES};
 
 fn normalized_input(input: &[Item]) -> Vec<(i32, i16, u32)> {
     let mut supplied: Vec<(i32, i16, u32)> = Vec::new();
@@ -147,6 +46,49 @@ fn normalized_input(input: &[Item]) -> Vec<(i32, i16, u32)> {
     }
     supplied.sort();
     supplied
+}
+
+/// Consume `count` items matching `id`/`damage`; `damage < 0` matches any
+/// variant. Returns false when `supplied` does not contain enough items.
+fn take_matching(
+    supplied: &mut [(i32, i16, u32)],
+    id: i32,
+    damage: i16,
+    count: u32,
+) -> bool {
+    let mut remaining = count;
+    for entry in supplied.iter_mut() {
+        if remaining == 0 {
+            break;
+        }
+        if entry.0 != id || (damage >= 0 && entry.1 != damage) || entry.2 == 0 {
+            continue;
+        }
+        let take = entry.2.min(remaining);
+        entry.2 -= take;
+        remaining -= take;
+    }
+    remaining == 0
+}
+
+/// Whether `supplied` contains exactly the ingredient multiset. Exact
+/// `(id, damage)` ingredients are matched first, then wildcard `damage == -1`.
+pub fn ingredients_match(
+    ingredients: &[(i32, i16, u32)],
+    supplied: &[(i32, i16, u32)],
+) -> bool {
+    let mut supplied = supplied.to_vec();
+    for &(id, damage, count) in ingredients.iter().filter(|(_, damage, _)| *damage >= 0) {
+        if !take_matching(&mut supplied, id, damage, count) {
+            return false;
+        }
+    }
+    for &(id, _, count) in ingredients.iter().filter(|(_, damage, _)| *damage < 0) {
+        if !take_matching(&mut supplied, id, -1, count) {
+            return false;
+        }
+    }
+    supplied.iter().all(|(_, _, count)| *count == 0)
 }
 
 /// Match a `CraftingEvent` against the authoritative table.
@@ -170,23 +112,22 @@ pub fn match_recipe(input: &[Item], output: &[Item], window_id: u8) -> Option<&'
         {
             return false;
         }
-        let mut need = recipe.ingredients.to_vec();
-        need.sort();
-        need == supplied
+        ingredients_match(recipe.ingredients, &supplied)
     })
 }
 
 /// `Player::apply_crafting`. Returns `(recipe_applied, sync_inventory)`.
 pub fn apply_recipe(player: &mut super::Player, recipe: &Recipe) -> bool {
     let ingredients = recipe.ingredients;
-    let enough = ingredients
-        .iter()
-        .all(|(id, damage, count)| player.count_items(*id, *damage) >= *count);
-    if !enough {
+    if !ingredients_match(ingredients, &player.item_totals()) {
         return false;
     }
     for &(id, damage, count) in ingredients {
-        player.take_items(id, damage, count);
+        if damage < 0 {
+            player.take_items_any(id, count);
+        } else {
+            player.take_items(id, damage, count);
+        }
     }
     let (out_id, out_damage, out_count) = recipe.result;
     if player.add_item(Item::new(out_id, out_damage, out_count)) {
@@ -194,19 +135,21 @@ pub fn apply_recipe(player: &mut super::Player, recipe: &Recipe) -> bool {
     } else {
         // atomic rollback
         for &(id, damage, count) in ingredients {
-            let _ = player.add_item(Item::new(id, damage, count as u8));
+            let _ = player.add_item(Item::new(id, damage.max(0), count as u8));
         }
         false
     }
 }
 
-/// Build `CraftingData` (protocol-113 `crafting_data_full`) from `RECIPES`.
+/// Build `CraftingData` (protocol-113 `crafting_data_full`) from the
+/// authoritative tables.
 ///
-/// Shapeless entries; server-authoritative table also used by `apply_crafting`.
-/// UUIDs deterministic per recipe; `clean_recipes=true`.
+/// Crafting-table entries are sent as shapeless; furnace recipes as
+/// `Furnace`/`FurnaceData`. UUIDs are deterministic per recipe;
+/// `clean_recipes = true`.
 pub fn crafting_data_packet() -> Vec<u8> {
     use protocol::packets::CraftingRecipe;
-    let recipes: Vec<CraftingRecipe> = RECIPES
+    let mut recipes: Vec<CraftingRecipe> = RECIPES
         .iter()
         .enumerate()
         .map(|(i, r)| {
@@ -227,5 +170,17 @@ pub fn crafting_data_packet() -> Vec<u8> {
             }
         })
         .collect();
+    for &(input_id, input_damage, out_id, out_damage, out_count) in FURNACE_RECIPES {
+        let output = Item::new(out_id, out_damage, out_count);
+        if input_damage < 0 {
+            recipes.push(CraftingRecipe::Furnace { input_id, output });
+        } else {
+            recipes.push(CraftingRecipe::FurnaceData {
+                input_id,
+                input_damage: input_damage as i32,
+                output,
+            });
+        }
+    }
     protocol::packets::crafting_data_full(&recipes, true)
 }

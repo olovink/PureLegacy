@@ -13,6 +13,7 @@ pub mod movement;
 pub mod permissions;
 pub mod session;
 pub mod persistence;
+pub mod vanilla_data;
 
 pub use permissions::default_permissions;
 pub use fall::fall_damage;
@@ -596,18 +597,15 @@ mod tests {
     }
 
     #[test]
-    fn creative_items_cover_the_block_registry_without_air() {
+    fn creative_items_come_from_the_reference_list() {
         let items = inventory::creative_items();
-        assert!(items.len() > 100, "creative list too small: {}", items.len());
-        assert!(items.iter().all(|i| i.id > 0 && i.count == 1 && !i.is_air()));
+        assert!(items.len() > 700, "creative list too small: {}", items.len());
+        assert!(items.iter().all(|i| i.id > 0 && i.count >= 1 && !i.is_air()));
         assert!(items.iter().any(|i| i.id == 1), "stone missing");
         assert!(
             items.iter().any(|i| i.id == 5 && i.damage == 1),
             "spruce planks variant missing"
         );
-        assert!(items
-            .iter()
-            .all(|i| crate::blocks::block_name(i.id as u8, i.damage as u8) != "unknown"));
     }
 
     #[test]
@@ -966,5 +964,25 @@ mod tests {
         ev2.output = vec![Item::new(5, 0, 99)];
         assert!(!p.apply_crafting(&ev2));
         assert_eq!(p.count_items(17, 0), 1); // not consumed
+    }
+
+    #[test]
+    fn crafting_matches_wildcard_damage() {
+        // Two jungle planks (damage 3) craft sticks; the reference recipe uses
+        // damage -1 for planks, so any wood variant must be accepted.
+        let mut p = player();
+        p.spawned = true;
+        p.inventory[0] = Item::new(5, 3, 2);
+        let ev = protocol::packets::CraftingEventInput {
+            window_id: 0,
+            recipe_type: 0,
+            recipe_id: 0,
+            uuid: [0; 16],
+            input: vec![Item::new(5, 3, 2)],
+            output: vec![Item::new(280, 0, 4)],
+        };
+        assert!(p.apply_crafting(&ev));
+        assert_eq!(p.count_items(280, 0), 4);
+        assert_eq!(p.count_items_any(5), 0);
     }
 }

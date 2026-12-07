@@ -5,12 +5,6 @@ pub trait BlockClass: Sync {
         self.properties().name
     }
 
-    /// Named metadata variants of this block (e.g. all wool colours). Empty
-    /// when metadata does not change the block's name.
-    fn meta_names(&self) -> &'static [(u8, &'static str)] {
-        &[]
-    }
-
     fn properties_for_meta(&self, meta: u8) -> BlockInfo {
         let mut properties = self.properties();
         properties.name = self.name_for_meta(meta);

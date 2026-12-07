@@ -30,28 +30,10 @@ pub enum InventoryTransactionResult {
     Rejected,
 }
 
-/// Every placeable block state the legacy registry distinguishes, used to
-/// populate the creative inventory window (`ContainerSetContent` 121).
+/// Creative inventory contents for protocol 113, generated from the pinned
+/// 1.1.5 reference resources (see `vanilla_data.rs`).
 pub fn creative_items() -> Vec<Item> {
-    let mut items = Vec::new();
-    for id in 1..=255u8 {
-        if !crate::blocks::can_be_placed(id) {
-            continue;
-        }
-        let class = crate::blocks::block_class(id);
-        if class.name() == "unknown" {
-            continue;
-        }
-        let names = class.meta_names();
-        if names.is_empty() {
-            items.push(Item::new(id as i32, 0, 1));
-        } else {
-            for &(meta, _) in names {
-                items.push(Item::new(id as i32, meta as i16, 1));
-            }
-        }
-    }
-    items
+    super::vanilla_data::CREATIVE_ITEMS.to_vec()
 }
 
 impl Player {
@@ -150,6 +132,55 @@ impl Player {
             taken += take;
         }
         taken
+    }
+
+    /// Count items by id across every damage variant.
+    pub fn count_items_any(&self, id: i32) -> u32 {
+        self.inventory
+            .iter()
+            .filter(|s| !s.is_air() && s.id == id)
+            .map(|s| s.count as u32)
+            .sum()
+    }
+
+    /// Remove items by id across every damage variant.
+    pub fn take_items_any(&mut self, id: i32, count: u32) -> u32 {
+        let mut remaining = count;
+        let mut taken = 0u32;
+        for slot in self.inventory.iter_mut() {
+            if remaining == 0 {
+                break;
+            }
+            if slot.is_air() || slot.id != id {
+                continue;
+            }
+            let take = (slot.count as u32).min(remaining);
+            slot.count -= take as u8;
+            if slot.count == 0 {
+                *slot = Item::AIR;
+            }
+            remaining -= take;
+            taken += take;
+        }
+        taken
+    }
+
+    /// All non-air inventory stacks grouped as `(id, damage, count)`.
+    pub fn item_totals(&self) -> Vec<(i32, i16, u32)> {
+        let mut totals: Vec<(i32, i16, u32)> = Vec::new();
+        for item in &self.inventory {
+            if item.is_air() {
+                continue;
+            }
+            match totals
+                .iter_mut()
+                .find(|(id, damage, _)| *id == item.id && *damage == item.damage)
+            {
+                Some(entry) => entry.2 += item.count as u32,
+                None => totals.push((item.id, item.damage, item.count as u32)),
+            }
+        }
+        totals
     }
 
     pub fn set_held_slot(&mut self, slot: u8) {

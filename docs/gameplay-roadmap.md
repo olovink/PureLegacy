@@ -27,8 +27,11 @@ protocol 113 (новые поля, палитры и Data3D не использ�
 - Movement (`MovePlayer`), teleport (`/tp`, `/spawn`) и respawn идут через
   единый authoritative-путь: clamp → chunk-view reorder → MovePlayer+Respawn.
 - Block break/place, tool durability, inventory/hotbar sync, held item.
-- Creative-окно (`ContainerSetContent` 121) заполняется из реестра блоков,
-  поэтому в креативе доступен весь зарегистрированный набор блоков.
+- Creative-окно (`ContainerSetContent` 121) заполняется эталонным списком
+  предметов 1.1.5 (`vanilla_data.rs`), поэтому в креативе доступны настоящие
+  предметы, а не пустой список.
+- Таблица крафта и рецепты печи тоже сгенерированы из эталонных `recipes.json`
+  (`vanilla_data.rs`); сопоставление поддерживает wildcard-варианты (`damage = -1`).
 - Commands, permissions/op, gamemode, chat/console, query, RCON.
 - Persistence игрока в LevelDB (`player:<lowercase name>`).
 

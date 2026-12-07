@@ -67,7 +67,7 @@ struct VillagePalette {
 }
 
 fn village_palette(biome: Biome) -> VillagePalette {
-    match biome.id() {
+    match biome.base_id() {
         2 => VillagePalette {
             wall: SANDSTONE,
             wall_meta: 0,

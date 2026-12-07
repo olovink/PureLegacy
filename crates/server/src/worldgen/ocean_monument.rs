@@ -2449,7 +2449,7 @@ impl MonumentPiece {
 }
 
 fn is_water_biome(biome: Biome) -> bool {
-    matches!(biome.id(), 0 | 7 | 10 | 11)
+    matches!(biome.id(), 0 | 7 | 10 | 11 | 24)
 }
 
 fn area_matches<W: GenWorld>(
@@ -2515,10 +2515,10 @@ pub fn generate_ocean_monument<W: GenWorld>(
             if (start_x - chunk_x).abs() > 4 || (start_z - chunk_z).abs() > 4 {
                 continue;
             }
-            // Vanilla requires DEEP_OCEAN here; protocol 113 has no deep-ocean
-            // id, so any ocean area is accepted.
+            // `MapGenStructure.WATER_BIOMES` / `SPAWN_BIOMES`: deep ocean at the
+            // centre and only water biomes within 29 blocks.
             if !area_matches(world, start_x * 16 + 8, start_z * 16 + 8, 16, |b| {
-                b == Biome::OCEAN
+                b == Biome::DEEP_OCEAN
             }) {
                 continue;
             }
@@ -2606,7 +2606,7 @@ mod tests {
 
     fn generate_area(seed: i64) -> MockWorld {
         let (sx, sz) = start_chunk(seed);
-        let mut world = MockWorld::new(Biome::OCEAN);
+        let mut world = MockWorld::new(Biome::DEEP_OCEAN);
         for cx in sx - 4..=sx + 4 {
             for cz in sz - 4..=sz + 4 {
                 generate_ocean_monument(&mut world, seed, cx, cz);

@@ -657,7 +657,7 @@ mod tests {
                 let chunk = generator.generate_chunk(cx, cz);
                 unique_biomes.extend(chunk.biomes.iter().copied());
                 for (column, biome_id) in chunk.biomes.iter().copied().enumerate() {
-                    if biome_id == Biome::OCEAN.id() && chunk.heights[column] < SEA_LEVEL {
+                    if Biome::from_id(biome_id).is_oceanic() && chunk.heights[column] < SEA_LEVEL {
                         assert_eq!(
                             chunk.column((column % 16) as i32, (column / 16) as i32)
                                 [(SEA_LEVEL - 1) as usize]

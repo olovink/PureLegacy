@@ -8,8 +8,9 @@ protocol 113 (новые поля, палитры и Data3D не использ�
 
 ### Мир и чанки
 
-- Java 1.12.2-совместимый worldgen: биомы protocol 113 (34 id, без jungle),
-  пещеры, руды, деревья, decoration, структуры (dungeon/mineshaft-like), вода/лава.
+- Java 1.12.2-совместимый worldgen: полный реестр биомов Java 1.12.2
+  (62 id, включая jungle, deep ocean, void и mutated-варианты),
+  пещеры, руды, деревья, decoration, структуры (dungeon/mineshaft/temple/monument), вода/лава.
 - LiteCore-подобный `ChunkPipeline`: `Generated` → `Populated`, 3x3 locks,
   поколения/`stale` защита, bounded population queue.
 - Асинхронные worker'ы: генерация, population, сборка network payload,

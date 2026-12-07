@@ -720,6 +720,8 @@ pub enum TreeKind {
     Canopy,
     Acacia,
     DarkOak,
+    Jungle,
+    MegaJungle,
 }
 
 pub fn gen_tree(
@@ -742,6 +744,10 @@ pub fn gen_tree(
         TreeKind::Swamp => gen_swamp(world, random, x, y, z),
         TreeKind::Canopy => gen_canopy(world, random, x, y, z),
         TreeKind::Acacia => gen_acacia(world, random, x, y, z),
+        TreeKind::Jungle => gen_oak(world, random, x, y, z, 3, 3),
+        TreeKind::MegaJungle => {
+            gen_mega_jungle(world, random, x, y, z, 10, 20, (LOG, 3), (LEAVES, 3))
+        }
         TreeKind::DarkOak => gen_dark_oak(world, random, x, y, z),
         TreeKind::Oak => gen_oak(world, random, x, y, z, WOOD_OAK, LEAF_OAK),
     }

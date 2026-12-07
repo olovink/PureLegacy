@@ -548,7 +548,7 @@ impl Layer for LayerImpl {
                                 }
                                 2 => {
                                     if special > 0 {
-                                        Biome::FOREST.id() as i32
+                                        Biome::JUNGLE.id() as i32
                                     } else {
                                         medium[random.next_int(medium.len() as i32) as usize] as i32
                                     }
@@ -641,8 +641,8 @@ impl Layer for LayerImpl {
                             });
                             if cold_near {
                                 output[index] = Biome::PLAINS.id() as i32;
-                            } else if [n, e, w, s].iter().any(|v| *v == Biome::FOREST.id() as i32) {
-                                output[index] = Biome::FOREST.id() as i32;
+                            } else if [n, e, w, s].iter().any(|v| *v == Biome::JUNGLE.id() as i32) {
+                                output[index] = Biome::JUNGLE_EDGE.id() as i32;
                             } else {
                                 output[index] = center;
                             }
@@ -668,10 +668,15 @@ impl Layer for LayerImpl {
                         let river_value = at(&river, pw, dx + 1, dz + 1);
                         let flag = (river_value - 2) % 29 == 0;
                         let biome = Biome::from_raw_id(center);
+                        let flag1 = biome.is_mutation();
+                        let index = (dz * width + dx) as usize;
 
-                        // Protocol-113 strict mode has no mutated-biome ids.
-                        let value = if random.next_int(3) != 0 && !flag {
-                            center
+                        if center != 0 && river_value >= 2 && (river_value - 2) % 29 == 1 && !flag1
+                        {
+                            output[index] =
+                                biome.mutation().map(|m| m.id() as i32).unwrap_or(center);
+                        } else if random.next_int(3) != 0 && !flag {
+                            output[index] = center;
                         } else {
                             let hills_biome = match biome {
                                 b if b == Biome::DESERT => Biome::DESERT_HILLS,
@@ -689,7 +694,8 @@ impl Layer for LayerImpl {
                                     }
                                 }
                                 b if b == Biome::ICE_PLAINS => Biome::ICE_MOUNTAINS,
-                                b if b == Biome::OCEAN => Biome::OCEAN,
+                                b if b == Biome::JUNGLE => Biome::JUNGLE_HILLS,
+                                b if b == Biome::OCEAN => Biome::DEEP_OCEAN,
                                 b if b == Biome::MOUNTAINS => Biome::EXTREME_HILLS_PLUS,
                                 b if b == Biome::SAVANNA => Biome::SAVANNA_PLATEAU,
                                 _b if biomes_equal_or_mesa_plateau(
@@ -699,7 +705,7 @@ impl Layer for LayerImpl {
                                 {
                                     Biome::MESA
                                 }
-                                b if b == Biome::OCEAN && random.next_int(3) == 0 => {
+                                b if b == Biome::DEEP_OCEAN && random.next_int(3) == 0 => {
                                     if random.next_int(2) == 0 {
                                         Biome::PLAINS
                                     } else {
@@ -709,9 +715,15 @@ impl Layer for LayerImpl {
                                 _ => biome,
                             };
 
-                            let hill_id = hills_biome.id() as i32;
+                            let mut hill_id = hills_biome.id() as i32;
+                            if flag && hill_id != center {
+                                hill_id = hills_biome
+                                    .mutation()
+                                    .map(|m| m.id() as i32)
+                                    .unwrap_or(center);
+                            }
                             if hill_id == center {
-                                center
+                                output[index] = center;
                             } else {
                                 let neighbors = [
                                     at(&parent, pw, dx + 1, dz),
@@ -723,14 +735,9 @@ impl Layer for LayerImpl {
                                     .iter()
                                     .filter(|v| biomes_equal_or_mesa_plateau(**v, center))
                                     .count();
-                                if same >= 3 {
-                                    hill_id
-                                } else {
-                                    center
-                                }
+                                output[index] = if same >= 3 { hill_id } else { center };
                             }
-                        };
-                        output[(dz * width + dx) as usize] = value;
+                        }
                     }
                 }
             }
@@ -741,12 +748,20 @@ impl Layer for LayerImpl {
                     for dx in 0..width {
                         let mut random = self.rng(world_seed, x + dx, z + dz);
                         let center = pad(&parent, width, dx, dz);
-                        output[(dz * width + dx) as usize] =
-                            if random.next_int(57) == 0 && center == Biome::PLAINS.id() as i32 {
-                                Biome::PLAINS.id() as i32
+                        output[(dz * width + dx) as usize] = if random.next_int(57) == 0 {
+                            if center == Biome::PLAINS.id() as i32 {
+                                Biome::SUNFLOWER_PLAINS.id() as i32
                             } else {
-                                center
-                            };
+                                let mutated = center + 128;
+                                if crate::worldgen::biome::is_known_biome(mutated) {
+                                    mutated
+                                } else {
+                                    center
+                                }
+                            }
+                        } else {
+                            center
+                        };
                     }
                 }
             }
@@ -816,24 +831,25 @@ impl Layer for LayerImpl {
                 for i in 0..(width * height) as usize {
                     let biome = biomes[i];
                     let river = rivers[i];
-                    output[i] =
-                        if biome != Biome::OCEAN.id() as i32 && biome != Biome::OCEAN.id() as i32 {
-                            if river == Biome::RIVER.id() as i32 {
-                                if biome == Biome::ICE_PLAINS.id() as i32 {
-                                    Biome::FROZEN_RIVER.id() as i32
-                                } else if biome != Biome::MUSHROOM_ISLAND.id() as i32
-                                    && biome != Biome::MUSHROOM_ISLAND_SHORE.id() as i32
-                                {
-                                    river & 255
-                                } else {
-                                    Biome::MUSHROOM_ISLAND_SHORE.id() as i32
-                                }
+                    output[i] = if biome != Biome::OCEAN.id() as i32
+                        && biome != Biome::DEEP_OCEAN.id() as i32
+                    {
+                        if river == Biome::RIVER.id() as i32 {
+                            if biome == Biome::ICE_PLAINS.id() as i32 {
+                                Biome::FROZEN_RIVER.id() as i32
+                            } else if biome != Biome::MUSHROOM_ISLAND.id() as i32
+                                && biome != Biome::MUSHROOM_ISLAND_SHORE.id() as i32
+                            {
+                                river & 255
                             } else {
-                                biome
+                                Biome::MUSHROOM_ISLAND_SHORE.id() as i32
                             }
                         } else {
                             biome
-                        };
+                        }
+                    } else {
+                        biome
+                    };
                 }
             }
 
@@ -950,7 +966,7 @@ impl Layer for LayerImpl {
                                     center
                                 };
                             } else {
-                                output[index] = Biome::FOREST.id() as i32;
+                                output[index] = Biome::JUNGLE_EDGE.id() as i32;
                             }
                         } else if center != Biome::MOUNTAINS.id() as i32
                             && center != Biome::EXTREME_HILLS_PLUS.id() as i32
@@ -964,13 +980,13 @@ impl Layer for LayerImpl {
                                     dx,
                                     dz,
                                     center,
-                                    Biome::BEACH.id() as i32,
+                                    Biome::COLD_BEACH.id() as i32,
                                 );
                             } else if center != Biome::MESA.id() as i32
                                 && center != Biome::MESA_PLATEAU_F.id() as i32
                             {
                                 if center == Biome::OCEAN.id() as i32
-                                    || center == Biome::OCEAN.id() as i32
+                                    || center == Biome::DEEP_OCEAN.id() as i32
                                     || center == Biome::RIVER.id() as i32
                                     || center == Biome::SWAMP.id() as i32
                                 {
@@ -998,7 +1014,7 @@ impl Layer for LayerImpl {
                                 dx,
                                 dz,
                                 center,
-                                Biome::BEACH.id() as i32,
+                                Biome::STONE_BEACH.id() as i32,
                             );
                         }
                     }
@@ -1242,6 +1258,31 @@ mod tests {
         assert!(
             unique.contains(&Biome::OCEAN.id()),
             "no ocean generated: {:?}",
+            unique
+        );
+    }
+
+    #[test]
+    fn full_biome_registry_is_reachable() {
+        let provider = BiomeProvider::new(99_577_524);
+        let biomes = provider.get_biomes_for_generation(-512, -512, 1024, 1024);
+        let mut unique = std::collections::HashSet::new();
+        for biome in biomes {
+            unique.insert(biome.id());
+        }
+        assert!(
+            unique.iter().any(|id| matches!(id, 21 | 22 | 23)),
+            "no jungle generated: {:?}",
+            unique
+        );
+        assert!(
+            unique.contains(&24),
+            "no deep ocean generated: {:?}",
+            unique
+        );
+        assert!(
+            unique.iter().any(|id| *id >= 129),
+            "no mutated biome generated: {:?}",
             unique
         );
     }

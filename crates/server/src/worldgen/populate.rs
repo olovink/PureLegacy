@@ -52,7 +52,7 @@ impl Default for DecoratorSettings {
 
 impl DecoratorSettings {
     pub fn for_biome(biome: Biome) -> Self {
-        let id = biome.id();
+        let id = biome.base_id();
         let mut s = Self::default();
 
         if matches!(id, 2 | 16 | 17 | 25 | 26 | 37 | 38 | 39) {
@@ -60,6 +60,16 @@ impl DecoratorSettings {
         }
 
         match id {
+            21 | 22 => {
+                s.trees_per_chunk = 50;
+                s.grass_per_chunk = 25;
+                s.flowers_per_chunk = 4;
+            }
+            23 => {
+                s.trees_per_chunk = 2;
+                s.grass_per_chunk = 25;
+                s.flowers_per_chunk = 4;
+            }
             2 | 17 => {
                 s.trees_per_chunk = -999;
                 s.dead_bush_per_chunk = 2;
@@ -155,6 +165,12 @@ impl DecoratorSettings {
             s.reeds_per_chunk = 50;
             s.cacti_per_chunk = 10;
         }
+        // Flower forest is a forest variant with its own decorator values.
+        if biome.id() == 132 {
+            s.trees_per_chunk = 6;
+            s.flowers_per_chunk = 100;
+            s.grass_per_chunk = 1;
+        }
         s
     }
 }
@@ -163,22 +179,32 @@ fn is_desert(biome: Biome) -> bool {
     matches!(biome.id(), 2 | 17)
 }
 fn is_forest_roofed(biome: Biome) -> bool {
-    biome.id() == 29
+    biome.base_id() == 29
 }
 fn is_forest_birch(biome: Biome) -> bool {
-    matches!(biome.id(), 27 | 28)
+    matches!(biome.base_id(), 27 | 28)
 }
 fn is_taiga_mega_spruce(biome: Biome) -> bool {
-    matches!(biome.id(), 32 | 33)
+    matches!(biome.base_id(), 32 | 33)
 }
 fn is_mesa(biome: Biome) -> bool {
     biome.is_mesa()
 }
 
 fn gen_big_tree_chance(biome: Biome, random: &mut JavaRandom) -> TreeKind {
-    let id = biome.id();
+    let id = biome.base_id();
     if is_mesa(biome) {
         return TreeKind::Oak;
+    }
+    if biome.is_jungle() {
+        if random.next_int_bounded(10) == 0 {
+            return TreeKind::BigOak;
+        } else if random.next_int_bounded(2) == 0 {
+            return TreeKind::Jungle;
+        } else if biome.id() != 23 && biome.base_id() != 23 && random.next_int_bounded(3) == 0 {
+            return TreeKind::MegaJungle;
+        }
+        return TreeKind::Jungle;
     }
     if id == 6 {
         return TreeKind::Swamp;
@@ -241,7 +267,7 @@ fn gen_big_tree_chance(biome: Biome, random: &mut JavaRandom) -> TreeKind {
 }
 
 fn random_grass(biome: Biome, random: &mut JavaRandom) -> u8 {
-    match biome.id() {
+    match biome.base_id() {
         5 | 30 | 31 | 32 | 33 => {
             if random.next_int_bounded(5) > 0 {
                 TALLGRASS_FERN
@@ -260,7 +286,7 @@ fn pick_random_flower(
     z: i32,
     grass_noise: Option<&NoiseGeneratorPerlin>,
 ) -> (u8, u8) {
-    let id = biome.id();
+    let id = biome.base_id();
     if id == 6 {
         return (POPPY, FLOWER_BLUE_ORCHID);
     }
@@ -434,7 +460,7 @@ pub fn decorate_biome(
     j: i32,
     chunk_settings: &ChunkGeneratorSettings,
 ) {
-    let id = biome.id();
+    let id = biome.base_id();
 
     // BiomePlains.decorate (before super.decorate).
     let plains_grass_noise = if id == 1 {
@@ -456,6 +482,34 @@ pub fn decorate_biome(
                     gen_double_plant(world, random, i + x, y, j + z, DOUBLE_GRASS);
                 }
             }
+        }
+        // Sunflower plains adds ten sunflowers on top of the plains pass.
+        if biome.id() == 129 {
+            for _ in 0..10 {
+                let x = random.next_int_bounded(16) + 8;
+                let z = random.next_int_bounded(16) + 8;
+                let max = get_height(world, i + x, j + z) + 32;
+                if max > 0 {
+                    let y = random.next_int_bounded(max);
+                    gen_double_plant(world, random, i + x, y, j + z, DOUBLE_SUNFLOWER);
+                }
+            }
+        }
+    }
+
+    // BiomeSnow.decorate for ice spikes (before super.decorate).
+    if biome.id() == 140 {
+        for _ in 0..3 {
+            let x = random.next_int_bounded(16) + 8;
+            let z = random.next_int_bounded(16) + 8;
+            let (_, y, _) = get_height_pos(world, i + x, j + z);
+            gen_ice_spike(world, random, i + x, y, j + z);
+        }
+        for _ in 0..2 {
+            let x = random.next_int_bounded(16) + 8;
+            let z = random.next_int_bounded(16) + 8;
+            let (_, y, _) = get_height_pos(world, i + x, j + z);
+            gen_ice_path(world, random, i + x, y, j + z, 4);
         }
     }
 
@@ -591,6 +645,20 @@ pub fn decorate_biome(
             }
         }
         _ => {}
+    }
+
+    // BiomeJungle.decorate: one melon and fifty vine attempts.
+    if biome.is_jungle() {
+        let x = random.next_int_bounded(16) + 8;
+        let z = random.next_int_bounded(16) + 8;
+        let max = (get_height(world, i + x, j + z) * 2).max(1);
+        let y = random.next_int_bounded(max);
+        gen_melon(world, random, i + x, y, j + z);
+        for _ in 0..50 {
+            let x = random.next_int_bounded(16) + 8;
+            let z = random.next_int_bounded(16) + 8;
+            gen_vines(world, random, i + x, world.world_height() - 1, j + z);
+        }
     }
 }
 

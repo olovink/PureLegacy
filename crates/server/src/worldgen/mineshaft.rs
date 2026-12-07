@@ -1947,15 +1947,41 @@ mod tests {
         let seed = 1234i64;
         let (cx, cz) = find_start(seed);
         let mut pieces = build_pieces(seed, cx, cz);
+        let mut union = empty_bbox();
+        for piece in &pieces {
+            union.expand_to(piece.bbox());
+        }
         let world = generate_area(&mut pieces);
         assert!(count(&world, PLANKS) > 0, "no plank supports");
         assert!(count(&world, FENCE) > 0, "no fence supports");
+
+        // Regression: Room/Cross have no orientation, so their absolute Y must
+        // not be offset a second time by the piece's minY.
+        for &(x, y, z) in world.edits.keys() {
+            assert!(
+                y >= union.min_y - 1 && y <= union.max_y + 1,
+                "edit ({x}, {y}, {z}) outside mineshaft Y range {}..={}",
+                union.min_y - 1,
+                union.max_y + 1
+            );
+        }
 
         let mut chunks = HashSet::new();
         for &(x, _, z) in world.edits.keys() {
             chunks.insert((x >> 4, z >> 4));
         }
         assert!(chunks.len() > 1, "mineshaft should span chunks: {chunks:?}");
+    }
+
+    #[test]
+    fn piece_y_offset_only_applies_with_orientation() {
+        let bbox = BoundingBox::new(0, 50, 0, 2, 55, 2);
+        // Java `getYWithOffset`: no offset when coordBaseMode is null.
+        let no_coord = PieceBase::from_bbox(None, bbox, 0);
+        assert_eq!(no_coord.y_with_offset(7), 7);
+        // With an orientation the piece-local Y is relative to the bbox.
+        let oriented = PieceBase::from_bbox(Some(Facing::North), bbox, 0);
+        assert_eq!(oriented.y_with_offset(7), 57);
     }
 
     #[test]

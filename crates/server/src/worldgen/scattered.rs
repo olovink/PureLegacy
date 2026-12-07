@@ -261,7 +261,13 @@ impl PieceBase {
     }
 
     pub(crate) fn y_with_offset(&self, y: i32) -> i32 {
-        y + self.bbox.min_y
+        // Java `StructureComponent.getYWithOffset`: the Y offset is only
+        // applied when the component has an orientation (`coordBaseMode`).
+        // Room/Cross mineshaft pieces have none and pass absolute Y values.
+        match self.coord {
+            None => y,
+            Some(_) => y + self.bbox.min_y,
+        }
     }
 
     pub(crate) fn z_with_offset(&self, x: i32, z: i32) -> i32 {

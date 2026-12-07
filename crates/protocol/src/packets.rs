@@ -1769,7 +1769,9 @@ pub fn resource_pack_chunk_data(
     w.string(pack_id);
     w.le_i32(chunk_index);
     w.le_i64(progress);
-    w.blob(data);
+    // Protocol 113 writes the data length as a little-endian i32, not uvarint.
+    w.le_i32(data.len() as i32);
+    w.bytes(data);
     w.into_vec()
 }
 
@@ -3135,6 +3137,19 @@ mod tests {
         assert_eq!(r.le_i32().unwrap(), 2);
         assert_eq!(r.le_i64().unwrap(), 4096);
         assert_eq!(r.string().unwrap(), "deadbeef");
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn resource_pack_chunk_data_uses_le_i32_length() {
+        // Protocol 113: data length is a little-endian i32, not uvarint.
+        let pkt = resource_pack_chunk_data("pack", 3, 4096, &[0xAA, 0xBB]);
+        let mut r = Reader::new(payload_id(&pkt, ids::RESOURCE_PACK_CHUNK_DATA));
+        assert_eq!(r.string().unwrap(), "pack");
+        assert_eq!(r.le_i32().unwrap(), 3);
+        assert_eq!(r.le_i64().unwrap(), 4096);
+        assert_eq!(r.le_i32().unwrap(), 2);
+        assert_eq!(r.take(2).unwrap(), &[0xAA, 0xBB]);
         assert!(r.is_empty());
     }
 

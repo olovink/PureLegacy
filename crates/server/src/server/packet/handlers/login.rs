@@ -173,7 +173,8 @@ impl Server {
         if !p.mark_logged_in() {
             return Ok(());
         }
-        let (entity_id, runtime_id, gamemode) = (p.entity_id, p.runtime_id, p.gamemode);
+        let (entity_id, runtime_id, gamemode) =
+            (p.entity_id, p.runtime_id, p.client_friendly_gamemode());
         let (x, y, z, pitch, yaw) = (p.x, p.y + types::PLAYER_EYE_HEIGHT, p.z, p.pitch, p.yaw);
         let (name, uuid_wire, metadata) = (p.name.clone(), p.uuid_wire, p.metadata());
         let (skin_id, skin) = (p.skin_id.clone(), p.skin.clone());
@@ -308,7 +309,7 @@ impl Server {
             p.z,
             p.pitch,
             p.yaw,
-            p.gamemode,
+            p.client_friendly_gamemode(),
             p.metadata(),
             p.health,
             p.held_item(),

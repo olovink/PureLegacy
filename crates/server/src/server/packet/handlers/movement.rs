@@ -66,6 +66,45 @@ impl Server {
         // Chunk streaming is handled once by the game tick after this packet.
     }
 
+    /// 1.1.5 parity for entering spectator.
+    ///
+    /// The 1.1.5 client turns flight controls off while it believes the player
+    /// is on the ground, and it has no spectator mode of its own (the server
+    /// sends creative). The reference server syncs `onGround` with a teleport
+    /// packet; destination chunks are prepared first so the client is never
+    /// moved into an unstreamed chunk.
+    pub(crate) fn sync_spectator_flight(&mut self, addr: SocketAddr) {
+        let (runtime_id, x, y, z, yaw, pitch) = {
+            let Some(p) = self.players.get_mut(&addr) else {
+                return;
+            };
+            if !p.is_spawned() {
+                return;
+            }
+            p.on_ground = false;
+            (
+                p.runtime_id,
+                p.x,
+                p.eye_y() + 0.1,
+                p.z,
+                p.yaw,
+                p.pitch,
+            )
+        };
+        self.world.prepare_area(x as i32, z as i32, 1);
+        let pkt: std::sync::Arc<[u8]> = packets::move_player_with_head_yaw(
+            runtime_id,
+            (x, y, z),
+            pitch,
+            yaw,
+            yaw,
+            TELEPORT_MOVE_MODE,
+            false,
+        )
+        .into();
+        self.send_mcpe_shared(addr, &[pkt]);
+    }
+
     /// Respawn at the world spawn point through the same authoritative
     /// teleport path used by `/spawn` and `/tp` (clamping + chunk reorder).
     /// Apply authoritative damage to a player. Survival/adventure only; when

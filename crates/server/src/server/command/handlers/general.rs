@@ -563,7 +563,7 @@ pub(in crate::server::command) fn cmd_gamemode(
 
     let mut names = Vec::new();
     for target_addr in targets {
-        let (pkts, runtime_id, metadata, target_name) = {
+        let (pkts, runtime_id, metadata, target_name, spectator) = {
             let Some(player) = server.players.get_mut(&target_addr) else {
                 continue;
             };
@@ -571,14 +571,18 @@ pub(in crate::server::command) fn cmd_gamemode(
             let runtime_id = player.runtime_id;
             let metadata = player.metadata();
             let target_name = player.name.clone();
+            let spectator = player.is_spectator();
             let pkts = vec![
-                packets::set_player_game_type(mode),
+                packets::set_player_game_type(player.client_friendly_gamemode()),
                 player.adventure_settings_packet(),
                 packets::set_entity_data(runtime_id, &metadata),
             ];
-            (pkts, runtime_id, metadata, target_name)
+            (pkts, runtime_id, metadata, target_name, spectator)
         };
         server.send_mcpe(target_addr, &pkts);
+        if spectator {
+            server.sync_spectator_flight(target_addr);
+        }
         server.broadcast(
             &[packets::set_entity_data(runtime_id, &metadata)],
             Some(target_addr),

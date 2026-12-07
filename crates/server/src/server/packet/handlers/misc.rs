@@ -47,17 +47,21 @@ impl Server {
         body: &[u8],
     ) -> Result<(), String> {
         let requested = packets::parse_set_player_game_type(body).map_err(|e| e.to_string())?;
-        let (mode, settings, resend) = {
+        let (wire_mode, settings, resend) = {
             let Some(player) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
             // Only operators change gamemode; `Player` decides + reports resend.
-            let (mode_inner, resend_inner) = player.request_set_gamemode(requested);
-            (mode_inner, player.adventure_settings_packet(), resend_inner)
+            let (_mode_inner, resend_inner) = player.request_set_gamemode(requested);
+            (
+                player.client_friendly_gamemode(),
+                player.adventure_settings_packet(),
+                resend_inner,
+            )
         };
 
         if resend {
-            self.send_mcpe(addr, &[packets::set_player_game_type(mode), settings]);
+            self.send_mcpe(addr, &[packets::set_player_game_type(wire_mode), settings]);
         }
         Ok(())
     }

@@ -825,6 +825,19 @@ mod tests {
     }
 
     #[test]
+    fn spectator_is_sent_to_the_client_as_creative() {
+        // The 1.1.5 client has no spectator mode; the reference server sends
+        // creative and emulates spectator with AdventureSettings.
+        let mut p = player();
+        p.set_gamemode(3);
+        assert_eq!(p.client_friendly_gamemode(), 1);
+        p.set_gamemode(2);
+        assert_eq!(p.client_friendly_gamemode(), 2);
+        p.set_gamemode(0);
+        assert_eq!(p.client_friendly_gamemode(), 0);
+    }
+
+    #[test]
     fn fall_damage_with_landing_blocks() {
         use crate::blocks::ids;
         use crate::server::player::combat::fall_damage_with_landing;

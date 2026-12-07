@@ -8,3 +8,4 @@
 - [Roadmap по геймплею](gameplay-roadmap.md)
 - [Нативные плагины](plugins.md)
 - [Архитектурный аудит](architecture-audit.md)
+- [Архитектурный обзор и план развития](architecture-review.md)

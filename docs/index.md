@@ -33,6 +33,8 @@ cargo run -p purelegacy-server
 - [Нативные плагины](plugins.md) — ABI и lifecycle.
 - [Архитектурный аудит](architecture-audit.md) — находки по сети, workers и
   хранилищу.
+- [Архитектурный обзор и план развития](architecture-review.md) — метрики,
+  проблемы по уровням и план улучшений.
 
 ---
 

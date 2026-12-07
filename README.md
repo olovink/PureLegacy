@@ -112,6 +112,7 @@ plugins/      # Плагины для загрузки сервером
 - [`docs/gameplay-roadmap.md`](docs/gameplay-roadmap.md) — roadmap по геймплею
 - [`docs/plugins.md`](docs/plugins.md) — нативные плагины (C ABI)
 - [`docs/architecture-audit.md`](docs/architecture-audit.md) — архитектурный аудит
+- [`docs/architecture-review.md`](docs/architecture-review.md) — обзор проблем и план развития
 
 ## Тесты
 

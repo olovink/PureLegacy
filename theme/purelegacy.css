@@ -1,0 +1,294 @@
+/* PureLegacy documentation theme.
+ *
+ * Loaded as `additional-css` after mdBook's built-in stylesheets, so it only
+ * refines the default chrome instead of replacing it. Palette is defined per
+ * mdBook theme class (.light / .navy), typography and reading comfort are
+ * shared.
+ */
+
+:root {
+  --pl-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto,
+    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --pl-font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  --content-max-width: 860px;
+  --page-padding: 20px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Palettes                                                           */
+/* ------------------------------------------------------------------ */
+
+.light {
+  --bg: #fbfaf7;
+  --fg: #24292f;
+  --sidebar-bg: #f3f1ec;
+  --sidebar-fg: #4b5563;
+  --sidebar-non-existant: #9ca3af;
+  --sidebar-active: #0f766e;
+  --sidebar-spacer: #e5e2da;
+  --links: #0f766e;
+  --inline-code-color: #9a3412;
+  --quote-bg: #f0f6f4;
+  --quote-border: #cde5df;
+  --table-border-color: #e5e1d8;
+  --table-header-bg: #ece9e1;
+  --table-alternate-bg: #f6f4ee;
+  --searchbar-border-color: #d6d2c8;
+  --searchbar-bg: #ffffff;
+  --searchbar-fg: #24292f;
+  --search-mark-bg: #fde68a;
+  --searchresults-header-fg: #6b7280;
+  --searchresults-border-color: #d6d2c8;
+  --searchresults-li-bg: #ffffff;
+}
+
+.navy {
+  --bg: #0f1620;
+  --fg: #d7e0ea;
+  --sidebar-bg: #0b1119;
+  --sidebar-fg: #9aa7b5;
+  --sidebar-non-existant: #4b5563;
+  --sidebar-active: #5eead4;
+  --sidebar-spacer: #1c2836;
+  --links: #5eead4;
+  --inline-code-color: #fbbf24;
+  --quote-bg: #141d29;
+  --quote-border: #1f2d3d;
+  --table-border-color: #1f2d3d;
+  --table-header-bg: #1a2533;
+  --table-alternate-bg: #121a24;
+  --searchbar-border-color: #2a3a4d;
+  --searchbar-bg: #0c121a;
+  --searchbar-fg: #d7e0ea;
+  --search-mark-bg: #7c5c1e;
+  --searchresults-header-fg: #8b98a8;
+  --searchresults-border-color: #2a3a4d;
+  --searchresults-li-bg: #0f1620;
+}
+
+/* ------------------------------------------------------------------ */
+/* Typography                                                          */
+/* ------------------------------------------------------------------ */
+
+html {
+  font-size: 16px;
+}
+
+body {
+  font-family: var(--pl-font-sans);
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.content {
+  font-size: 1.02rem;
+  line-height: 1.7;
+}
+
+.content p,
+.content li {
+  line-height: 1.7;
+}
+
+.content h1,
+.content h2,
+.content h3,
+.content h4 {
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.content h1 {
+  margin-bottom: 0.6em;
+}
+
+.content h2 {
+  margin-top: 2.2em;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--table-border-color);
+}
+
+.content h2 + h3 {
+  margin-top: 1.4em;
+}
+
+.content h3 {
+  margin-top: 1.8em;
+}
+
+.content a {
+  text-decoration: none;
+}
+
+.content a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+/* ------------------------------------------------------------------ */
+/* Code                                                                */
+/* ------------------------------------------------------------------ */
+
+code {
+  font-family: var(--pl-font-mono);
+  font-size: 0.9em;
+}
+
+:not(pre) > code {
+  padding: 0.12em 0.36em;
+  border-radius: 5px;
+  background: rgba(127, 127, 127, 0.14);
+}
+
+pre {
+  border-radius: 8px;
+  margin: 1.1em 0;
+}
+
+.content pre {
+  padding: 1em 1.15em;
+  line-height: 1.55;
+}
+
+pre code {
+  font-size: 0.88em;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tables (the protocol reference is table-heavy)                       */
+/* ------------------------------------------------------------------ */
+
+.content table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 1.2em 0;
+  font-size: 0.92em;
+}
+
+.content table th,
+.content table td {
+  padding: 0.45em 0.75em;
+  border: 1px solid var(--table-border-color);
+  vertical-align: top;
+}
+
+.content table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--table-header-bg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.content table tbody tr:nth-child(2n) {
+  background: var(--table-alternate-bg);
+}
+
+.content table tbody tr:hover {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+/* ------------------------------------------------------------------ */
+/* Quotes, details, horizontal rules                                   */
+/* ------------------------------------------------------------------ */
+
+blockquote {
+  border-left-width: 4px;
+  border-radius: 0 6px 6px 0;
+  padding: 0.7em 1em;
+}
+
+.content hr {
+  border: none;
+  border-top: 1px solid var(--table-border-color);
+  margin: 2em 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Sidebar                                                             */
+/* ------------------------------------------------------------------ */
+
+.sidebar .sidebar-scrollbox {
+  padding: 12px 10px 24px;
+}
+
+.sidebar .chapter li {
+  margin: 0.1em 0;
+}
+
+.sidebar .chapter li a {
+  display: block;
+  padding: 0.3em 0.55em;
+  border-radius: 6px;
+}
+
+.sidebar .chapter li a:hover {
+  background: rgba(127, 127, 127, 0.12);
+  text-decoration: none;
+}
+
+.sidebar .chapter li a.active {
+  font-weight: 600;
+}
+
+.sidebar .chapter li.part-title {
+  margin-top: 1.3em;
+  margin-bottom: 0.3em;
+  font-size: 0.78em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+/* ------------------------------------------------------------------ */
+/* Chrome                                                              */
+/* ------------------------------------------------------------------ */
+
+#mdbook-menu-bar {
+  border-bottom: 1px solid var(--table-border-color);
+}
+
+.menu-title {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+#mdbook-searchbar {
+  border-radius: 6px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Responsive and print                                                */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 700px) {
+  :root {
+    --page-padding: 12px;
+  }
+
+  .content {
+    font-size: 1rem;
+  }
+
+  .content table {
+    font-size: 0.88em;
+  }
+}
+
+@media print {
+  .content table {
+    display: table;
+    overflow: visible;
+    font-size: 0.8em;
+  }
+
+  .content table thead th {
+    position: static;
+  }
+}

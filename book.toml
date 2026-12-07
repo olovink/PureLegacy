@@ -9,7 +9,8 @@ src = "docs"
 build-dir = "book"
 
 [output.html]
-default-theme = "navy"
+default-theme = "light"
 preferred-dark-theme = "navy"
+additional-css = ["theme/purelegacy.css"]
 git-repository-url = "https://github.com/olovink/PureLegacy"
 edit-url-template = "https://github.com/olovink/PureLegacy/edit/main/docs/{path}"

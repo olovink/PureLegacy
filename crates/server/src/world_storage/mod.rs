@@ -42,6 +42,32 @@ pub(super) const TAG_FINALIZED_STATE: u8 = 0x36;
 pub(super) const TAG_NEW_VERSION: u8 = 0x2c;
 pub(super) const TAG_OLD_VERSION: u8 = 0x76;
 
+/// Prefix of persisted container block-entity records: `be:` + three i32 LE.
+pub const BLOCK_ENTITY_KEY_PREFIX: &[u8] = b"be:";
+const BLOCK_ENTITY_KEY_SIZE: usize = BLOCK_ENTITY_KEY_PREFIX.len() + 12;
+
+/// LevelDB key for a container block entity.
+pub fn block_entity_key(pos: (i32, i32, i32)) -> Vec<u8> {
+    let mut key = Vec::with_capacity(BLOCK_ENTITY_KEY_SIZE);
+    key.extend_from_slice(BLOCK_ENTITY_KEY_PREFIX);
+    key.extend_from_slice(&pos.0.to_le_bytes());
+    key.extend_from_slice(&pos.1.to_le_bytes());
+    key.extend_from_slice(&pos.2.to_le_bytes());
+    key
+}
+
+fn parse_block_entity_key(key: &[u8]) -> Option<(i32, i32, i32)> {
+    if key.len() != BLOCK_ENTITY_KEY_SIZE || !key.starts_with(BLOCK_ENTITY_KEY_PREFIX) {
+        return None;
+    }
+    let body = &key[BLOCK_ENTITY_KEY_PREFIX.len()..];
+    Some((
+        i32::from_le_bytes(body[0..4].try_into().ok()?),
+        i32::from_le_bytes(body[4..8].try_into().ok()?),
+        i32::from_le_bytes(body[8..12].try_into().ok()?),
+    ))
+}
+
 /// Bedrock chunk version for 1.1.0+ legacy (non-paletted) subchunks.
 pub(super) const BEDROCK_CHUNK_VERSION: u8 = 4;
 /// Legacy subchunk version written by 1.1.x.
@@ -228,12 +254,15 @@ impl StorageMetrics {
     }
 }
 
+mod block_entity;
 mod chunk;
 mod level_dat;
 pub(crate) use level_dat::read_level_dat_time;
 mod player;
 mod worker;
 
+#[allow(unused_imports)]
+pub use block_entity::{decode_container_items, encode_container_items};
 #[allow(unused_imports)]
 pub use chunk::{RawBedrockChunk, RawSubChunk};
 pub use player::{decode_saved_player, encode_saved_player, player_key, SavedItem, SavedPlayer};
@@ -244,6 +273,9 @@ pub struct LoadedWorldData {
     pub populated: HashSet<(i32, i32)>,
     pub modifications: ModMap,
     pub bedrock_chunks: Vec<RawBedrockChunk>,
+    /// Persisted container block entities: position -> encoded slots.
+    pub block_entities:
+        HashMap<(i32, i32, i32), Vec<u8>, BuildHasherDefault<FxHasher>>,
     /// Compact per-chunk index for lazy chunk loading (see `StoredChunkMeta`).
     pub stored_index: HashMap<(i32, i32), StoredChunkMeta, BuildHasherDefault<FxHasher>>,
 }
@@ -332,6 +364,8 @@ pub(super) struct ScanResult {
     pub modifications: ModMap,
     pub bedrock_chunks: Vec<RawBedrockChunk>,
     pub stored_index: HashMap<(i32, i32), StoredChunkMeta, BuildHasherDefault<FxHasher>>,
+    pub block_entities:
+        HashMap<(i32, i32, i32), Vec<u8>, BuildHasherDefault<FxHasher>>,
 }
 
 pub(in crate::world_storage) fn load_db(
@@ -351,6 +385,8 @@ pub(in crate::world_storage) fn load_db(
         HashMap::with_hasher(BuildHasherDefault::default());
     let mut finalised: HashMap<(i32, i32), bool, BuildHasherDefault<FxHasher>> =
         HashMap::with_hasher(BuildHasherDefault::default());
+    let mut block_entities: HashMap<(i32, i32, i32), Vec<u8>, BuildHasherDefault<FxHasher>> =
+        HashMap::with_hasher(BuildHasherDefault::default());
     // Collect raw subchunk payloads during scan; decode after scan (deferred/lazy).
     // Pre-sized: a loaded world has ~16 subchunks per chunk; avoids repeated
     // growth copies of large entries while scanning hundreds of thousands of keys.
@@ -367,6 +403,7 @@ pub(in crate::world_storage) fn load_db(
                     modifications,
                     bedrock_chunks: Vec::new(),
                     stored_index,
+                    block_entities,
                 },
                 false,
             );
@@ -387,6 +424,7 @@ pub(in crate::world_storage) fn load_db(
                     modifications,
                     bedrock_chunks: Vec::new(),
                     stored_index,
+                    block_entities,
                 },
                 true,
             );
@@ -403,6 +441,16 @@ pub(in crate::world_storage) fn load_db(
         key.clear();
         value.clear();
         iter.current(&mut key, &mut value);
+
+        if key.starts_with(BLOCK_ENTITY_KEY_PREFIX) {
+            if let Some(pos) = parse_block_entity_key(&key) {
+                if !value.is_empty() {
+                    block_entities.insert(pos, value.clone());
+                }
+            }
+            iter.advance();
+            continue;
+        }
 
         if key == LEGACY_SEED_KEY && value.len() == 4 {
             legacy_seed = Some(u32::from_le_bytes(value[..4].try_into().unwrap()));
@@ -548,6 +596,7 @@ pub(in crate::world_storage) fn load_db(
             modifications,
             bedrock_chunks: chunks,
             stored_index,
+            block_entities,
         },
         false,
     )

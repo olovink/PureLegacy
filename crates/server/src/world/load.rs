@@ -4,6 +4,7 @@ pub(super) struct PreparedLoadedWorld {
     legacy_seed: Option<u32>,
     populated: std::collections::HashSet<(i32, i32)>,
     modifications: super::ModIndex,
+    block_entities: super::BlockEntityMap,
     bedrock_chunks: HashMap<(i32, i32), Arc<crate::worldgen::generator::GeneratedChunk>>,
     populated_bedrock_chunks: std::collections::HashSet<(i32, i32)>,
     /// Lazy-loading index (empty in preload mode).
@@ -35,6 +36,13 @@ fn prepare_loaded_world(
         Arc::make_mut(bucket).insert(pos, state);
     }
 
+    let block_entities: super::BlockEntityMap = loaded
+        .block_entities
+        .into_iter()
+        .filter_map(|(pos, data)| {
+            crate::world_storage::decode_container_items(&data).map(|items| (pos, items))
+        })
+        .collect();
     let chunks = loaded.bedrock_chunks;
     let workers = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -106,6 +114,7 @@ fn prepare_loaded_world(
         legacy_seed: loaded.legacy_seed,
         populated: loaded.populated,
         modifications,
+        block_entities,
         bedrock_chunks,
         populated_bedrock_chunks,
         stored_index: loaded.stored_index,
@@ -152,6 +161,9 @@ impl World {
                 }
             }
             loaded.metadata_installed = true;
+            for (pos, items) in std::mem::take(&mut loaded.block_entities) {
+                self.block_entities.insert(pos, items);
+            }
         }
 
         // Lazy mode: install the compact index and finish immediately; chunk
@@ -431,6 +443,7 @@ mod tests {
             legacy_seed: None,
             populated: std::collections::HashSet::new(),
             modifications: super::ModIndex::new(),
+            block_entities: super::BlockEntityMap::default(),
             bedrock_chunks: chunks,
             populated_bedrock_chunks: std::collections::HashSet::new(),
             stored_index: HashMap::with_hasher(std::hash::BuildHasherDefault::default()),

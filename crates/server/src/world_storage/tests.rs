@@ -30,6 +30,44 @@ pub(super) fn legacy_key_round_trips() {
 }
 
 #[test]
+pub(super) fn block_entities_roundtrip_through_the_database() {
+    use protocol::types::Item;
+
+    let dir = std::env::temp_dir().join(format!(
+        "purelegacy-be-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let db_path = dir.join("db");
+    std::fs::create_dir_all(&db_path).unwrap();
+    let mut db = DB::open(&db_path, Options::default()).unwrap();
+
+    let pos = (12, 64, -7);
+    let items = vec![Item::new(5, 1, 3), Item::new(263, 0, 7)];
+    let encoded = encode_container_items(&items);
+    let mut batch = WriteBatch::default();
+    batch.put(&block_entity_key(pos), &encoded);
+    // An empty payload means "removed" and must not be loaded.
+    batch.put(&block_entity_key((0, 0, 0)), &[]);
+    db.write(batch, false).unwrap();
+    db.flush().unwrap();
+    drop(db);
+
+    let mut opened = open_world(&dir, 1).expect("open world");
+    let loaded = opened.load_rx.recv().expect("load data");
+    assert_eq!(loaded.block_entities.get(&pos), Some(&encoded));
+    assert!(!loaded.block_entities.contains_key(&(0, 0, 0)));
+    let decoded = decode_container_items(loaded.block_entities.get(&pos).unwrap()).unwrap();
+    assert_eq!(decoded, items);
+
+    drop(opened);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 pub(super) fn legacy_record_round_trips_and_rejects_garbage() {
     let bytes = {
         let mut out = vec![1, 1];

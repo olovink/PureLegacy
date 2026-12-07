@@ -54,21 +54,26 @@ impl Server {
         self.send_mcpe_one(addr, packets::container_close(i.window_id));
         // Persist or return the contents of a closing container window.
         let closed = self.players.get_mut(&addr).and_then(|p| {
-            let owner = p
+            let window = p
                 .open_window
                 .as_ref()
-                .filter(|w| w.window_id == i.window_id)
-                .map(|w| w.owner);
+                .filter(|w| w.window_id == i.window_id);
+            let owner = window.map(|w| w.owner);
+            let window_type = window.map(|w| w.window_type);
             p.close_container_window(i.window_id)
-                .map(|slots| (owner, slots))
+                .map(|slots| (owner, window_type, slots))
         });
-        if let Some((Some(owner), slots)) = closed {
+        if let Some((Some(owner), window_type, slots)) = closed {
             match owner {
                 crate::server::player::WindowOwner::Entity(entity_id) => {
                     self.entities.set_minecart_loot(entity_id, slots);
                 }
                 crate::server::player::WindowOwner::Block(pos) => {
-                    self.return_window_items(addr, pos, slots);
+                    if window_type == Some(crate::server::player::WORKBENCH_WINDOW_TYPE) {
+                        self.return_window_items(addr, pos, slots);
+                    } else {
+                        self.world.set_block_entity(pos, slots);
+                    }
                 }
             }
         }
@@ -229,9 +234,18 @@ impl Server {
                     crate::server::player::crafting::workbench_result(&grid);
             }
             let slots = window.slots.clone();
+            let window_type = window.window_type;
             let player_entity_id = p.entity_id;
-            if let crate::server::player::WindowOwner::Entity(entity_id) = owner {
-                self.entities.set_minecart_loot(entity_id, slots.clone());
+            match owner {
+                crate::server::player::WindowOwner::Entity(entity_id) => {
+                    self.entities.set_minecart_loot(entity_id, slots.clone());
+                }
+                crate::server::player::WindowOwner::Block(pos)
+                    if window_type != crate::server::player::WORKBENCH_WINDOW_TYPE =>
+                {
+                    self.world.set_block_entity(pos, slots.clone());
+                }
+                crate::server::player::WindowOwner::Block(_) => {}
             }
             self.send_mcpe_one(
                 addr,

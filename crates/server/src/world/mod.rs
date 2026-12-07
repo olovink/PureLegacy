@@ -118,6 +118,12 @@ impl Hasher for FxHasher {
 pub type ModMap = HashMap<(i32, i32, i32), (u8, u8), BuildHasherDefault<FxHasher>>;
 type ModChunk = ModMap;
 type ModIndex = HashMap<(i32, i32), Arc<ModChunk>>;
+/// Container block entities: position -> slots.
+pub type BlockEntityMap = HashMap<
+    (i32, i32, i32),
+    Vec<protocol::types::Item>,
+    BuildHasherDefault<FxHasher>,
+>;
 
 #[derive(Clone, Default)]
 pub(crate) struct ModSnapshot {
@@ -169,6 +175,8 @@ pub(super) struct StoredChunkCache {
 pub struct World {
     pub generator: Arc<dyn ChunkGenerator>,
     modifications: ModIndex,
+    /// Container block entities (chest, furnace, ...): position -> slots.
+    block_entities: BlockEntityMap,
     /// Compact index of every chunk persisted on disk (lazy mode). Payloads
     /// are read through the storage worker on demand.
     stored_index: HashMap<
@@ -246,6 +254,7 @@ impl World {
             ),
             generator,
             modifications: ModIndex::new(),
+            block_entities: BlockEntityMap::default(),
             stored_index: HashMap::with_hasher(BuildHasherDefault::default()),
             stored_cache: Mutex::new(StoredChunkCache {
                 map: HashMap::new(),
@@ -307,6 +316,7 @@ impl World {
                     ),
                     generator,
                     modifications: ModIndex::new(),
+            block_entities: BlockEntityMap::default(),
                     stored_index: HashMap::with_hasher(BuildHasherDefault::default()),
                     stored_cache: Mutex::new(StoredChunkCache {
                         map: HashMap::new(),

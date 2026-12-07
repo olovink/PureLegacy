@@ -285,7 +285,26 @@ impl Server {
         if old.0 == BLOCK_AIR || !crate::blocks::is_breakable(old.0) {
             return;
         }
+        self.close_windows_at_block((x, y, z));
         self.world.set_block(x, y, z, BLOCK_AIR, 0);
+        // Containers drop their stored contents when broken.
+        if let Some(items) = self.world.remove_block_entity((x, y, z)) {
+            for (index, item) in items.into_iter().enumerate() {
+                if item.is_air() {
+                    continue;
+                }
+                let phase = index as f32 * 1.7;
+                self.spawn_item_entity(
+                    item,
+                    x as f32 + BLOCK_CENTER_OFFSET,
+                    y as f32 + BLOCK_CENTER_OFFSET,
+                    z as f32 + BLOCK_CENTER_OFFSET,
+                    phase.sin() * 0.08,
+                    ITEM_DROP_VERTICAL_VELOCITY,
+                    phase.cos() * 0.08,
+                );
+            }
+        }
         if drop_item {
             for item in crate::blocks::drops_with_tool(old.0, old.1, tool) {
                 self.spawn_item_entity(
@@ -523,6 +542,13 @@ impl Server {
             return Ok(());
         }
 
+        // Using a container block opens its window instead of placing.
+        if let Some(kind) =
+            crate::server::container::ContainerKind::from_block(clicked.0, clicked.1)
+        {
+            self.open_block_container(addr, (bx, by, bz), kind);
+            return Ok(());
+        }
         // Using a crafting table opens its 3x3 window instead of placing.
         if crate::blocks::block_name(clicked.0, clicked.1) == "crafting_table" {
             self.open_workbench_window(addr, (bx, by, bz));

@@ -62,6 +62,7 @@ pub mod admin;
 pub mod command;
 pub mod config_file;
 pub mod console;
+pub mod container;
 
 pub mod entity;
 pub mod loot;

@@ -344,6 +344,32 @@ impl World {
         crate::world_storage::decode_saved_player(&data)
     }
 
+    /// Container slots stored in a block entity.
+    pub fn block_entity(&self, pos: (i32, i32, i32)) -> Option<&Vec<protocol::types::Item>> {
+        self.block_entities.get(&pos)
+    }
+
+    /// Store and persist container slots.
+    pub fn set_block_entity(&mut self, pos: (i32, i32, i32), items: Vec<protocol::types::Item>) {
+        if let Some(storage) = self.storage.as_ref() {
+            let data = crate::world_storage::encode_container_items(&items);
+            storage.save_block_entity(pos, data);
+        }
+        self.block_entities.insert(pos, items);
+    }
+
+    /// Remove a container block entity, persisting the deletion.
+    pub fn remove_block_entity(
+        &mut self,
+        pos: (i32, i32, i32),
+    ) -> Option<Vec<protocol::types::Item>> {
+        let removed = self.block_entities.remove(&pos)?;
+        if let Some(storage) = self.storage.as_ref() {
+            storage.save_block_entity(pos, Vec::new());
+        }
+        Some(removed)
+    }
+
     /// Drain chunks dirtied by block changes (population cross-border writes, etc).
 
     pub fn take_dirty_chunks(&mut self) -> Vec<(i32, i32)> {

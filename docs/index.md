@@ -33,3 +33,8 @@ cargo run -p purelegacy-server
 - [Нативные плагины](plugins.md) — ABI и lifecycle.
 - [Архитектурный аудит](architecture-audit.md) — находки по сети, workers и
   хранилищу.
+
+---
+
+Исходный код: [github.com/olovink/PureLegacy](https://github.com/olovink/PureLegacy).
+Лицензия — MIT.

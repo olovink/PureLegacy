@@ -11,10 +11,11 @@ use super::i18n::Language;
 
 /// Explicit trust mode for login identity.
 ///
-/// NOTE: this does NOT perform cryptographic Mojang/Xbox chain verification.
-/// `RequireXboxIdentity` enforces strict *shape* of `identity`/`XUID`
-/// (valid UUID + numeric XUID) in addition to presence, for protocol-113
-/// online-style mode. Offline/1.1.5 compatibility remains default.
+/// `RequireXboxIdentity` requires the JWT chain to verify against Mojang's
+/// root key (ES384 chain + client data verification, see
+/// `protocol::login::verify`) and the identity/XUID to be well formed
+/// (valid UUID + numeric XUID). `Offline` keeps 1.1.5-compatible behaviour:
+/// an unverifiable chain is accepted as-is for local play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthTrustMode {
     Offline,
@@ -76,8 +77,8 @@ pub struct Config {
     pub compression_level: u8,
     /// Directory to load dynamic plugins from.
     pub plugins_dir: String,
-    /// UI language for server messages (`en`, `ru`).
-    pub language: Language,
+    /// UI language for server messages. `None` = follow the OS locale.
+    pub language: Option<Language>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -113,7 +114,7 @@ impl Default for Config {
             world_cached_chunks: 1024,
             compression_level: 9,
             plugins_dir: "plugins".into(),
-            language: Language::En,
+            language: None,
         }
     }
 }
@@ -145,7 +146,7 @@ network:
 plugins:
   directory: "plugins"
 
-language: en
+language: auto
 "#;
 
 const DEFAULT_PROPERTIES: &str = r#"# PureLegacy MCBE 1.1.5 (protocol 113) server properties
@@ -176,7 +177,7 @@ world-name=world
 world-seed=
 world-directory=
 plugins-directory=plugins
-language=en
+language=auto
 "#;
 
 pub fn default_properties_path() -> PathBuf {
@@ -370,9 +371,11 @@ pub fn apply_server_properties_text(config: &mut Config, text: &str) {
                 }
             }
             "language" | "lang" => {
-                if let Some(language) = Language::parse(value) {
-                    config.language = language;
-                }
+                config.language = if value.eq_ignore_ascii_case("auto") {
+                    None
+                } else {
+                    Language::parse(value).or(config.language)
+                };
             }
             _ => {}
         }
@@ -567,9 +570,11 @@ fn apply_pure_section_key(config: &mut Config, section: &str, key: &str, value: 
             }
         }
         ("", "language") | ("", "lang") | ("server", "language") => {
-            if let Some(language) = Language::parse(value) {
-                config.language = language;
-            }
+            config.language = if value.eq_ignore_ascii_case("auto") {
+                None
+            } else {
+                Language::parse(value).or(config.language)
+            };
         }
         _ => {}
     }

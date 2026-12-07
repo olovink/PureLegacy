@@ -23,12 +23,66 @@ impl Language {
         }
     }
 
+    /// Map an OS locale name (`ru-RU`, `ru_RU.UTF-8`, ...) to a catalog.
+    /// Unsupported languages fall back to English.
+    pub fn from_locale_name(name: &str) -> Self {
+        let primary = name
+            .split(['.', '@', '_', '-'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        match primary.as_str() {
+            "ru" => Self::Ru,
+            _ => Self::En,
+        }
+    }
+
+    /// Detect the language from the operating system locale.
+    pub fn from_locale() -> Self {
+        Self::from_locale_name(&os_locale().unwrap_or_default())
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             Self::En => "en",
             Self::Ru => "ru",
         }
     }
+}
+
+/// Locale detected once per process (`language=auto`).
+pub fn detected_language() -> Language {
+    static DETECTED: std::sync::OnceLock<Language> = std::sync::OnceLock::new();
+    *DETECTED.get_or_init(Language::from_locale)
+}
+
+#[cfg(windows)]
+fn os_locale() -> Option<String> {
+    // SAFETY: `GetUserDefaultLocaleName` writes at most `cchLocaleName` UTF-16
+    // units into the buffer and returns the number written (including the NUL),
+    // or 0 on failure. The buffer is valid for the duration of the call.
+    extern "system" {
+        fn GetUserDefaultLocaleName(lpLocaleName: *mut u16, cchLocaleName: i32) -> i32;
+    }
+    const LOCALE_NAME_MAX_LENGTH: usize = 85;
+    let mut buf = [0u16; LOCALE_NAME_MAX_LENGTH];
+    let written = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+    if written <= 1 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..written as usize - 1]))
+}
+
+#[cfg(not(windows))]
+fn os_locale() -> Option<String> {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(value) = std::env::var(key) {
+            if !value.is_empty() && value != "C" && value != "POSIX" {
+                return Some(value);
+            }
+        }
+    }
+    None
 }
 
 mod en;
@@ -103,14 +157,19 @@ fn render(template: &str, args: &[&dyn std::fmt::Display]) -> String {
 }
 
 impl Server {
+    /// UI language: explicit config wins, otherwise the OS locale.
+    pub fn language(&self) -> Language {
+        self.config.language.unwrap_or_else(detected_language)
+    }
+
     /// Translate a message in the configured language.
     pub fn t(&self, key: &str) -> String {
-        translate(self.config.language, key, &[])
+        translate(self.language(), key, &[])
     }
 
     /// Translate a message with positional arguments.
     pub fn tf(&self, key: &str, args: &[&dyn std::fmt::Display]) -> String {
-        translate(self.config.language, key, args)
+        translate(self.language(), key, args)
     }
 }
 
@@ -167,5 +226,14 @@ mod tests {
         assert_eq!(Language::parse("RU"), Some(Language::Ru));
         assert_eq!(Language::parse("english"), Some(Language::En));
         assert_eq!(Language::parse("de"), None);
+    }
+
+    #[test]
+    fn locale_names_map_to_supported_languages() {
+        assert_eq!(Language::from_locale_name("ru-RU"), Language::Ru);
+        assert_eq!(Language::from_locale_name("ru_RU.UTF-8"), Language::Ru);
+        assert_eq!(Language::from_locale_name("en-US"), Language::En);
+        assert_eq!(Language::from_locale_name("de-DE"), Language::En);
+        assert_eq!(Language::from_locale_name(""), Language::En);
     }
 }

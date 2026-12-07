@@ -369,10 +369,8 @@ impl Server {
         if !others.is_empty() {
             self.send_mcpe(addr, &others);
         }
-        self.broadcast(
-            &[packets::text_system(&format!("§e{} joined the game", name))],
-            None,
-        );
+        let joined = self.tf("server.player_joined", &[&name]);
+        self.broadcast(&[packets::text_system(&joined)], None);
         // Immediately stream nearby dropped items; later updates happen in the
         // per-tick entity sync.
         self.sync_entities(addr);
@@ -412,7 +410,10 @@ impl Server {
         // Fast + safe: always make progress on at least one chunk, but stop
         // starting new (potentially expensive) generation once this budget is
         // spent; the remainder is requeued in order, nothing is lost.
-        let has_joining_player = self.players.values().any(|p| p.is_logged_in() && !p.spawned);
+        let has_joining_player = self
+            .players
+            .values()
+            .any(|p| p.is_logged_in() && !p.spawned);
         let chunk_time_budget = if has_joining_player {
             std::time::Duration::from_millis(35)
         } else {
@@ -463,7 +464,11 @@ impl Server {
             let mut prefetch = [(0i32, 0i32); 8];
             let mut prefetch_n = 0usize;
             if let Some(p) = self.players.get(&addr) {
-                for &ch in p.chunk_queue.iter().take(prefetch_limit.min(prefetch.len())) {
+                for &ch in p
+                    .chunk_queue
+                    .iter()
+                    .take(prefetch_limit.min(prefetch.len()))
+                {
                     prefetch[prefetch_n] = ch;
                     prefetch_n += 1;
                 }

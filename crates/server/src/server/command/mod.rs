@@ -46,6 +46,12 @@ impl CommandOrigin<'_> {
         }
     }
 
+    /// Reply with a translated message (no arguments).
+    pub fn reply_t(&mut self, server: &mut Server, key: &str) {
+        let message = server.t(key);
+        self.reply(server, message);
+    }
+
     pub fn is_console(&self) -> bool {
         matches!(self, CommandOrigin::Console(_))
     }

@@ -65,6 +65,7 @@ pub mod console;
 pub mod container;
 
 pub mod entity;
+pub mod i18n;
 pub mod loot;
 pub(crate) mod net_compress;
 pub mod packet;
@@ -74,9 +75,9 @@ pub mod query;
 pub mod rcon;
 
 use crate::world::World;
+pub use config_file::{AuthTrustMode, Config};
 use entity::EntityManager;
 use player::Player;
-pub use config_file::{AuthTrustMode, Config};
 
 /// Fully decoded command-block edit. Fields are retained verbatim so a future
 /// command-block executor can run/redstone-toggle the block without re-reading
@@ -133,9 +134,7 @@ pub struct Server {
 }
 impl Server {
     pub fn new(config: Config, rak: RakNet) -> Self {
-        let seed: i64 = config
-            .world_seed
-            .unwrap_or_else(|| random());
+        let seed: i64 = config.world_seed.unwrap_or_else(|| random());
         let world_name = config.world_name.clone();
         let world_dir = config
             .world_directory
@@ -265,7 +264,10 @@ impl Server {
         if !self.spawn_prewarm_pending.is_empty() {
             // Don't block first-join/login: let stream_chunks() prioritize the
             // connecting player instead of prewarming spawn in the foreground.
-            let has_joining_player = self.players.values().any(|p| p.completed_login && !p.spawned);
+            let has_joining_player = self
+                .players
+                .values()
+                .any(|p| p.completed_login && !p.spawned);
             if !has_joining_player {
                 let budget = (self.config.chunk_sending_per_tick / 2).clamp(1, 8);
                 for _ in 0..budget {
@@ -782,11 +784,12 @@ impl Server {
         }
         self.world.save_player(&player);
         info!("{} left the game ({})", player.name, reason);
+        let left = self.tf("server.player_left", &[&player.name]);
         self.broadcast(
             &[
                 packets::remove_entity(player.entity_id),
                 packets::player_list_remove(&[player.uuid_wire]),
-                packets::text_system(&format!("В§e{} left the game", player.name)),
+                packets::text_system(&left),
             ],
             None,
         );

@@ -5,16 +5,16 @@ use crate::server::Server;
 
 pub(super) fn system_lines(sys: &crate::profiler::SystemMetrics) -> Vec<String> {
     vec![
-        "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§6-- system --".to_string(),
+        "§6-- system --".to_string(),
         format!(
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7cpu_process=Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}% Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7cpu_system=Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}% Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7threads=Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7uptime=Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}s",
+            "§7cpu_process=§f{}% §7cpu_system=§f{}% §7threads=§f{} §7uptime=§f{}s",
             sys.process_cpu_percent.map(|x| format!("{x:.1}")).unwrap_or_else(|| "n/a".into()),
             sys.system_cpu_percent.map(|x| format!("{x:.1}")).unwrap_or_else(|| "n/a".into()),
             sys.thread_count.map(|t| t.to_string()).unwrap_or_else(|| "n/a".into()),
             sys.process_uptime_secs.map(|s| format!("{s:.0}")).unwrap_or_else(|| "n/a".into()),
         ),
         format!(
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7mem_rss=Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7mem_peak=Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7mem_virt=Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7sys_total=Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7sys_avail=Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}",
+            "§7mem_rss=§f{} §7mem_peak=§f{} §7mem_virt=§f{} §7sys_total=§f{} §7sys_avail=§f{}",
             fmt_bytes(sys.memory_rss_bytes),
             fmt_bytes(sys.memory_peak_bytes),
             fmt_bytes(sys.memory_virtual_bytes),

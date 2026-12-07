@@ -58,6 +58,10 @@ cargo build --profile release-fast -p purelegacy-server
 Сервер использует `server.properties` и/или `pure.yml` (в зависимости от настроек/параметров).  
 Логи пишутся в `logs/latest.log` (ротация в `logs/<дата-время>.log.gz`).
 
+Язык сообщений: `language=en` или `language=ru` (`lang` также принимается) в
+`server.properties`/`pure.yml`; неизвестные ключи сообщений падают обратно на
+английский.
+
 Полезные параметры логирования:
 - `--log-level debug`
 - `--no-log-color`

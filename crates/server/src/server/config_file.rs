@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::i18n::Language;
 
 /// Explicit trust mode for login identity.
 ///
@@ -75,6 +76,8 @@ pub struct Config {
     pub compression_level: u8,
     /// Directory to load dynamic plugins from.
     pub plugins_dir: String,
+    /// UI language for server messages (`en`, `ru`).
+    pub language: Language,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -110,6 +113,7 @@ impl Default for Config {
             world_cached_chunks: 1024,
             compression_level: 9,
             plugins_dir: "plugins".into(),
+            language: Language::En,
         }
     }
 }
@@ -140,6 +144,8 @@ network:
 
 plugins:
   directory: "plugins"
+
+language: en
 "#;
 
 const DEFAULT_PROPERTIES: &str = r#"# PureLegacy MCBE 1.1.5 (protocol 113) server properties
@@ -170,6 +176,7 @@ world-name=world
 world-seed=
 world-directory=
 plugins-directory=plugins
+language=en
 "#;
 
 pub fn default_properties_path() -> PathBuf {
@@ -362,6 +369,11 @@ pub fn apply_server_properties_text(config: &mut Config, text: &str) {
                     config.plugins_dir = value.to_string();
                 }
             }
+            "language" | "lang" => {
+                if let Some(language) = Language::parse(value) {
+                    config.language = language;
+                }
+            }
             _ => {}
         }
     }
@@ -552,6 +564,11 @@ fn apply_pure_section_key(config: &mut Config, section: &str, key: &str, value: 
         | ("", "plugins-directory") => {
             if !value.is_empty() {
                 config.plugins_dir = value.to_string();
+            }
+        }
+        ("", "language") | ("", "lang") | ("server", "language") => {
+            if let Some(language) = Language::parse(value) {
+                config.language = language;
             }
         }
         _ => {}

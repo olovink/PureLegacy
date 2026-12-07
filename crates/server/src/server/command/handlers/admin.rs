@@ -12,13 +12,13 @@ pub(in crate::server::command) fn cmd_op(
 ) -> bool {
     let target = args.get(0).copied().unwrap_or("");
     if target.is_empty() {
-        origin.reply(server, "§cUsage: §f/op <player>");
+        origin.reply_t(server, "admin.usage_op_player");
         return false;
     }
     let targets = resolve_targets(server, origin, target);
     if targets.is_empty() {
         server.admin.add_op(target);
-        origin.reply(server, format!("§aMade §f{} §aoperator (offline)", target));
+        { let message = server.tf("admin.made_operator_offline", &[&target]); origin.reply(server, message) };
         return false;
     }
     let mut names = Vec::new();
@@ -40,17 +40,12 @@ pub(in crate::server::command) fn cmd_op(
         };
         server.admin.add_op(&target_name);
         server.send_mcpe(target_addr, &pkts);
-        server.send_mcpe_one(
-            target_addr,
-            packets::text_system("§aYou are now an operator"),
-        );
+        let message = server.t("admin.you_are_now_operator");
+        server.send_mcpe_one(target_addr, packets::text_system(&message));
         names.push(target_name);
     }
     if !names.is_empty() {
-        origin.reply(
-            server,
-            format!("§aMade §f{} §aoperator", names.join("§7, §f")),
-        );
+        { let message = server.tf("admin.made_operator", &[&names.join("§7, §f")]); origin.reply(server, message) };
     }
     false
 }
@@ -61,21 +56,15 @@ pub(in crate::server::command) fn cmd_deop(
 ) -> bool {
     let target = args.get(0).copied().unwrap_or("");
     if target.is_empty() {
-        origin.reply(server, "§cUsage: §f/deop <player>");
+        origin.reply_t(server, "admin.usage_deop_player");
         return false;
     }
     let targets = resolve_targets(server, origin, target);
     if targets.is_empty() {
         if server.admin.remove_op(target) {
-            origin.reply(
-                server,
-                format!("§eRevoked operator from §f{} §e(offline)", target),
-            );
+            { let message = server.tf("admin.revoked_operator_from_offline", &[&target]); origin.reply(server, message) };
         } else {
-            origin.reply(
-                server,
-                format!("§cPlayer not found or not an operator: §f{}", target),
-            );
+            { let message = server.tf("admin.player_not_found_or_not", &[&target]); origin.reply(server, message) };
         }
         return false;
     }
@@ -98,17 +87,12 @@ pub(in crate::server::command) fn cmd_deop(
         };
         server.admin.remove_op(&target_name);
         server.send_mcpe(target_addr, &pkts);
-        server.send_mcpe_one(
-            target_addr,
-            packets::text_system("§eYou are no longer an operator"),
-        );
+        let message = server.t("admin.you_are_no_longer_operator");
+        server.send_mcpe_one(target_addr, packets::text_system(&message));
         names.push(target_name);
     }
     if !names.is_empty() {
-        origin.reply(
-            server,
-            format!("§eRevoked operator from §f{}", names.join("§7, §f")),
-        );
+        { let message = server.tf("admin.revoked_operator_from", &[&names.join("§7, §f")]); origin.reply(server, message) };
     }
     false
 }
@@ -119,7 +103,7 @@ pub(in crate::server::command) fn cmd_ban(
 ) -> bool {
     let target = args.get(0).copied().unwrap_or("").trim();
     if target.is_empty() {
-        origin.reply(server, "§cUsage: §f/ban <player> [reason]");
+        origin.reply_t(server, "admin.usage_ban_player_reason");
         return false;
     }
     let reason = if args.len() > 1 {
@@ -147,10 +131,7 @@ pub(in crate::server::command) fn cmd_ban(
             banned_names.push(name);
         }
     }
-    origin.reply(
-        server,
-        format!("§aBanned §f{}§7: §f{}", banned_names.join("§7, §f"), reason),
-    );
+    { let message = server.tf("admin.banned", &[&banned_names.join("§7, §f"), &reason]); origin.reply(server, message) };
     false
 }
 pub(in crate::server::command) fn cmd_pardon(
@@ -160,13 +141,13 @@ pub(in crate::server::command) fn cmd_pardon(
 ) -> bool {
     let target = args.get(0).copied().unwrap_or("").trim();
     if target.is_empty() {
-        origin.reply(server, "§cUsage: §f/pardon <player>");
+        origin.reply_t(server, "admin.usage_pardon_player");
         return false;
     }
     if server.admin.unban_name(target) {
-        origin.reply(server, format!("§aUnbanned §f{}", target));
+        { let message = server.tf("admin.unbanned", &[&target]); origin.reply(server, message) };
     } else {
-        origin.reply(server, format!("§cPlayer not banned: §f{}", target));
+        { let message = server.tf("admin.player_not_banned", &[&target]); origin.reply(server, message) };
     }
     false
 }
@@ -177,7 +158,7 @@ pub(in crate::server::command) fn cmd_ban_ip(
 ) -> bool {
     let target = args.get(0).copied().unwrap_or("").trim();
     if target.is_empty() {
-        origin.reply(server, "§cUsage: §f/ban-ip <ip|player> [reason]");
+        origin.reply_t(server, "admin.usage_ban_ip_ip_player");
         return false;
     }
     let reason = if args.len() > 1 {
@@ -192,7 +173,7 @@ pub(in crate::server::command) fn cmd_ban_ip(
     } else {
         let targets = resolve_targets(server, origin, target);
         if targets.is_empty() {
-            origin.reply(server, format!("§cPlayer/IP not found: §f{}", target));
+            { let message = server.tf("admin.player_ip_not_found", &[&target]); origin.reply(server, message) };
             return false;
         }
         for addr in targets {
@@ -218,10 +199,7 @@ pub(in crate::server::command) fn cmd_ban_ip(
             server.on_disconnect(addr, &format!("ip banned: {reason}"));
         }
     }
-    origin.reply(
-        server,
-        format!("§aBanned IP §f{}§7: §f{}", banned.join("§7, §f"), reason),
-    );
+    { let message = server.tf("admin.banned_ip", &[&banned.join("§7, §f"), &reason]); origin.reply(server, message) };
     false
 }
 pub(in crate::server::command) fn cmd_pardon_ip(
@@ -231,13 +209,13 @@ pub(in crate::server::command) fn cmd_pardon_ip(
 ) -> bool {
     let target = args.get(0).copied().unwrap_or("").trim();
     if target.is_empty() {
-        origin.reply(server, "§cUsage: §f/pardon-ip <ip>");
+        origin.reply_t(server, "admin.usage_pardon_ip_ip");
         return false;
     }
     if server.admin.unban_ip(target) {
-        origin.reply(server, format!("§aUnbanned IP §f{}", target));
+        { let message = server.tf("admin.unbanned_ip", &[&target]); origin.reply(server, message) };
     } else {
-        origin.reply(server, format!("§cIP not banned: §f{}", target));
+        { let message = server.tf("admin.ip_not_banned", &[&target]); origin.reply(server, message) };
     }
     false
 }
@@ -255,27 +233,27 @@ pub(in crate::server::command) fn cmd_banlist(
         "ips" | "ip" => {
             let ips = server.admin.banned_ips();
             if ips.is_empty() {
-                origin.reply(server, "§7No banned IPs.");
+                origin.reply_t(server, "admin.no_banned_ips");
             } else {
                 let list = ips
                     .into_iter()
                     .map(|(ip, r)| format!("§f{ip} §7({r})"))
                     .collect::<Vec<_>>()
                     .join("§7, ");
-                origin.reply(server, format!("§6Banned IPs: {}", list));
+                { let message = server.tf("admin.banned_ips", &[&list]); origin.reply(server, message) };
             }
         }
         _ => {
             let names = server.admin.banned_names();
             if names.is_empty() {
-                origin.reply(server, "§7No banned players.");
+                origin.reply_t(server, "admin.no_banned_players");
             } else {
                 let list = names
                     .into_iter()
                     .map(|(n, r)| format!("§f{n} §7({r})"))
                     .collect::<Vec<_>>()
                     .join("§7, ");
-                origin.reply(server, format!("§6Banned players: {}", list));
+                { let message = server.tf("admin.banned_players", &[&list]); origin.reply(server, message) };
             }
         }
     }
@@ -291,65 +269,52 @@ pub(in crate::server::command) fn cmd_whitelist(
         "on" | "enable" | "true" => {
             server.config.whitelist = true;
             server.admin.set_whitelist_enabled(true);
-            origin.reply(server, "§aWhitelist enabled.");
+            origin.reply_t(server, "admin.whitelist_enabled");
         }
         "off" | "disable" | "false" => {
             server.config.whitelist = false;
             server.admin.set_whitelist_enabled(false);
-            origin.reply(server, "§eWhitelist disabled.");
+            origin.reply_t(server, "admin.whitelist_disabled");
         }
         "add" => {
             let name = args.get(1).copied().unwrap_or("").trim();
             if name.is_empty() {
-                origin.reply(server, "§cUsage: §f/whitelist add <player>");
+                origin.reply_t(server, "admin.usage_whitelist_add_player");
                 return false;
             }
             if server.admin.add_whitelist(name) {
-                origin.reply(server, format!("§aAdded §f{} §ato whitelist.", name));
+                { let message = server.tf("admin.added_to_whitelist", &[&name]); origin.reply(server, message) };
             } else {
-                origin.reply(server, format!("§e{} §eis already whitelisted.", name));
+                { let message = server.tf("admin.is_already_whitelisted", &[&name]); origin.reply(server, message) };
             }
         }
         "remove" | "del" | "delete" => {
             let name = args.get(1).copied().unwrap_or("").trim();
             if name.is_empty() {
-                origin.reply(server, "§cUsage: §f/whitelist remove <player>");
+                origin.reply_t(server, "admin.usage_whitelist_remove_player");
                 return false;
             }
             if server.admin.remove_whitelist(name) {
-                origin.reply(server, format!("§eRemoved §f{} §efrom whitelist.", name));
+                { let message = server.tf("admin.removed_from_whitelist", &[&name]); origin.reply(server, message) };
             } else {
-                origin.reply(server, format!("§c{} §cis not whitelisted.", name));
+                { let message = server.tf("admin.is_not_whitelisted", &[&name]); origin.reply(server, message) };
             }
         }
         "list" => {
             let list = server.admin.whitelist();
             if list.is_empty() {
-                origin.reply(server, "§7Whitelist is empty.");
+                origin.reply_t(server, "admin.whitelist_is_empty");
             } else {
-                origin.reply(
-                    server,
-                    format!("§6Whitelisted players: §f{}", list.join("§7, §f")),
-                );
+                { let message = server.tf("admin.whitelisted_players", &[&list.join("§7, §f")]); origin.reply(server, message) };
             }
         }
         "status" | "" => {
             let on = server.config.whitelist || server.admin.whitelist_enabled();
             let list = server.admin.whitelist();
-            origin.reply(
-                server,
-                format!(
-                    "§6Whitelist: §f{} §7({} players)",
-                    if on { "on" } else { "off" },
-                    list.len()
-                ),
-            );
+            { let message = server.tf("admin.whitelist_players", &[&if on { "on" } else { "off" }, &list.len()]); origin.reply(server, message) };
         }
         _ => {
-            origin.reply(
-                server,
-                "§cUsage: §f/whitelist <on|off|add|remove|list|status> [player]",
-            );
+            origin.reply_t(server, "admin.usage_whitelist_on_off_add");
         }
     }
     false
@@ -362,15 +327,12 @@ pub(in crate::server::command) fn cmd_perm(
     let target = args.get(0).copied().unwrap_or("").trim();
     let action = args.get(1).copied().unwrap_or("list").to_ascii_lowercase();
     if target.is_empty() {
-        origin.reply(
-            server,
-            "§cUsage: §f/perm <player> <add|remove|list> [permission]",
-        );
+        origin.reply_t(server, "admin.usage_perm_player_add_remove");
         return false;
     }
     let targets = resolve_targets(server, origin, target);
     if targets.is_empty() {
-        origin.reply(server, format!("§cPlayer not found: §f{}", target));
+        { let message = server.tf("admin.player_not_found", &[&target]); origin.reply(server, message) };
         return false;
     }
     match action.as_str() {
@@ -379,25 +341,18 @@ pub(in crate::server::command) fn cmd_perm(
                 if let Some(p) = server.players.get(&addr) {
                     let mut perms: Vec<String> = p.permissions.iter().cloned().collect();
                     perms.sort();
-                    origin.reply(
-                        server,
-                        format!(
-                            "§6Permissions for §f{}§6: §f{}",
-                            p.name,
-                            if perms.is_empty() {
+                    { let message = server.tf("admin.permissions_for", &[&p.name, &if perms.is_empty() {
                                 "§7none".to_string()
                             } else {
                                 perms.join("§7, §f")
-                            }
-                        ),
-                    );
+                            }]); origin.reply(server, message) };
                 }
             }
         }
         "add" | "grant" => {
             let perm = args.get(2).copied().unwrap_or("").trim();
             if perm.is_empty() {
-                origin.reply(server, "§cUsage: §f/perm <player> add <permission>");
+                origin.reply_t(server, "admin.usage_perm_player_add_permission");
                 return false;
             }
             for addr in targets {
@@ -410,16 +365,13 @@ pub(in crate::server::command) fn cmd_perm(
                     (p.name.clone(), vec![packets::available_commands(&cmds)])
                 };
                 server.send_mcpe(addr, &pkts);
-                origin.reply(
-                    server,
-                    format!("§aAdded permission §f{} §ato §f{}", perm, name),
-                );
+                { let message = server.tf("admin.added_permission_to", &[&perm, &name]); origin.reply(server, message) };
             }
         }
         "remove" | "revoke" | "del" => {
             let perm = args.get(2).copied().unwrap_or("").trim();
             if perm.is_empty() {
-                origin.reply(server, "§cUsage: §f/perm <player> remove <permission>");
+                origin.reply_t(server, "admin.usage_perm_player_remove_permission");
                 return false;
             }
             for addr in targets {
@@ -437,20 +389,14 @@ pub(in crate::server::command) fn cmd_perm(
                 };
                 server.send_mcpe(addr, &pkts);
                 if had {
-                    origin.reply(
-                        server,
-                        format!("§eRemoved permission §f{} §efrom §f{}", perm, name),
-                    );
+                    { let message = server.tf("admin.removed_permission_from", &[&perm, &name]); origin.reply(server, message) };
                 } else {
-                    origin.reply(server, format!("§c{} §cdoes not have §f{}", name, perm));
+                    { let message = server.tf("admin.does_not_have", &[&name, &perm]); origin.reply(server, message) };
                 }
             }
         }
         _ => {
-            origin.reply(
-                server,
-                "§cUsage: §f/perm <player> <add|remove|list> [permission]",
-            );
+            origin.reply_t(server, "admin.usage_perm_player_add_remove");
         }
     }
     false

@@ -19,19 +19,11 @@ pub(in crate::server::command) fn cmd_list(
         .filter(|p| p.completed_login)
         .map(|p| p.name.clone())
         .collect();
-    origin.reply(
-        server,
-        format!(
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§6Players Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7({}/{})Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§8: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}",
-            names.len(),
-            server.config.max_players,
-            if names.is_empty() {
-                "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7none".to_string()
+    { let message = server.tf("player.players", &[&names.len(), &server.config.max_players, &if names.is_empty() {
+                "§7none".to_string()
             } else {
-                names.join("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7, Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f")
-            }
-        ),
-    );
+                names.join("§7, §f")
+            }]); origin.reply(server, message) };
     false
 }
 
@@ -40,15 +32,7 @@ pub(in crate::server::command) fn cmd_ver(
     origin: &mut CommandOrigin<'_>,
     _args: &[&str],
 ) -> bool {
-    origin.reply(
-        server,
-        format!(
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§6{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7- MCPE Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7(protocol Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7)",
-            server.config.name,
-            protocol::ids::MINECRAFT_VERSION_NETWORK,
-            protocol::ids::CURRENT_PROTOCOL
-        ),
-    );
+    { let message = server.tf("player.mcpe_protocol", &[&server.config.name, &protocol::ids::MINECRAFT_VERSION_NETWORK, &protocol::ids::CURRENT_PROTOCOL]); origin.reply(server, message) };
     false
 }
 
@@ -59,7 +43,7 @@ pub(in crate::server::command) fn cmd_kick(
 ) -> bool {
     let target = args.get(0).copied().unwrap_or("");
     if target.is_empty() {
-        origin.reply(server, "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/kick <player> [reason]");
+        origin.reply_t(server, "player.usage_kick_player_reason");
         return false;
     }
     let reason = if args.len() > 1 {
@@ -69,7 +53,7 @@ pub(in crate::server::command) fn cmd_kick(
     };
     let targets = resolve_targets(server, origin, target);
     if targets.is_empty() {
-        origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", target));
+        { let message = server.tf("player.player_not_found", &[&target]); origin.reply(server, message) };
         return false;
     }
     let mut kicked = Vec::new();
@@ -85,10 +69,7 @@ pub(in crate::server::command) fn cmd_kick(
         server.on_disconnect(addr, &format!("kicked: {reason}"));
         kicked.push(name);
     }
-    origin.reply(
-        server,
-        format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aKicked Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", kicked.join("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7, Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f"), reason),
-    );
+    { let message = server.tf("player.kicked", &[&kicked.join("§7, §f"), &reason]); origin.reply(server, message) };
     false
 }
 
@@ -119,7 +100,7 @@ pub(in crate::server::command) fn cmd_give(
         } else {
             (
                 None,
-                "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cInventory full".to_string(),
+                "§cInventory full".to_string(),
             )
         }
     };
@@ -136,23 +117,20 @@ pub(in crate::server::command) fn cmd_gamemode(
     args: &[&str],
 ) -> bool {
     let Some(mode) = args.get(0).and_then(|s| parse_gamemode(s)) else {
-        origin.reply(
-            server,
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/gamemode <mode> [player] Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7(0/s, 1/c, 2/a, 3/sp)",
-        );
+        origin.reply_t(server, "player.usage_gamemode_mode_player_0");
         return false;
     };
     let targets: Vec<SocketAddr> = if let Some(name) = args.get(1) {
         let t = resolve_targets(server, origin, name);
         if t.is_empty() {
-            origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", name));
+            { let message = server.tf("player.player_not_found", &[&name]); origin.reply(server, message) };
             return false;
         }
         t
     } else if let Some(addr) = origin.player_addr() {
         vec![addr]
     } else {
-        origin.reply(server, "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/gamemode <mode> <player>");
+        origin.reply_t(server, "player.usage_gamemode_mode_player");
         return false;
     };
 
@@ -190,27 +168,14 @@ pub(in crate::server::command) fn cmd_gamemode(
             Some(target_addr),
         );
         if origin.player_addr() != Some(target_addr) {
-            server.send_mcpe_one(
-                target_addr,
-                packets::text_system(&format!(
-                    "Your gamemode was set to {} ({})",
-                    gamemode_name(mode),
-                    mode
-                )),
-            );
+            let message =
+                server.tf("player.your_gamemode_was_set_to", &[&gamemode_name(mode), &mode]);
+            server.send_mcpe_one(target_addr, packets::text_system(&message));
         }
         names.push(target_name);
     }
     if !names.is_empty() {
-        origin.reply(
-            server,
-            format!(
-                "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aSet gamemode of Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§ato Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7({})",
-                names.join("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7, Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f"),
-                gamemode_name(mode),
-                mode
-            ),
-        );
+        { let message = server.tf("player.set_gamemode_of_to", &[&names.join("§7, §f"), &gamemode_name(mode), &mode]); origin.reply(server, message) };
     }
     false
 }
@@ -222,38 +187,25 @@ pub(in crate::server::command) fn cmd_plugins(
 ) -> bool {
     let plugins = server.plugins.plugins();
     if plugins.is_empty() {
-        origin.reply(
-            server,
-            format!(
-                "Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦6Plugins Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦7(0): Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦7none Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦8(dir: {})",
-                server.plugins.plugins_dir().display()
-            ),
-        );
+        { let message = server.tf("player.plugins_0_none_dir", &[&server.plugins.plugins_dir().display()]); origin.reply(server, message) };
         return false;
     }
 
     let mut names = Vec::with_capacity(plugins.len());
     for p in plugins {
         let status = if p.enabled() {
-            "Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦a"
+            "§a"
         } else {
-            "Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦c"
+            "§c"
         };
         names.push(format!(
-            "{}{} Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦7{}",
+            "{}{} §7{}",
             status,
             p.name(),
             p.version()
         ));
     }
-    origin.reply(
-        server,
-        format!(
-            "Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦6Plugins Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦7({}): Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦f{}",
-            plugins.len(),
-            names.join("Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦7, Р В Р’В Р РЋРІР‚вЂќР В Р Р‹Р Р†Р вЂљРІР‚СњР В Р’В Р Р†Р вЂљР’В¦f")
-        ),
-    );
+    { let message = server.tf("player.plugins", &[&plugins.len(), &names.join("§7, §f")]); origin.reply(server, message) };
     false
 }
 
@@ -269,7 +221,7 @@ pub(in crate::server::command) fn cmd_kill(
             .find(|(_, p)| p.name.eq_ignore_ascii_case(name) && p.is_spawned())
             .map(|(addr, p)| (*addr, p.name.clone()));
         let Some((addr, display)) = found else {
-            origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", name));
+            { let message = server.tf("player.player_not_found", &[&name]); origin.reply(server, message) };
             return false;
         };
         // Only allow killing others if console/op context already passed permission check.
@@ -281,20 +233,17 @@ pub(in crate::server::command) fn cmd_kill(
                     .get(sender)
                     .is_some_and(|p| p.is_op || p.has_permission("purelegacy.command.kill.others"))
             {
-                origin.reply(
-                    server,
-                    "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cYou can only kill yourself.",
-                );
+                origin.reply_t(server, "player.you_can_only_kill_yourself");
                 return false;
             }
         }
-        origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§eKilled Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", display));
+        { let message = server.tf("player.killed", &[&display]); origin.reply(server, message) };
         addr
     } else {
         match origin {
             CommandOrigin::Player(addr) => *addr,
             CommandOrigin::Console(_) => {
-                origin.reply(server, "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§e/kill <player>");
+                origin.reply_t(server, "player.usage_kill_player");
                 return false;
             }
         }
@@ -302,7 +251,7 @@ pub(in crate::server::command) fn cmd_kill(
 
     if !server.damage_player(target_addr, 1_000_000) {
         // If already dead or not damageable, still give feedback.
-        let msg = "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cTarget cannot be killed right now.";
+        let msg = "§cTarget cannot be killed right now.";
         origin.reply(server, msg);
     }
     false

@@ -12,13 +12,7 @@ pub(in crate::server::command) fn cmd_pos(
 ) -> bool {
     if let Some(addr) = origin.player_addr() {
         if let Some(p) = server.players.get(&addr) {
-            origin.reply(
-                server,
-                format!(
-                    "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§6Position: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{:.1} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7/ Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{:.1} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7/ Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{:.1}",
-                    p.x, p.y, p.z
-                ),
-            );
+            { let message = server.tf("world.position", &[&format!("{:.1}", p.x), &format!("{:.1}", p.y), &format!("{:.1}", p.z)]); origin.reply(server, message) };
         }
     }
     false
@@ -37,10 +31,7 @@ pub(in crate::server::command) fn cmd_spawn(
             .map(|p| (p.yaw, p.pitch))
             .unwrap_or((0.0, 0.0));
         server.teleport_player(addr, sx, sy, sz, yaw, pitch);
-        origin.reply(
-            server,
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aTeleported to spawn.",
-        );
+        origin.reply_t(server, "world.teleported_to_spawn");
     }
     false
 }
@@ -51,23 +42,15 @@ pub(in crate::server::command) fn cmd_time(
     args: &[&str],
 ) -> bool {
     let usage =
-        "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/time [set <time>|add <ticks>] Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7(day, noon, sunset, night, midnight, sunrise)";
+        "§cUsage: §f/time [set <time>|add <ticks>] §7(day, noon, sunset, night, midnight, sunrise)";
     let action = args.first().copied().map(str::to_ascii_lowercase);
     match action.as_deref() {
         None | Some("query") => {
-            origin.reply(
-                server,
-                format!(
-                    "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§6Time: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7({} ticks) Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7Server tick: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}",
-                    format_world_time(server.world_time),
-                    server.world_time,
-                    server.tick
-                ),
-            );
+            { let message = server.tf("world.time_ticks_server_tick", &[&format_world_time(server.world_time), &server.world_time, &server.tick]); origin.reply(server, message) };
         }
         Some("set") | Some("add") => {
             if !has_permission(server, origin, "purelegacy.command.time.set") {
-                origin.reply(server, "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cNo permission: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7purelegacy.command.time.set");
+                origin.reply_t(server, "world.no_permission_purelegacy_command_time");
                 return false;
             }
             let Some(value) = args.get(1).and_then(|raw| parse_time_value(raw)) else {
@@ -83,15 +66,7 @@ pub(in crate::server::command) fn cmd_time(
             .rem_euclid(crate::server::DAY_LENGTH_TICKS);
             server.world_time = time;
             server.broadcast(&[packets::set_time(time)], None);
-            origin.reply(
-                server,
-                format!(
-                    "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aTime {} to Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7({} ticks)",
-                    if setting { "set" } else { "added" },
-                    format_world_time(time),
-                    time
-                ),
-            );
+            { let message = server.tf("world.time_to_ticks", &[&if setting { "set" } else { "added" }, &format_world_time(time), &time]); origin.reply(server, message) };
         }
         _ => origin.reply(server, usage),
     }
@@ -103,16 +78,9 @@ pub(in crate::server::command) fn cmd_difficulty(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let usage = "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/difficulty <peaceful|easy|normal|hard>";
+    let usage = "§cUsage: §f/difficulty <peaceful|easy|normal|hard>";
     let Some(raw) = args.first() else {
-        origin.reply(
-            server,
-            format!(
-                "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§6Difficulty: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7({})",
-                difficulty_name(server.difficulty),
-                server.difficulty
-            ),
-        );
+        { let message = server.tf("world.difficulty", &[&difficulty_name(server.difficulty), &server.difficulty]); origin.reply(server, message) };
         return false;
     };
     let Some(value) = parse_difficulty(raw) else {
@@ -121,14 +89,7 @@ pub(in crate::server::command) fn cmd_difficulty(
     };
     server.difficulty = value;
     server.broadcast(&[packets::set_difficulty(value)], None);
-    origin.reply(
-        server,
-        format!(
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aDifficulty set to Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7({})",
-            difficulty_name(value),
-            value
-        ),
-    );
+    { let message = server.tf("world.difficulty_set_to", &[&difficulty_name(value), &value]); origin.reply(server, message) };
     false
 }
 
@@ -137,7 +98,7 @@ pub(in crate::server::command) fn cmd_particle(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let usage = "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/particle <name> <x> <y> <z> [dx] [dy] [dz] [count] [data]";
+    let usage = "§cUsage: §f/particle <name> <x> <y> <z> [dx] [dy] [dz] [count] [data]";
     if args.len() < 4 {
         origin.reply(server, usage);
         return false;
@@ -173,11 +134,11 @@ pub(in crate::server::command) fn cmd_particle(
     let data = args.get(8).and_then(|s| s.parse::<i32>().ok());
 
     let Some(particle) = protocol::particles::Particle::from_name(&name, data) else {
-        origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUnknown particle: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{name}"));
+        { let message = server.tf("world.unknown_particle", &[&name]); origin.reply(server, message) };
         return false;
     };
 
-    // `PocketMine ParticleCommand`: random signed offset inside Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В±xd/Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В±yd/Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В±zd.
+    // `PocketMine ParticleCommand`: random signed offset inside ±xd/±yd/±zd.
     for _ in 0..count {
         let px = x + (rand::random::<f32>() * 2.0 - 1.0) * xd;
         let py = y + (rand::random::<f32>() * 2.0 - 1.0) * yd;
@@ -185,10 +146,7 @@ pub(in crate::server::command) fn cmd_particle(
         server.broadcast_particle(particle, px, py, pz);
     }
 
-    origin.reply(
-        server,
-        format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aEmitted particle Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{name} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aР В Р’В Р Р†Р вЂљРЎС™Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎСљ{count}"),
-    );
+    { let message = server.tf("world.emitted_particle", &[&name, &count]); origin.reply(server, message) };
     false
 }
 
@@ -212,12 +170,9 @@ pub(in crate::server::command) fn cmd_tp(
             .map(|p| (p.yaw, p.pitch))
             .unwrap_or((0.0, 0.0));
         server.teleport_player(addr, x, y, z, yaw, pitch);
-        origin.reply(
-            server,
-            format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aTeleported to Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{:.1} {:.1} {:.1}", x, y, z),
-        );
+        { let message = server.tf("world.teleported_to", &[&format!("{:.1}", x), &format!("{:.1}", y), &format!("{:.1}", z)]); origin.reply(server, message) };
     } else {
-        origin.reply(server, "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/tp <x> <y> <z>");
+        origin.reply_t(server, "world.usage_tp_x_y_z");
     }
     false
 }
@@ -227,6 +182,6 @@ pub(in crate::server::command) fn cmd_seed(
     origin: &mut CommandOrigin<'_>,
     _args: &[&str],
 ) -> bool {
-    origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§6World seed: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", server.world_seed));
+    { let message = server.tf("world.world_seed", &[&server.world_seed]); origin.reply(server, message) };
     false
 }

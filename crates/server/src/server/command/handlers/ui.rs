@@ -11,7 +11,7 @@ pub(in crate::server::command) fn cmd_title(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let usage = "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/title <player> <clear|reset|title|subtitle|actionbar|times> [text]";
+    let usage = "§cUsage: §f/title <player> <clear|reset|title|subtitle|actionbar|times> [text]";
     if args.len() < 2 {
         origin.reply(server, usage);
         return false;
@@ -38,10 +38,7 @@ pub(in crate::server::command) fn cmd_title(
                 Some((fade_in, stay, fade_out))
             }
             _ => {
-                origin.reply(
-                    server,
-                    "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/title <player> times <fadeIn> <stay> <fadeOut>",
-                );
+                origin.reply_t(server, "ui.usage_title_player_times_fadein");
                 return false;
             }
         }
@@ -51,7 +48,7 @@ pub(in crate::server::command) fn cmd_title(
 
     let targets = resolve_targets(server, origin, args[0]);
     if targets.is_empty() {
-        origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", args[0]));
+        { let message = server.tf("ui.player_not_found", &[&args[0]]); origin.reply(server, message) };
         return false;
     }
 
@@ -79,12 +76,9 @@ pub(in crate::server::command) fn cmd_title(
         server.send_mcpe_one(addr, pkt);
     }
     if names.is_empty() {
-        origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", args[0]));
+        { let message = server.tf("ui.player_not_found", &[&args[0]]); origin.reply(server, message) };
     } else {
-        origin.reply(
-            server,
-            format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aUpdated title for Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", names.join("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7, Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f")),
-        );
+        { let message = server.tf("ui.updated_title_for", &[&names.join("§7, §f")]); origin.reply(server, message) };
     }
     false
 }
@@ -94,7 +88,7 @@ pub(in crate::server::command) fn cmd_playsound(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let usage = "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/playsound <sound> [player] [volume] [pitch]";
+    let usage = "§cUsage: §f/playsound <sound> [player] [volume] [pitch]";
     let Some(sound) = args.first().copied().filter(|s| !s.is_empty()) else {
         origin.reply(server, usage);
         return false;
@@ -108,12 +102,12 @@ pub(in crate::server::command) fn cmd_playsound(
                 match origin.player_addr() {
                     Some(addr) => (vec![addr], 1),
                     None => {
-                        origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{candidate}"));
+                        { let message = server.tf("ui.player_not_found", &[&candidate]); origin.reply(server, message) };
                         return false;
                     }
                 }
             } else {
-                origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{candidate}"));
+                { let message = server.tf("ui.player_not_found", &[&candidate]); origin.reply(server, message) };
                 return false;
             }
         }
@@ -160,19 +154,9 @@ pub(in crate::server::command) fn cmd_playsound(
         names.push(name);
     }
     if names.is_empty() {
-        origin.reply(
-            server,
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cNo spawned players matched.",
-        );
+        origin.reply_t(server, "ui.no_spawned_players_matched");
     } else {
-        origin.reply(
-            server,
-            format!(
-                "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aPlayed Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§afor Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}",
-                sound,
-                names.join("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7, Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f")
-            ),
-        );
+        { let message = server.tf("ui.played_for", &[&sound, &names.join("§7, §f")]); origin.reply(server, message) };
     }
     false
 }
@@ -182,7 +166,7 @@ pub(in crate::server::command) fn cmd_stopsound(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let usage = "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/stopsound [player] [sound]";
+    let usage = "§cUsage: §f/stopsound [player] [sound]";
     let (targets, sound_index) = match args.first().copied() {
         Some(candidate) => {
             let resolved = resolve_targets(server, origin, candidate);
@@ -191,7 +175,7 @@ pub(in crate::server::command) fn cmd_stopsound(
             } else if let Some(addr) = origin.player_addr() {
                 (vec![addr], 0)
             } else {
-                origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{candidate}"));
+                { let message = server.tf("ui.player_not_found", &[&candidate]); origin.reply(server, message) };
                 return false;
             }
         }
@@ -222,18 +206,12 @@ pub(in crate::server::command) fn cmd_stopsound(
         names.push(name);
     }
     if names.is_empty() {
-        origin.reply(
-            server,
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cNo spawned players matched.",
-        );
+        origin.reply_t(server, "ui.no_spawned_players_matched");
     } else {
         let what = sound
-            .map(|s| format!("sound Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{s}Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§a"))
+            .map(|s| format!("sound §f{s}§a"))
             .unwrap_or_else(|| "all sounds".to_string());
-        origin.reply(
-            server,
-            format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aStopped {what} for Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", names.join("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7, Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f")),
-        );
+        { let message = server.tf("ui.stopped_for", &[&what, &names.join("§7, §f")]); origin.reply(server, message) };
     }
     false
 }
@@ -244,7 +222,7 @@ pub(in crate::server::command) fn cmd_transfer(
     args: &[&str],
 ) -> bool {
     let usage =
-        "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/transfer <player> <address> [port] Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7or Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/transfer <address> [port]";
+        "§cUsage: §f/transfer <player> <address> [port] §7or §f/transfer <address> [port]";
     let Some(first) = args.first().copied() else {
         origin.reply(server, usage);
         return false;
@@ -260,16 +238,13 @@ pub(in crate::server::command) fn cmd_transfer(
         } else if let Some(addr) = origin.player_addr() {
             (vec![addr], 0)
         } else {
-            origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{first}"));
+            { let message = server.tf("ui.player_not_found", &[&first]); origin.reply(server, message) };
             return false;
         }
     };
     let address = args[address_index].trim();
     if address.is_empty() || address.len() > 255 {
-        origin.reply(
-            server,
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cInvalid transfer address.",
-        );
+        origin.reply_t(server, "ui.invalid_transfer_address");
         return false;
     }
     let port = match args.get(address_index + 1).copied() {
@@ -278,7 +253,7 @@ pub(in crate::server::command) fn cmd_transfer(
             match raw.parse::<u16>() {
                 Ok(port) if port > 0 => port,
                 _ => {
-                    origin.reply(server, "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cInvalid transfer port (1-65535).");
+                    origin.reply_t(server, "ui.invalid_transfer_port_1_65535");
                     return false;
                 }
             }
@@ -295,21 +270,10 @@ pub(in crate::server::command) fn cmd_transfer(
         names.push(name);
     }
     if names.is_empty() {
-        origin.reply(
-            server,
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cNo players matched.",
-        );
+        origin.reply_t(server, "ui.no_players_matched");
         return false;
     }
-    origin.reply(
-        server,
-        format!(
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aTransferring Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{} Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§ato Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}:{}",
-            names.join("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7, Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f"),
-            address,
-            port
-        ),
-    );
+    { let message = server.tf("ui.transferring_to", &[&names.join("§7, §f"), &address, &port]); origin.reply(server, message) };
     server.flush_outboxes();
     for addr in targets {
         if server.players.contains_key(&addr) {
@@ -325,7 +289,7 @@ pub(in crate::server::command) fn cmd_credits(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let usage = "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/credits <player> [start|end]";
+    let usage = "§cUsage: §f/credits <player> [start|end]";
     let Some(target) = args.first().copied() else {
         origin.reply(server, usage);
         return false;
@@ -340,7 +304,7 @@ pub(in crate::server::command) fn cmd_credits(
     };
     let targets = resolve_targets(server, origin, target);
     if targets.is_empty() {
-        origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{target}"));
+        { let message = server.tf("ui.player_not_found", &[&target]); origin.reply(server, message) };
         return false;
     }
     let mut names = Vec::new();
@@ -359,19 +323,9 @@ pub(in crate::server::command) fn cmd_credits(
         names.push(name);
     }
     if names.is_empty() {
-        origin.reply(
-            server,
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cNo spawned players matched.",
-        );
+        origin.reply_t(server, "ui.no_spawned_players_matched");
     } else {
-        origin.reply(
-            server,
-            format!(
-                "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§a{} credits for Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}",
-                if status == 0 { "Started" } else { "Ended" },
-                names.join("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7, Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f")
-            ),
-        );
+        { let message = server.tf("ui.credits_for", &[&if status == 0 { "Started" } else { "Ended" }, &names.join("§7, §f")]); origin.reply(server, message) };
     }
     false
 }
@@ -381,14 +335,14 @@ pub(in crate::server::command) fn cmd_camera(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let usage = "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cUsage: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f/camera <player> <targetPlayer|self>";
+    let usage = "§cUsage: §f/camera <player> <targetPlayer|self>";
     if args.len() < 2 {
         origin.reply(server, usage);
         return false;
     }
     let viewers = resolve_targets(server, origin, args[0]);
     if viewers.is_empty() {
-        origin.reply(server, format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cPlayer not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", args[0]));
+        { let message = server.tf("ui.player_not_found", &[&args[0]]); origin.reply(server, message) };
         return false;
     }
     let target_runtime = if args[1].eq_ignore_ascii_case("self") {
@@ -402,10 +356,7 @@ pub(in crate::server::command) fn cmd_camera(
             .and_then(|a| server.players.get(a).map(|p| p.runtime_id))
     };
     let Some(target_runtime) = target_runtime else {
-        origin.reply(
-            server,
-            format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cCamera target not found: Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", args[1]),
-        );
+        { let message = server.tf("ui.camera_target_not_found", &[&args[1]]); origin.reply(server, message) };
         return false;
     };
 
@@ -426,15 +377,9 @@ pub(in crate::server::command) fn cmd_camera(
         names.push(name);
     }
     if names.is_empty() {
-        origin.reply(
-            server,
-            "Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§cNo spawned players matched.",
-        );
+        origin.reply_t(server, "ui.no_spawned_players_matched");
     } else {
-        origin.reply(
-            server,
-            format!("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§aCamera updated for Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f{}", names.join("Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§7, Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В§f")),
-        );
+        { let message = server.tf("ui.camera_updated_for", &[&names.join("§7, §f")]); origin.reply(server, message) };
     }
     false
 }

@@ -35,6 +35,9 @@ protocol 113 (новые поля, палитры и Data3D не использ�
 - Верстак (3x3): окно открывается по ПКМ, сетка хранится на сервере, крафт идёт
   из сетки, при закрытии предметы возвращаются в инвентарь.
 - Commands, permissions/op, gamemode, chat/console, query, RCON.
+- i18n: `language=en|ru` в `server.properties`/`pure.yml`, каталоги `en`/`ru`,
+  сообщения команд и чата через ключи (`server.t`/`tf`); описания команд в
+  `/help` пока остаются на английском.
 - Persistence игрока в LevelDB (`player:<lowercase name>`).
 
 ### Сущности (E1 + E2)

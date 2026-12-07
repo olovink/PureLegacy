@@ -52,21 +52,25 @@ impl Server {
     ) -> Result<(), String> {
         let i = packets::parse_container_close(body).map_err(|e| e.to_string())?;
         self.send_mcpe_one(addr, packets::container_close(i.window_id));
-        // Persist an open container window back to its entity before closing.
-        let window_entity = self.players.get_mut(&addr).and_then(|p| {
-            let entity_id = p
+        // Persist or return the contents of a closing container window.
+        let closed = self.players.get_mut(&addr).and_then(|p| {
+            let owner = p
                 .open_window
                 .as_ref()
                 .filter(|w| w.window_id == i.window_id)
-                .map(|w| w.entity_unique_id);
-            let slots = p.close_container_window(i.window_id);
-            match (entity_id, slots) {
-                (Some(entity_id), Some(slots)) => Some((entity_id, slots)),
-                _ => None,
-            }
+                .map(|w| w.owner);
+            p.close_container_window(i.window_id)
+                .map(|slots| (owner, slots))
         });
-        if let Some((entity_id, slots)) = window_entity {
-            self.entities.set_minecart_loot(entity_id, slots);
+        if let Some((Some(owner), slots)) = closed {
+            match owner {
+                crate::server::player::WindowOwner::Entity(entity_id) => {
+                    self.entities.set_minecart_loot(entity_id, slots);
+                }
+                crate::server::player::WindowOwner::Block(pos) => {
+                    self.return_window_items(addr, pos, slots);
+                }
+            }
         }
         // Closing a window aborts any half-finished transaction group. If one
         // was pending, the client's predicted inventory is stale, so resend the
@@ -99,7 +103,7 @@ impl Server {
         let mut resync = false;
         let mut reset_transaction = false;
         let mut armor_applied: Option<(Vec<u8>, Vec<u8>)> = None;
-        let mut container_sync: Option<(u8, i64, Vec<Item>)> = None;
+        let mut container_sync: Option<(u8, crate::server::player::WindowOwner, Vec<Item>)> = None;
         let open_window_id = p.open_window.as_ref().map(|w| w.window_id);
         match i.window_id {
             0 => {
@@ -166,7 +170,7 @@ impl Server {
                         // player inventory; echo the authoritative state.
                         resync = true;
                         container_sync = p.open_window.as_ref().map(|w| {
-                            (w.window_id, w.entity_unique_id, w.slots.clone())
+                            (w.window_id, w.owner, w.slots.clone())
                         });
                     }
                     if result == Rejected {
@@ -203,11 +207,35 @@ impl Server {
         };
         let _ = p;
 
-        if let Some((window_id, entity_id, slots)) = container_sync {
-            self.entities.set_minecart_loot(entity_id, slots.clone());
+        if let Some((window_id, owner, _)) = container_sync {
+            let Some(p) = self.players.get_mut(&addr) else {
+                return Ok(());
+            };
+            let Some(window) = p
+                .open_window
+                .as_mut()
+                .filter(|w| w.window_id == window_id)
+            else {
+                return Ok(());
+            };
+            if window.window_type == crate::server::player::WORKBENCH_WINDOW_TYPE {
+                let grid: Vec<Item> = window
+                    .slots
+                    .iter()
+                    .take(crate::server::player::WORKBENCH_RESULT_SLOT)
+                    .cloned()
+                    .collect();
+                window.slots[crate::server::player::WORKBENCH_RESULT_SLOT] =
+                    crate::server::player::crafting::workbench_result(&grid);
+            }
+            let slots = window.slots.clone();
+            let player_entity_id = p.entity_id;
+            if let crate::server::player::WindowOwner::Entity(entity_id) = owner {
+                self.entities.set_minecart_loot(entity_id, slots.clone());
+            }
             self.send_mcpe_one(
                 addr,
-                packets::container_set_content(window_id, entity_id, &slots, &[]),
+                packets::container_set_content(window_id, player_entity_id, &slots, &[]),
             );
         }
         if let Some((armor_sync, equip)) = armor_applied {
@@ -221,6 +249,44 @@ impl Server {
             self.send_mcpe(addr, &[armor_sync, equip]);
         }
         Ok(())
+    }
+
+    /// Return crafting-grid contents when a block window closes, dropping
+    /// anything the inventory cannot hold.
+    fn return_window_items(&mut self, addr: SocketAddr, _pos: (i32, i32, i32), slots: Vec<Item>) {
+        let Some((px, py, pz)) = self.players.get(&addr).map(|p| (p.x, p.eye_y(), p.z)) else {
+            return;
+        };
+        for (index, item) in slots
+            .into_iter()
+            .take(crate::server::player::WORKBENCH_RESULT_SLOT)
+            .enumerate()
+        {
+            if item.is_air() {
+                continue;
+            }
+            let added = self
+                .players
+                .get_mut(&addr)
+                .map(|p| p.add_item(item.clone()))
+                .unwrap_or(false);
+            if !added {
+                let phase = index as f32 * 1.3;
+                self.spawn_item_entity(
+                    item,
+                    px,
+                    py,
+                    pz,
+                    phase.sin() * 0.1,
+                    0.1,
+                    phase.cos() * 0.1,
+                );
+            }
+        }
+        if let Some(p) = self.players.get(&addr) {
+            let sync = packets::container_set_content(0, p.entity_id, &p.inventory, &p.hotbar);
+            self.send_mcpe_one(addr, sync);
+        }
     }
 
     pub(super) fn handle_mob_equipment(

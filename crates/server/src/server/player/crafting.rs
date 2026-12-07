@@ -91,6 +91,21 @@ pub fn ingredients_match(
     supplied.iter().all(|(_, _, count)| *count == 0)
 }
 
+/// Preview result for the current workbench grid, or AIR.
+pub fn workbench_result(grid: &[Item]) -> Item {
+    let supplied = normalized_input(grid);
+    if supplied.is_empty() {
+        return Item::AIR;
+    }
+    for recipe in RECIPES {
+        if ingredients_match(recipe.ingredients, &supplied) {
+            let (id, damage, count) = recipe.result;
+            return Item::new(id, damage, count);
+        }
+    }
+    Item::AIR
+}
+
 /// Match a `CraftingEvent` against the authoritative table.
 ///
 /// `output` (client-selected) must have exactly one result matching the

@@ -42,15 +42,31 @@ pub const VOID_DAMAGE_Y: f32 = -8.0;
 /// - chunk view: `used_chunks`/`sent_chunks` + `load_queue`/`chunk_queue`
 /// - spawn/login lifecycle flags
 /// - position/inventory/permissions helpers
-/// A container window (e.g. chest minecart) open for one player.
+/// What a container window belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowOwner {
+    /// Entity-held container (chest minecart): unique entity id.
+    Entity(i64),
+    /// Block-held container (crafting table, chest): block position.
+    Block((i32, i32, i32)),
+}
+
+/// A container window (chest minecart, crafting table) open for one player.
 #[derive(Debug, Clone)]
 pub struct OpenWindow {
     pub window_id: u8,
-    /// Unique id of the entity owning the container.
-    pub entity_unique_id: i64,
+    pub owner: WindowOwner,
+    /// `InventoryNetworkIds` window type used by `ContainerOpen`.
+    pub window_type: u8,
     /// Server-authoritative container slots, as last confirmed with the client.
     pub slots: Vec<Item>,
 }
+
+/// `InventoryNetworkIds::WORKBENCH`.
+pub const WORKBENCH_WINDOW_TYPE: u8 = 1;
+/// Nine crafting grid slots plus the result slot.
+pub const WORKBENCH_SLOTS: usize = 10;
+pub const WORKBENCH_RESULT_SLOT: usize = 9;
 
 pub struct Player {
     pub name: String,
@@ -151,6 +167,68 @@ impl Player {
             return false;
         };
         crafting::apply_recipe(self, recipe)
+    }
+
+    /// `CraftingEvent` from an open workbench window: the ingredients live in
+    /// the server-tracked crafting grid, not in the player inventory.
+    pub fn apply_crafting_from_window(
+        &mut self,
+        i: &protocol::packets::CraftingEventInput,
+    ) -> bool {
+        if !self.is_spawned() || self.dead {
+            return false;
+        }
+        let Some(window) = self.open_window.as_ref() else {
+            return false;
+        };
+        if window.window_id != i.window_id || window.window_type != WORKBENCH_WINDOW_TYPE {
+            return false;
+        }
+        let grid: Vec<Item> = window
+            .slots
+            .iter()
+            .take(WORKBENCH_RESULT_SLOT)
+            .filter(|item| !item.is_air())
+            .cloned()
+            .collect();
+        if grid.is_empty() {
+            return false;
+        }
+        // The client may echo the grid in `input`; when it does, it must match.
+        let claimed: Vec<Item> = i
+            .input
+            .iter()
+            .filter(|item| !item.is_air())
+            .cloned()
+            .collect();
+        if !claimed.is_empty() && !Self::same_item_multiset(&claimed, &grid) {
+            return false;
+        }
+        let Some(recipe) = crafting::match_recipe(&grid, &i.output, 0) else {
+            return false;
+        };
+        let (out_id, out_damage, out_count) = recipe.result;
+        if !self.add_item(Item::new(out_id, out_damage, out_count)) {
+            return false;
+        }
+        if let Some(window) = self.open_window.as_mut() {
+            for slot in window.slots.iter_mut().take(WORKBENCH_RESULT_SLOT) {
+                *slot = Item::AIR;
+            }
+            window.slots[WORKBENCH_RESULT_SLOT] = Item::AIR;
+        }
+        true
+    }
+
+    /// Whether two item lists hold the same `(id, damage, count)` multiset.
+    fn same_item_multiset(a: &[Item], b: &[Item]) -> bool {
+        let key = |list: &[Item]| {
+            let mut v: Vec<(i32, i16, u8)> =
+                list.iter().map(|i| (i.id, i.damage, i.count)).collect();
+            v.sort_unstable();
+            v
+        };
+        key(a) == key(b)
     }
 
     pub fn new(
@@ -544,7 +622,12 @@ mod tests {
     #[test]
     fn container_window_take_is_atomic_with_inventory() {
         let mut p = player();
-        assert!(p.open_container_window(1, 42, vec![Item::new(263, 0, 2)]));
+        assert!(p.open_container_window(
+            1,
+            WindowOwner::Entity(42),
+            10,
+            vec![Item::new(263, 0, 2)]
+        ));
         // Taking from the chest alone is unbalanced: the matching inventory
         // gain must arrive in the same transaction group.
         assert_eq!(
@@ -567,7 +650,12 @@ mod tests {
     #[test]
     fn container_window_rejects_free_items() {
         let mut p = player();
-        assert!(p.open_container_window(1, 42, vec![Item::new(263, 0, 2)]));
+        assert!(p.open_container_window(
+            1,
+            WindowOwner::Entity(42),
+            10,
+            vec![Item::new(263, 0, 2)]
+        ));
         // Clearing the chest without receiving the stack in the inventory must
         // not execute: the group stays pending and nothing is committed.
         assert_eq!(
@@ -585,7 +673,12 @@ mod tests {
     #[test]
     fn closing_container_window_drops_pending_group() {
         let mut p = player();
-        assert!(p.open_container_window(1, 42, vec![Item::new(263, 0, 2)]));
+        assert!(p.open_container_window(
+            1,
+            WindowOwner::Entity(42),
+            10,
+            vec![Item::new(263, 0, 2)]
+        ));
         assert_eq!(
             p.apply_container_window_slot(1, 0, Item::AIR),
             InventoryTransactionResult::Pending
@@ -594,6 +687,63 @@ mod tests {
         assert_eq!(slots[0], Item::new(263, 0, 2));
         assert!(p.current_transaction.is_empty());
         assert!(p.open_window.is_none());
+    }
+
+    #[test]
+    fn workbench_crafts_from_the_open_grid() {
+        let mut p = player();
+        p.spawned = true;
+        p.inventory[0] = Item::new(5, 0, 2); // two oak planks
+        assert!(p.open_container_window(
+            1,
+            WindowOwner::Block((10, 64, 10)),
+            WORKBENCH_WINDOW_TYPE,
+            vec![Item::AIR; WORKBENCH_SLOTS],
+        ));
+        // Move the planks into the grid: container gain + inventory loss.
+        assert_eq!(
+            p.apply_container_window_slot(1, 0, Item::new(5, 0, 2)),
+            InventoryTransactionResult::Pending
+        );
+        assert_eq!(
+            p.apply_container_set_slot_transaction(0, Item::AIR),
+            InventoryTransactionResult::Applied
+        );
+        assert_eq!(
+            p.open_window.as_ref().unwrap().slots[0],
+            Item::new(5, 0, 2)
+        );
+
+        // Taking the result consumes the grid, not the inventory.
+        let ev = protocol::packets::CraftingEventInput {
+            window_id: 1,
+            recipe_type: 0,
+            recipe_id: 0,
+            uuid: [0; 16],
+            input: vec![],
+            output: vec![Item::new(280, 0, 4)], // sticks
+        };
+        assert!(p.apply_crafting_from_window(&ev));
+        assert_eq!(p.count_items(280, 0), 4);
+        assert!(p
+            .open_window
+            .as_ref()
+            .unwrap()
+            .slots
+            .iter()
+            .all(|slot| slot.is_air()));
+        // A window that is not open cannot craft.
+        assert!(!p.apply_crafting_from_window(&ev));
+    }
+
+    #[test]
+    fn workbench_preview_matches_the_grid() {
+        let planks = vec![Item::new(5, 0, 1), Item::new(5, 0, 1)];
+        assert_eq!(
+            crafting::workbench_result(&planks),
+            Item::new(280, 0, 4)
+        );
+        assert_eq!(crafting::workbench_result(&[]), Item::AIR);
     }
 
     #[test]

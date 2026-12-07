@@ -24,6 +24,8 @@ const ACTION_START_GLIDE: i32 = 15;
 const ACTION_STOP_GLIDE: i32 = 16;
 const ACTION_BUILD_DENIED: i32 = 17;
 const ACTION_CONTINUE_BREAK: i32 = 18;
+/// Window id for the server-opened container (one window per player at a time).
+const WORKBENCH_WINDOW_ID: u8 = 1;
 const EVENT_BLOCK_START_BREAK: i32 = 3600;
 const EVENT_BLOCK_STOP_BREAK: i32 = 3601;
 const BREAK_PROGRESS_SCALE: u32 = u16::MAX as u32;
@@ -395,6 +397,43 @@ impl Server {
         Ok(())
     }
 
+    /// Open the 3x3 crafting window for a crafting table.
+    pub(crate) fn open_workbench_window(&mut self, addr: SocketAddr, pos: (i32, i32, i32)) {
+        use crate::server::player::{WindowOwner, WORKBENCH_SLOTS, WORKBENCH_WINDOW_TYPE};
+        let slots = vec![Item::AIR; WORKBENCH_SLOTS];
+        let player_entity_id = {
+            let Some(p) = self.players.get_mut(&addr) else {
+                return;
+            };
+            if !p.is_spawned() || p.dead || p.is_spectator() {
+                return;
+            }
+            if !p.open_container_window(
+                WORKBENCH_WINDOW_ID,
+                WindowOwner::Block(pos),
+                WORKBENCH_WINDOW_TYPE,
+                slots.clone(),
+            ) {
+                return;
+            }
+            p.entity_id
+        };
+        self.send_mcpe(
+            addr,
+            &[
+                packets::container_open(
+                    WORKBENCH_WINDOW_ID,
+                    WORKBENCH_WINDOW_TYPE,
+                    pos.0,
+                    pos.1,
+                    pos.2,
+                    -1,
+                ),
+                packets::container_set_content(WORKBENCH_WINDOW_ID, player_entity_id, &slots, &[]),
+            ],
+        );
+    }
+
     pub(super) fn handle_use_item(&mut self, addr: SocketAddr, body: &[u8]) -> Result<(), String> {
         let i = packets::parse_use_item(body).map_err(|e| e.to_string())?;
         let (held_hotbar, held_inv_slot, held, runtime_id, creative, px, py, pz, in_reach) = {
@@ -481,6 +520,12 @@ impl Server {
         if i.block_id != 0 && clicked.0 != i.block_id as u8 {
             // Client targeted a block that has already changed; ignore the
             // stale placement instead of building at the old face.
+            return Ok(());
+        }
+
+        // Using a crafting table opens its 3x3 window instead of placing.
+        if crate::blocks::block_name(clicked.0, clicked.1) == "crafting_table" {
+            self.open_workbench_window(addr, (bx, by, bz));
             return Ok(());
         }
 

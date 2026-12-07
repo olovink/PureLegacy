@@ -643,7 +643,7 @@ impl Server {
             .filter_map(|(addr, p)| {
                 p.open_window
                     .as_ref()
-                    .filter(|w| w.entity_unique_id == id)
+                    .filter(|w| w.owner == crate::server::player::WindowOwner::Entity(id))
                     .map(|w| (*addr, w.window_id))
             })
             .collect();
@@ -681,25 +681,34 @@ impl Server {
             return;
         };
         let slots = entity.loot.clone().unwrap_or_default();
-        let (x, y, z) = (
-            entity.x.floor() as i32,
-            entity.y.floor() as i32,
-            entity.z.floor() as i32,
-        );
-        let Some(p) = self.players.get_mut(&addr) else {
-            return;
+        let player_entity_id = {
+            let Some(p) = self.players.get_mut(&addr) else {
+                return;
+            };
+            if !p.is_spawned() || p.dead {
+                return;
+            }
+            if !p.open_container_window(
+                MINECART_WINDOW_ID,
+                crate::server::player::WindowOwner::Entity(unique_id),
+                MINECART_WINDOW_TYPE,
+                slots.clone(),
+            ) {
+                return;
+            }
+            p.entity_id
         };
-        if !p.is_spawned() || p.dead {
-            return;
-        }
-        if !p.open_container_window(MINECART_WINDOW_ID, unique_id, slots.clone()) {
-            return;
-        }
         self.send_mcpe(
             addr,
             &[
-                packets::container_open(MINECART_WINDOW_ID, MINECART_WINDOW_TYPE, x, y, z, unique_id),
-                packets::container_set_content(MINECART_WINDOW_ID, unique_id, &slots, &[]),
+                // Entity-held containers send a zero position + the entity id.
+                packets::container_open(MINECART_WINDOW_ID, MINECART_WINDOW_TYPE, 0, 0, 0, unique_id),
+                packets::container_set_content(
+                    MINECART_WINDOW_ID,
+                    player_entity_id,
+                    &slots,
+                    &[],
+                ),
             ],
         );
     }
@@ -712,9 +721,9 @@ impl Server {
         let Some(window_id) = p.open_window.as_ref().map(|w| w.window_id) else {
             return;
         };
-        let entity_id = p.open_window.as_ref().map(|w| w.entity_unique_id);
+        let owner = p.open_window.as_ref().map(|w| w.owner);
         if let Some(slots) = p.close_container_window(window_id) {
-            if let Some(entity_id) = entity_id {
+            if let Some(crate::server::player::WindowOwner::Entity(entity_id)) = owner {
                 self.entities.set_minecart_loot(entity_id, slots);
             }
         }

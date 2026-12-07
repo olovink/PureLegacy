@@ -353,7 +353,8 @@ impl Player {
     pub fn open_container_window(
         &mut self,
         window_id: u8,
-        entity_unique_id: i64,
+        owner: super::WindowOwner,
+        window_type: u8,
         slots: Vec<Item>,
     ) -> bool {
         if self.open_window.is_some() {
@@ -361,7 +362,8 @@ impl Player {
         }
         self.open_window = Some(super::OpenWindow {
             window_id,
-            entity_unique_id,
+            owner,
+            window_type,
             slots,
         });
         true

@@ -282,15 +282,34 @@ impl Server {
         body: &[u8],
     ) -> Result<(), String> {
         let i = packets::parse_crafting_event(body).map_err(|e| e.to_string())?;
+        let mut window_sync: Option<Vec<u8>> = None;
         let (sync, crafted) = {
             let Some(player) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
-            if !player.is_spawned() || player.dead || i.window_id != 0 {
+            if !player.is_spawned() || player.dead {
                 return Ok(());
             }
-            // authoritative recipe table + atomic apply in `Player::apply_crafting`.
-            let crafted = player.apply_crafting(&i);
+            let crafted = if i.window_id == 0 {
+                // Inventory 2x2 grid: ingredients come from the inventory.
+                player.apply_crafting(&i)
+            } else {
+                // Workbench: ingredients live in the open crafting grid.
+                let crafted = player.apply_crafting_from_window(&i);
+                if let Some(window) = player
+                    .open_window
+                    .as_ref()
+                    .filter(|w| w.window_id == i.window_id)
+                {
+                    window_sync = Some(packets::container_set_content(
+                        window.window_id,
+                        player.entity_id,
+                        &window.slots,
+                        &[],
+                    ));
+                }
+                crafted
+            };
             (
                 packets::container_set_content(
                     0,
@@ -312,6 +331,9 @@ impl Server {
             "crafting event"
         );
         self.send_mcpe_one(addr, sync);
+        if let Some(sync) = window_sync {
+            self.send_mcpe_one(addr, sync);
+        }
         Ok(())
     }
 

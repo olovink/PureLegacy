@@ -65,6 +65,7 @@ pub mod console;
 pub mod container;
 
 pub mod entity;
+pub mod furnace;
 pub mod i18n;
 pub mod loot;
 pub(crate) mod net_compress;
@@ -121,6 +122,10 @@ pub struct Server {
     // PERF: reusable scratch buffer for `stream_chunks` to avoid allocating the
     // player-address list every tick. Not part of any public API.
     pub(crate) scratch_addrs: Vec<SocketAddr>,
+    /// Volatile furnace burn/cook state, keyed by block position.
+    pub(crate) furnaces: HashMap<(i32, i32, i32), furnace::FurnaceState>,
+    /// Furnaces that still need ticking this session.
+    pub(crate) active_furnaces: std::collections::HashSet<(i32, i32, i32)>,
     pub(crate) spawn_prewarmed: bool,
     pub(crate) spawn_prewarm_pending: std::collections::VecDeque<(i32, i32)>,
     pub(crate) plugins: plugin::PluginManager,
@@ -176,6 +181,8 @@ impl Server {
             started_at: Instant::now(),
             outbox_dropped: 0,
             scratch_addrs: Vec::new(),
+            furnaces: HashMap::new(),
+            active_furnaces: std::collections::HashSet::new(),
             spawn_prewarmed: false,
             spawn_prewarm_pending: std::collections::VecDeque::new(),
             plugins,
@@ -282,6 +289,7 @@ impl Server {
         self.stream_chunks();
         self.tick_entities();
         self.tick_player_damage();
+        self.tick_furnaces();
         // Keep the bounded write-behind queue moving without ever blocking the
         // tick on disk I/O. Newly populated/streamed chunks are snapshotted
         // from the already-built chunk cache.
@@ -774,6 +782,8 @@ impl Server {
     }
 
     pub(crate) fn on_disconnect(&mut self, addr: SocketAddr, reason: &str) {
+        // Persist/return anything held in an open container window first.
+        self.close_player_window(addr);
         let Some(player) = self.players.remove(&addr) else {
             return;
         };

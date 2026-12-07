@@ -48,7 +48,10 @@ pub(in crate::server::command) fn cmd_title(
 
     let targets = resolve_targets(server, origin, args[0]);
     if targets.is_empty() {
-        { let message = server.tf("ui.player_not_found", &[&args[0]]); origin.reply(server, message) };
+        {
+            let message = server.tf("ui.player_not_found", &[&args[0]]);
+            origin.reply(server, message)
+        };
         return false;
     }
 
@@ -76,9 +79,15 @@ pub(in crate::server::command) fn cmd_title(
         server.send_mcpe_one(addr, pkt);
     }
     if names.is_empty() {
-        { let message = server.tf("ui.player_not_found", &[&args[0]]); origin.reply(server, message) };
+        {
+            let message = server.tf("ui.player_not_found", &[&args[0]]);
+            origin.reply(server, message)
+        };
     } else {
-        { let message = server.tf("ui.updated_title_for", &[&names.join("§7, §f")]); origin.reply(server, message) };
+        {
+            let message = server.tf("ui.updated_title_for", &[&names.join("§7, §f")]);
+            origin.reply(server, message)
+        };
     }
     false
 }
@@ -102,12 +111,18 @@ pub(in crate::server::command) fn cmd_playsound(
                 match origin.player_addr() {
                     Some(addr) => (vec![addr], 1),
                     None => {
-                        { let message = server.tf("ui.player_not_found", &[&candidate]); origin.reply(server, message) };
+                        {
+                            let message = server.tf("ui.player_not_found", &[&candidate]);
+                            origin.reply(server, message)
+                        };
                         return false;
                     }
                 }
             } else {
-                { let message = server.tf("ui.player_not_found", &[&candidate]); origin.reply(server, message) };
+                {
+                    let message = server.tf("ui.player_not_found", &[&candidate]);
+                    origin.reply(server, message)
+                };
                 return false;
             }
         }
@@ -156,7 +171,10 @@ pub(in crate::server::command) fn cmd_playsound(
     if names.is_empty() {
         origin.reply_t(server, "ui.no_spawned_players_matched");
     } else {
-        { let message = server.tf("ui.played_for", &[&sound, &names.join("§7, §f")]); origin.reply(server, message) };
+        {
+            let message = server.tf("ui.played_for", &[&sound, &names.join("§7, §f")]);
+            origin.reply(server, message)
+        };
     }
     false
 }
@@ -175,7 +193,10 @@ pub(in crate::server::command) fn cmd_stopsound(
             } else if let Some(addr) = origin.player_addr() {
                 (vec![addr], 0)
             } else {
-                { let message = server.tf("ui.player_not_found", &[&candidate]); origin.reply(server, message) };
+                {
+                    let message = server.tf("ui.player_not_found", &[&candidate]);
+                    origin.reply(server, message)
+                };
                 return false;
             }
         }
@@ -211,7 +232,10 @@ pub(in crate::server::command) fn cmd_stopsound(
         let what = sound
             .map(|s| format!("sound §f{s}§a"))
             .unwrap_or_else(|| "all sounds".to_string());
-        { let message = server.tf("ui.stopped_for", &[&what, &names.join("§7, §f")]); origin.reply(server, message) };
+        {
+            let message = server.tf("ui.stopped_for", &[&what, &names.join("§7, §f")]);
+            origin.reply(server, message)
+        };
     }
     false
 }
@@ -221,8 +245,7 @@ pub(in crate::server::command) fn cmd_transfer(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let usage =
-        "§cUsage: §f/transfer <player> <address> [port] §7or §f/transfer <address> [port]";
+    let usage = "§cUsage: §f/transfer <player> <address> [port] §7or §f/transfer <address> [port]";
     let Some(first) = args.first().copied() else {
         origin.reply(server, usage);
         return false;
@@ -238,7 +261,10 @@ pub(in crate::server::command) fn cmd_transfer(
         } else if let Some(addr) = origin.player_addr() {
             (vec![addr], 0)
         } else {
-            { let message = server.tf("ui.player_not_found", &[&first]); origin.reply(server, message) };
+            {
+                let message = server.tf("ui.player_not_found", &[&first]);
+                origin.reply(server, message)
+            };
             return false;
         }
     };
@@ -249,15 +275,13 @@ pub(in crate::server::command) fn cmd_transfer(
     }
     let port = match args.get(address_index + 1).copied() {
         None => 19132,
-        Some(raw) => {
-            match raw.parse::<u16>() {
-                Ok(port) if port > 0 => port,
-                _ => {
-                    origin.reply_t(server, "ui.invalid_transfer_port_1_65535");
-                    return false;
-                }
+        Some(raw) => match raw.parse::<u16>() {
+            Ok(port) if port > 0 => port,
+            _ => {
+                origin.reply_t(server, "ui.invalid_transfer_port_1_65535");
+                return false;
             }
-        }
+        },
     };
 
     let pkt: std::sync::Arc<[u8]> = packets::transfer(address, port).into();
@@ -273,7 +297,13 @@ pub(in crate::server::command) fn cmd_transfer(
         origin.reply_t(server, "ui.no_players_matched");
         return false;
     }
-    { let message = server.tf("ui.transferring_to", &[&names.join("§7, §f"), &address, &port]); origin.reply(server, message) };
+    {
+        let message = server.tf(
+            "ui.transferring_to",
+            &[&names.join("§7, §f"), &address, &port],
+        );
+        origin.reply(server, message)
+    };
     server.flush_outboxes();
     for addr in targets {
         if server.players.contains_key(&addr) {
@@ -304,7 +334,10 @@ pub(in crate::server::command) fn cmd_credits(
     };
     let targets = resolve_targets(server, origin, target);
     if targets.is_empty() {
-        { let message = server.tf("ui.player_not_found", &[&target]); origin.reply(server, message) };
+        {
+            let message = server.tf("ui.player_not_found", &[&target]);
+            origin.reply(server, message)
+        };
         return false;
     }
     let mut names = Vec::new();
@@ -325,7 +358,16 @@ pub(in crate::server::command) fn cmd_credits(
     if names.is_empty() {
         origin.reply_t(server, "ui.no_spawned_players_matched");
     } else {
-        { let message = server.tf("ui.credits_for", &[&if status == 0 { "Started" } else { "Ended" }, &names.join("§7, §f")]); origin.reply(server, message) };
+        {
+            let message = server.tf(
+                "ui.credits_for",
+                &[
+                    &if status == 0 { "Started" } else { "Ended" },
+                    &names.join("§7, §f"),
+                ],
+            );
+            origin.reply(server, message)
+        };
     }
     false
 }
@@ -342,7 +384,10 @@ pub(in crate::server::command) fn cmd_camera(
     }
     let viewers = resolve_targets(server, origin, args[0]);
     if viewers.is_empty() {
-        { let message = server.tf("ui.player_not_found", &[&args[0]]); origin.reply(server, message) };
+        {
+            let message = server.tf("ui.player_not_found", &[&args[0]]);
+            origin.reply(server, message)
+        };
         return false;
     }
     let target_runtime = if args[1].eq_ignore_ascii_case("self") {
@@ -356,7 +401,10 @@ pub(in crate::server::command) fn cmd_camera(
             .and_then(|a| server.players.get(a).map(|p| p.runtime_id))
     };
     let Some(target_runtime) = target_runtime else {
-        { let message = server.tf("ui.camera_target_not_found", &[&args[1]]); origin.reply(server, message) };
+        {
+            let message = server.tf("ui.camera_target_not_found", &[&args[1]]);
+            origin.reply(server, message)
+        };
         return false;
     };
 
@@ -379,7 +427,10 @@ pub(in crate::server::command) fn cmd_camera(
     if names.is_empty() {
         origin.reply_t(server, "ui.no_spawned_players_matched");
     } else {
-        { let message = server.tf("ui.camera_updated_for", &[&names.join("§7, §f")]); origin.reply(server, message) };
+        {
+            let message = server.tf("ui.camera_updated_for", &[&names.join("§7, §f")]);
+            origin.reply(server, message)
+        };
     }
     false
 }

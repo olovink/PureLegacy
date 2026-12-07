@@ -119,11 +119,8 @@ pub type ModMap = HashMap<(i32, i32, i32), (u8, u8), BuildHasherDefault<FxHasher
 type ModChunk = ModMap;
 type ModIndex = HashMap<(i32, i32), Arc<ModChunk>>;
 /// Container block entities: position -> slots.
-pub type BlockEntityMap = HashMap<
-    (i32, i32, i32),
-    Vec<protocol::types::Item>,
-    BuildHasherDefault<FxHasher>,
->;
+pub type BlockEntityMap =
+    HashMap<(i32, i32, i32), Vec<protocol::types::Item>, BuildHasherDefault<FxHasher>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct ModSnapshot {
@@ -179,11 +176,8 @@ pub struct World {
     block_entities: BlockEntityMap,
     /// Compact index of every chunk persisted on disk (lazy mode). Payloads
     /// are read through the storage worker on demand.
-    stored_index: HashMap<
-        (i32, i32),
-        crate::world_storage::StoredChunkMeta,
-        BuildHasherDefault<FxHasher>,
-    >,
+    stored_index:
+        HashMap<(i32, i32), crate::world_storage::StoredChunkMeta, BuildHasherDefault<FxHasher>>,
     /// Recently used stored chunks (LRU). In preload mode this holds the whole
     /// world and is never evicted.
     stored_cache: Mutex<StoredChunkCache>,
@@ -302,8 +296,13 @@ impl World {
         cached_chunks: usize,
     ) -> Self {
         let dir = dir.as_ref();
-        match crate::world_storage::open_world_named(dir, seed_fallback, world_name, gamemode, preload)
-        {
+        match crate::world_storage::open_world_named(
+            dir,
+            seed_fallback,
+            world_name,
+            gamemode,
+            preload,
+        ) {
             Ok(opened) => {
                 let generator: Arc<dyn ChunkGenerator> = Arc::new(WorldGenerator::new(opened.seed));
                 let (generation_workers, population_workers, chunk_data_workers) =
@@ -316,14 +315,18 @@ impl World {
                     ),
                     generator,
                     modifications: ModIndex::new(),
-            block_entities: BlockEntityMap::default(),
+                    block_entities: BlockEntityMap::default(),
                     stored_index: HashMap::with_hasher(BuildHasherDefault::default()),
                     stored_cache: Mutex::new(StoredChunkCache {
                         map: HashMap::new(),
                         clock: 0,
                     }),
                     pending_stored: Mutex::new(HashMap::new()),
-                    stored_cache_limit: if preload { usize::MAX } else { cached_chunks.max(16) },
+                    stored_cache_limit: if preload {
+                        usize::MAX
+                    } else {
+                        cached_chunks.max(16)
+                    },
                     preload_world: preload,
                     chunk_cache: HashMap::new(),
                     generated_cache: Mutex::new(HashMap::new()),

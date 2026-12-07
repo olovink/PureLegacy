@@ -163,7 +163,7 @@ impl Server {
             player.apply_entity_fall(i.entity_runtime_id, i.fall_distance, &self.world)
         };
         if let Some(damage) = damage {
-            self.damage_player(addr, damage);
+            self.damage_player(addr, damage, crate::server::player::DamageCause::Fall);
         }
         Ok(())
     }
@@ -181,7 +181,10 @@ impl Server {
             };
             // Server-authoritative application lives in `Player`.
             if player.apply_player_input(i) {
-                Some(packets::set_entity_data(player.runtime_id, &player.metadata()))
+                Some(packets::set_entity_data(
+                    player.runtime_id,
+                    &player.metadata(),
+                ))
             } else {
                 None
             }
@@ -337,7 +340,6 @@ impl Server {
         Ok(())
     }
 
-
     /// `PurchaseReceipt`: store purchases are not implemented. Validate and log
     /// instead of silently discarding the decoded receipts.
     pub(super) fn handle_purchase_receipt(
@@ -386,8 +388,10 @@ impl Server {
                 return Ok(());
             }
             let valid_action = matches!(i.action_id, 0 | 2);
-            let valid_item =
-                i.item.is_air() || (i.item.id > 0 && i.item.damage >= 0 && i.item.count <= 64);
+            let valid_item = i.item.is_air()
+                || (i.item.id > 0
+                    && i.item.damage >= 0
+                    && i.item.count <= crate::server::player::stack::max_stack(&i.item));
             let valid_enchantment =
                 (0..=255).contains(&i.enchantment_id) && (0..=255).contains(&i.enchantment_level);
             debug!(

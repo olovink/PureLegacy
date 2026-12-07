@@ -138,6 +138,9 @@ impl Server {
                 ),
             ],
         );
+        if kind == ContainerKind::Furnace {
+            self.activate_furnace(pos);
+        }
     }
 }
 

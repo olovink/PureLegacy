@@ -100,10 +100,15 @@
   (shutdown дренирует результаты перед `join`) и неограниченный completion
   backlog chunk-data worker (bounded очередь, ёмкость 256). Есть регрессионный
   тест с заранее заполненным каналом.
-- **Открыто**: подмена identity через неподписанный JWT (P1), наблюдаемость
-  ошибок player save/flush (P2), политика malformed compressed batch (P2).
-- **Проверки на эту дату**: `cargo test --workspace` — 206 passed, 3 ignored,
-  0 failed (protocol 53, server 145 + 1 integration, raknet 7).
+- **Исправлено (2026-12-07)**: подмена identity через неподписанный JWT (P1).
+  `protocol::login::verify` проверяет ES384-цепочку, client data и якорение на
+  корневом ключе Mojang; `auth-mode=require-xbox` требует такую цепочку,
+  offline-режим остаётся совместимым с 1.1.5.
+- **Открыто**: наблюдаемость ошибок player save/flush (P2), политика
+  malformed compressed batch (P2).
+- **Проверки на эту дату**: `cargo test --workspace` — 234 passed, 3 ignored,
+  0 failed (protocol 62, server 164 + 3 ignored + 1 integration, raknet 7);
+  `cargo fmt --check` и `cargo clippy --workspace --all-targets` без ошибок.
 - Checkout теперь является git-репозиторием, поэтому замечание об отсутствии
   `.git` выше больше не актуально.
 - Полный каталог пакетов 113: [`protocol-113.md`](protocol-113.md).

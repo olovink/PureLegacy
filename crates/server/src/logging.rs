@@ -1,4 +1,4 @@
-﻿//! Server logging: filtered `tracing` events, interactive console output,
+//! Server logging: filtered `tracing` events, interactive console output,
 //! non-blocking file writes and compressed startup rotation.
 
 use std::io::{self, IsTerminal, Write};
@@ -238,7 +238,11 @@ impl Output {
 
         let mut formatted = String::with_capacity(message.len() + 40);
         if self.timestamp {
-            formatted.push_str(&chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
+            formatted.push_str(
+                &chrono::Local::now()
+                    .format("%Y-%m-%d %H:%M:%S%.3f")
+                    .to_string(),
+            );
             formatted.push(' ');
         }
         if self.color {
@@ -571,7 +575,10 @@ mod ansi_tests {
 
     #[test]
     fn preserves_plain_unicode() {
-        assert_eq!(strip_ansi("СЏРґСЂРѕ РіРѕС‚РѕРІРѕ\n"), "СЏРґСЂРѕ РіРѕС‚РѕРІРѕ\n");
+        assert_eq!(
+            strip_ansi("СЏРґСЂРѕ РіРѕС‚РѕРІРѕ\n"),
+            "СЏРґСЂРѕ РіРѕС‚РѕРІРѕ\n"
+        );
     }
 }
 
@@ -591,6 +598,3 @@ pub fn enable_ansi() {
         }
     }
 }
-
-
-

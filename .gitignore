@@ -7,11 +7,22 @@ debug/
 *.log
 *.log.gz
 /.idea/
-/.aiforopenide/
+/.aiforopenide/*
+!/.aiforopenide/config.json
 server.properties
 /pure.yml
 /examples/
 /book/
+
+# Built plugin binaries (shared through GitHub Releases, not git)
+/plugins/*.dll
+/plugins/*.so
+/plugins/*.dylib
+
+# cargo-fuzz build output and crash artifacts (the corpus is committed)
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/coverage/
 
 # Rust
 **/*.rs.bk
@@ -19,5 +30,5 @@ server.properties
 **/mutants.out*/
 rustc-ice-*.txt
 
-# AI for OpenIDE — local agent state (chat transcripts, memory, snapshots; may contain secrets).
-!.aiforopenide/config.json
+# AI for OpenIDE - local agent state (chat transcripts, memory, snapshots; may contain secrets).
+# Only config.json is kept; see the /.aiforopenide/* rule above.

@@ -192,7 +192,11 @@ impl Server {
                     return Ok(());
                 }
                 let damage = melee_damage(&held);
-                let did_damage = self.damage_player(target_addr, damage);
+                let did_damage = self.damage_player(
+                    target_addr,
+                    damage,
+                    crate::server::player::DamageCause::Attack,
+                );
                 if did_damage {
                     // Lightweight knockback: horizontal push away from attacker + small lift.
                     let horiz = (dx * dx + dz * dz).sqrt();

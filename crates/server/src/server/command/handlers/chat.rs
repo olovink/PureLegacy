@@ -74,7 +74,10 @@ pub(in crate::server::command) fn cmd_msg(
         .map(|(addr, p)| (*addr, p.name.clone()));
 
     let Some((target_addr, target_display)) = target else {
-        { let message = server.tf("chat.player_not_found", &[&target_name]); origin.reply(server, message) };
+        {
+            let message = server.tf("chat.player_not_found", &[&target_name]);
+            origin.reply(server, message)
+        };
         return false;
     };
 

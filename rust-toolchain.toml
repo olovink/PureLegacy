@@ -1,0 +1,6 @@
+# Pinned toolchain: CI and local builds use the same compiler.
+# Bump deliberately and re-run the full test suite when changing this.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

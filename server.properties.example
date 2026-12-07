@@ -1,0 +1,39 @@
+# PureLegacy MCBE 1.1.5 (protocol 113) server properties
+# Copy to server.properties. The server creates a default file when it is missing.
+# Format: key=value. Lines starting with # or ! are comments.
+# Command-line flags override values from this file.
+
+server-name=PureLegacy
+motd=PureLegacy Server
+max-players=20
+gamemode=1
+server-port=19132
+query=true
+
+# Identity trust mode.
+#   offline        - accept the login chain as-is (default for 1.1.5 clients)
+#   require-xbox   - require a well-formed Xbox identity (UUID + numeric XUID)
+# NOTE: protocol 113 does not perform cryptographic Mojang chain verification.
+xbox-auth=false
+auth-mode=offline
+
+whitelist=false
+rcon=false
+rcon-port=19132
+rcon-password=
+
+log-level=info
+log-console=true
+log-file=true
+log-file-path=logs/latest.log
+log-target=true
+log-threads=false
+log-thread-ids=false
+log-color=true
+log-timestamp=true
+
+profile=false
+world-name=world
+world-seed=
+world-directory=
+plugins-directory=plugins

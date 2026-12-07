@@ -161,8 +161,14 @@ fn platform_cpu_times() -> CpuTimes {
         if let Some(after) = stat.rfind(')').map(|i| &stat[i + 1..]) {
             let fields: Vec<&str> = after.split_whitespace().collect();
             // after ')' the first field is state(3); utime=14, stime=15 overall.
-            let utime = fields.get(11).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-            let stime = fields.get(12).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            let utime = fields
+                .get(11)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            let stime = fields
+                .get(12)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
             let ticks = (utime + stime) as u128;
             out.process_ns = ticks * (1_000_000_000u128 / clock_ticks_per_sec());
         }
@@ -247,7 +253,11 @@ mod win {
             kernel: *mut FileTime,
             user: *mut FileTime,
         ) -> i32;
-        pub fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        pub fn GetSystemTimes(
+            idle: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
         pub fn GlobalMemoryStatusEx(status: *mut MemoryStatusEx) -> i32;
     }
 
@@ -271,12 +281,7 @@ fn platform_memory() -> SystemMetrics {
     unsafe {
         let mut counters = win::ProcessMemoryCounters::default();
         counters.cb = std::mem::size_of::<win::ProcessMemoryCounters>() as u32;
-        if win::GetProcessMemoryInfo(
-            win::GetCurrentProcess(),
-            &mut counters,
-            counters.cb,
-        ) != 0
-        {
+        if win::GetProcessMemoryInfo(win::GetCurrentProcess(), &mut counters, counters.cb) != 0 {
             m.memory_rss_bytes = Some(counters.working_set_size as u64);
             m.memory_peak_bytes = Some(counters.peak_working_set_size as u64);
             m.memory_virtual_bytes = Some(counters.pagefile_usage as u64);

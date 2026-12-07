@@ -56,7 +56,7 @@ pub(super) fn block_entities_roundtrip_through_the_database() {
     db.flush().unwrap();
     drop(db);
 
-    let mut opened = open_world(&dir, 1).expect("open world");
+    let opened = open_world(&dir, 1).expect("open world");
     let loaded = opened.load_rx.recv().expect("load data");
     assert_eq!(loaded.block_entities.get(&pos), Some(&encoded));
     assert!(!loaded.block_entities.contains_key(&(0, 0, 0)));
@@ -482,7 +482,8 @@ pub(super) fn load_db_skips_corrupt_records_without_panic() {
     drop(tx);
     assert!(!shutdown_requested);
 
-    let valid = scan.bedrock_chunks
+    let valid = scan
+        .bedrock_chunks
         .iter()
         .find(|c| c.cx == 1 && c.cz == 2)
         .expect("valid chunk still loads");

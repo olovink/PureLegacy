@@ -20,7 +20,11 @@ pub struct Recipe {
 
 impl Recipe {
     pub const fn new(ingredients: &'static [(i32, i16, u32)], result: (i32, i16, u8)) -> Self {
-        Self { ingredients, result, window_id: None }
+        Self {
+            ingredients,
+            result,
+            window_id: None,
+        }
     }
 }
 
@@ -38,7 +42,10 @@ fn normalized_input(input: &[Item]) -> Vec<(i32, i16, u32)> {
             continue;
         }
         let count = item.count.max(1) as u32;
-        if let Some(entry) = supplied.iter_mut().find(|(id, damage, _)| *id == item.id && *damage == item.damage) {
+        if let Some(entry) = supplied
+            .iter_mut()
+            .find(|(id, damage, _)| *id == item.id && *damage == item.damage)
+        {
             entry.2 += count;
         } else {
             supplied.push((item.id, item.damage, count));
@@ -50,12 +57,7 @@ fn normalized_input(input: &[Item]) -> Vec<(i32, i16, u32)> {
 
 /// Consume `count` items matching `id`/`damage`; `damage < 0` matches any
 /// variant. Returns false when `supplied` does not contain enough items.
-fn take_matching(
-    supplied: &mut [(i32, i16, u32)],
-    id: i32,
-    damage: i16,
-    count: u32,
-) -> bool {
+fn take_matching(supplied: &mut [(i32, i16, u32)], id: i32, damage: i16, count: u32) -> bool {
     let mut remaining = count;
     for entry in supplied.iter_mut() {
         if remaining == 0 {
@@ -73,10 +75,7 @@ fn take_matching(
 
 /// Whether `supplied` contains exactly the ingredient multiset. Exact
 /// `(id, damage)` ingredients are matched first, then wildcard `damage == -1`.
-pub fn ingredients_match(
-    ingredients: &[(i32, i16, u32)],
-    supplied: &[(i32, i16, u32)],
-) -> bool {
+pub fn ingredients_match(ingredients: &[(i32, i16, u32)], supplied: &[(i32, i16, u32)]) -> bool {
     let mut supplied = supplied.to_vec();
     for &(id, damage, count) in ingredients.iter().filter(|(_, damage, _)| *damage >= 0) {
         if !take_matching(&mut supplied, id, damage, count) {

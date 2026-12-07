@@ -1,4 +1,7 @@
-use protocol::{packets, types::{Item, PLAYER_EYE_HEIGHT}};
+use protocol::{
+    packets,
+    types::{Item, PLAYER_EYE_HEIGHT},
+};
 use std::net::SocketAddr;
 
 use crate::server::player::{MAX_HEALTH, VOID_DAMAGE_Y};
@@ -18,7 +21,12 @@ const DEATH_DROP_HORIZONTAL_VELOCITY_FACTOR: f32 = 0.4;
 const DEATH_DROP_VERTICAL_VELOCITY: f32 = 0.15;
 
 impl Server {
-    pub(crate) fn damage_player(&mut self, addr: SocketAddr, amount: i32) -> bool {
+    pub(crate) fn damage_player(
+        &mut self,
+        addr: SocketAddr,
+        amount: i32,
+        cause: crate::server::player::DamageCause,
+    ) -> bool {
         if amount <= 0 {
             return false;
         }
@@ -31,9 +39,14 @@ impl Server {
             return false;
         }
 
-        let (health, died, runtime_id, x, y, z, drops, content) = {
+        let (health, died, runtime_id, x, y, z, drops, content, armor_sync) = {
             let Some(p) = self.players.get_mut(&addr) else {
                 return false;
+            };
+            let amount = if cause.reduces_with_armor() {
+                crate::server::player::armor::reduce_damage(amount, p.armor_points())
+            } else {
+                amount
             };
             let health = (p.health - amount).max(0);
             p.health = health;
@@ -62,6 +75,36 @@ impl Server {
             } else {
                 None
             };
+            // Armor: on death every worn piece drops with the rest of the
+            // inventory; on a non-fatal hit it loses durability, survival only
+            // (reference `EntityDamageEvent::useArmors`).
+            let armor_sync = if died {
+                for slot in p.armor.iter_mut() {
+                    if !slot.is_air() {
+                        drops.push(slot.clone());
+                        *slot = Item::AIR;
+                    }
+                }
+                Some((
+                    packets::container_set_content(120, p.entity_id, &p.armor, &[]),
+                    packets::mob_armor_equipment(p.runtime_id, &p.armor),
+                    None,
+                ))
+            } else if cause.reduces_with_armor() && p.is_survival() {
+                if p.damage_armor(1).is_empty() {
+                    None
+                } else {
+                    Some((
+                        packets::container_set_content(120, p.entity_id, &p.armor, &[]),
+                        packets::mob_armor_equipment(p.runtime_id, &p.armor),
+                        Some(packets::hurt_armor(
+                            p.armor_min_durability().unwrap_or(0) as i32
+                        )),
+                    ))
+                }
+            } else {
+                None
+            };
             (
                 health,
                 died,
@@ -71,6 +114,7 @@ impl Server {
                 p.z,
                 drops,
                 content,
+                armor_sync,
             )
         };
 
@@ -89,6 +133,13 @@ impl Server {
         }
         if let Some(content) = content {
             self.send_mcpe_one(addr, content);
+        }
+        if let Some((armor_content, equip, hurt)) = armor_sync {
+            if let Some(hurt) = hurt {
+                self.send_mcpe_one(addr, hurt);
+            }
+            self.send_mcpe_one(addr, armor_content);
+            self.broadcast(&[equip], Some(addr));
         }
         if died {
             // Spread drops a little so they do not all merge into one pile.
@@ -138,7 +189,7 @@ impl Server {
             })
             .collect();
 
-        let mut hits: Vec<(SocketAddr, i32)> = Vec::new();
+        let mut hits: Vec<(SocketAddr, i32, crate::server::player::DamageCause)> = Vec::new();
         for (addr, void, lava) in checks {
             let Some(p) = self.players.get_mut(&addr) else {
                 continue;
@@ -147,7 +198,11 @@ impl Server {
                 p.void_damage_ticks += 1;
                 if p.void_damage_ticks >= ENVIRONMENTAL_DAMAGE_INTERVAL_TICKS {
                     p.void_damage_ticks = 0;
-                    hits.push((addr, ENVIRONMENTAL_DAMAGE_AMOUNT));
+                    hits.push((
+                        addr,
+                        ENVIRONMENTAL_DAMAGE_AMOUNT,
+                        crate::server::player::DamageCause::Void,
+                    ));
                 }
             } else {
                 p.void_damage_ticks = 0;
@@ -156,14 +211,18 @@ impl Server {
                 p.lava_damage_ticks += 1;
                 if p.lava_damage_ticks >= ENVIRONMENTAL_DAMAGE_INTERVAL_TICKS {
                     p.lava_damage_ticks = 0;
-                    hits.push((addr, ENVIRONMENTAL_DAMAGE_AMOUNT));
+                    hits.push((
+                        addr,
+                        ENVIRONMENTAL_DAMAGE_AMOUNT,
+                        crate::server::player::DamageCause::Lava,
+                    ));
                 }
             } else {
                 p.lava_damage_ticks = 0;
             }
         }
-        for (addr, amount) in hits {
-            self.damage_player(addr, amount);
+        for (addr, amount, cause) in hits {
+            self.damage_player(addr, amount, cause);
         }
     }
 

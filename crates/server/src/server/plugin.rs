@@ -1,4 +1,4 @@
-﻿// Plugin ABI surface is consumed dynamically by loaded plugins.
+// Plugin ABI surface is consumed dynamically by loaded plugins.
 #![allow(dead_code)]
 
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -22,7 +22,9 @@ unsafe extern "C" fn host_log(level: u32, msg: *const c_char) {
     if msg.is_null() {
         return;
     }
-    let text = unsafe { CStr::from_ptr(msg) }.to_string_lossy().into_owned();
+    let text = unsafe { CStr::from_ptr(msg) }
+        .to_string_lossy()
+        .into_owned();
     match level {
         x if x == PluginLogLevel::Error as u32 => error!(target: "purelegacy::plugin", "{text}"),
         x if x == PluginLogLevel::Warn as u32 => warn!(target: "purelegacy::plugin", "{text}"),
@@ -34,27 +36,37 @@ unsafe extern "C" fn host_log(level: u32, msg: *const c_char) {
 }
 
 unsafe extern "C" fn host_get_online_players(ctx: *mut c_void) -> u32 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else { return 0; };
+    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
+        return 0;
+    };
     state.online_players
 }
 
 unsafe extern "C" fn host_get_max_players(ctx: *mut c_void) -> u32 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else { return 0; };
+    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
+        return 0;
+    };
     state.max_players
 }
 
 unsafe extern "C" fn host_get_tps(ctx: *mut c_void) -> f64 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else { return 0.0; };
+    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
+        return 0.0;
+    };
     state.tps
 }
 
 unsafe extern "C" fn host_get_mspt(ctx: *mut c_void) -> f64 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else { return 0.0; };
+    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
+        return 0.0;
+    };
     state.mspt
 }
 
 unsafe extern "C" fn host_get_avg_ping_ms(ctx: *mut c_void) -> f64 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else { return 0.0; };
+    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
+        return 0.0;
+    };
     state.avg_ping_ms
 }
 
@@ -62,8 +74,12 @@ unsafe extern "C" fn host_broadcast_tip(ctx: *mut c_void, msg: *const c_char) {
     if msg.is_null() {
         return;
     }
-    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else { return; };
-    let text = unsafe { CStr::from_ptr(msg) }.to_string_lossy().into_owned();
+    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else {
+        return;
+    };
+    let text = unsafe { CStr::from_ptr(msg) }
+        .to_string_lossy()
+        .into_owned();
     state.tip_queue.push(text);
 }
 
@@ -71,8 +87,12 @@ unsafe extern "C" fn host_broadcast_popup(ctx: *mut c_void, msg: *const c_char) 
     if msg.is_null() {
         return;
     }
-    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else { return; };
-    let text = unsafe { CStr::from_ptr(msg) }.to_string_lossy().into_owned();
+    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else {
+        return;
+    };
+    let text = unsafe { CStr::from_ptr(msg) }
+        .to_string_lossy()
+        .into_owned();
     state.popup_queue.push(text);
 }
 
@@ -80,8 +100,12 @@ unsafe extern "C" fn host_broadcast_chat(ctx: *mut c_void, msg: *const c_char) {
     if msg.is_null() {
         return;
     }
-    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else { return; };
-    let text = unsafe { CStr::from_ptr(msg) }.to_string_lossy().into_owned();
+    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else {
+        return;
+    };
+    let text = unsafe { CStr::from_ptr(msg) }
+        .to_string_lossy()
+        .into_owned();
     state.chat_queue.push(text);
 }
 
@@ -431,8 +455,8 @@ impl PluginManager {
 
     fn load_plugin(&mut self, path: &Path) -> Result<String, String> {
         unsafe {
-            let lib = libloading::Library::new(path)
-                .map_err(|e| format!("library load error: {e}"))?;
+            let lib =
+                libloading::Library::new(path).map_err(|e| format!("library load error: {e}"))?;
 
             let entry: libloading::Symbol<unsafe extern "C" fn() -> *const PluginApi> = lib
                 .get(b"purelegacy_plugin\0")
@@ -564,7 +588,6 @@ unsafe fn cstr_optional(ptr: *const c_char) -> String {
 
 /// Helper for plugin authors: leak a C string for static plugin metadata.
 pub fn leak_c_string(s: impl Into<String>) -> *const c_char {
-    let c = CString::new(s.into().replace('\0', ""))
-        .unwrap_or_else(|_| CString::new("").unwrap());
+    let c = CString::new(s.into().replace('\0', "")).unwrap_or_else(|_| CString::new("").unwrap());
     c.into_raw() as *const c_char
 }

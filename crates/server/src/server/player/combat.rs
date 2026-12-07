@@ -2,6 +2,23 @@
 
 use super::{fall_damage, Player, MAX_HEALTH};
 
+/// Where a hit came from; decides whether armor protects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DamageCause {
+    Attack,
+    Fall,
+    Lava,
+    Void,
+    Command,
+}
+
+impl DamageCause {
+    /// Armor protects against entity attacks and lava, matching the reference
+    /// `EntityDamageEvent` armor modifier; fall, void and admin damage bypass it.
+    pub fn reduces_with_armor(self) -> bool {
+        matches!(self, Self::Attack | Self::Lava)
+    }
+}
 
 /// Fall damage adjusted for landing block (PocketMine `onEntityLand` /
 /// `fallDamagePerBlock` style) on protocol-113 blocks.
@@ -65,7 +82,12 @@ impl Player {
 
     /// `EntityFallPacket`: use server-tracked `fall_distance`, reset it, and
     /// return `Some(damage)` for survival/adventure. `runtime_id` must match.
-    pub fn apply_entity_fall(&mut self, runtime_id: u64, client_fall_distance: f32, world: &crate::world::World) -> Option<i32> {
+    pub fn apply_entity_fall(
+        &mut self,
+        runtime_id: u64,
+        client_fall_distance: f32,
+        world: &crate::world::World,
+    ) -> Option<i32> {
         if !client_fall_distance.is_finite() || client_fall_distance < 0.0 {
             return None;
         }

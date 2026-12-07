@@ -82,14 +82,7 @@ impl Server {
                 return;
             }
             p.on_ground = false;
-            (
-                p.runtime_id,
-                p.x,
-                p.eye_y() + 0.1,
-                p.z,
-                p.yaw,
-                p.pitch,
-            )
+            (p.runtime_id, p.x, p.eye_y() + 0.1, p.z, p.yaw, p.pitch)
         };
         self.world.prepare_area(x as i32, z as i32, 1);
         let pkt: std::sync::Arc<[u8]> = packets::move_player_with_head_yaw(
@@ -150,11 +143,18 @@ impl Server {
             } else {
                 None
             };
-            (outcome.old_chunk.0, outcome.old_chunk.1, pkt, outcome.fall_damage, metadata, mode)
+            (
+                outcome.old_chunk.0,
+                outcome.old_chunk.1,
+                pkt,
+                outcome.fall_damage,
+                metadata,
+                mode,
+            )
         };
 
         if fall_damage > 0 {
-            self.damage_player(addr, fall_damage);
+            self.damage_player(addr, fall_damage, crate::server::player::DamageCause::Fall);
         }
 
         if mode == crate::server::player::movement::TELEPORT_MOVE_MODE {

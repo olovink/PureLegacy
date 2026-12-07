@@ -268,7 +268,8 @@ impl EntityManager {
         if let Some(id) = self.find_merge_target(&remaining, x, y, z) {
             if let Some(entity) = self.entities.get_mut(&id) {
                 let current = entity.item.clone().unwrap_or(Item::AIR);
-                let space = crate::server::player::MAX_STACK.saturating_sub(current.count as usize);
+                let space = (crate::server::player::stack::max_stack(&current) as usize)
+                    .saturating_sub(current.count as usize);
                 if space > 0 {
                     let moved = space.min(remaining.count as usize);
                     entity.item = Some(Item::new(
@@ -340,7 +341,7 @@ impl EntityManager {
                         || entity.item.as_ref().map(|i| (i.id, i.damage))
                             != Some((item.id, item.damage))
                         || entity.item.as_ref().map(|i| i.count).unwrap_or(0)
-                            >= crate::server::player::MAX_STACK as u8
+                            >= crate::server::player::stack::max_stack(item)
                         || self.is_known(*id)
                     {
                         continue;
@@ -702,29 +703,47 @@ impl Server {
             addr,
             &[
                 // Entity-held containers send a zero position + the entity id.
-                packets::container_open(MINECART_WINDOW_ID, MINECART_WINDOW_TYPE, 0, 0, 0, unique_id),
-                packets::container_set_content(
+                packets::container_open(
                     MINECART_WINDOW_ID,
-                    player_entity_id,
-                    &slots,
-                    &[],
+                    MINECART_WINDOW_TYPE,
+                    0,
+                    0,
+                    0,
+                    unique_id,
                 ),
+                packets::container_set_content(MINECART_WINDOW_ID, player_entity_id, &slots, &[]),
             ],
         );
     }
 
-    /// Close the container window currently open for `addr`, if any.
+    /// Close the container window currently open for `addr`, if any, and put
+    /// its contents back where they belong: entity loot into the minecart,
+    /// container slots into the block entity, crafting grid into the inventory.
+    /// Called on disconnect so open-window contents are never lost.
     pub(crate) fn close_player_window(&mut self, addr: SocketAddr) {
+        use crate::server::player::{WindowOwner, WORKBENCH_WINDOW_TYPE};
+
         let Some(p) = self.players.get_mut(&addr) else {
             return;
         };
-        let Some(window_id) = p.open_window.as_ref().map(|w| w.window_id) else {
+        let Some((window_id, owner, window_type)) = p
+            .open_window
+            .as_ref()
+            .map(|w| (w.window_id, w.owner, w.window_type))
+        else {
             return;
         };
-        let owner = p.open_window.as_ref().map(|w| w.owner);
-        if let Some(slots) = p.close_container_window(window_id) {
-            if let Some(crate::server::player::WindowOwner::Entity(entity_id)) = owner {
-                self.entities.set_minecart_loot(entity_id, slots);
+        let Some(slots) = p.close_container_window(window_id) else {
+            return;
+        };
+        match owner {
+            WindowOwner::Entity(entity_id) => self.entities.set_minecart_loot(entity_id, slots),
+            WindowOwner::Block(pos) => {
+                if window_type == WORKBENCH_WINDOW_TYPE {
+                    self.return_window_items(addr, pos, slots);
+                } else {
+                    self.world.set_block_entity(pos, slots);
+                }
             }
         }
         self.send_mcpe_one(addr, packets::container_close(window_id));

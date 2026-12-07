@@ -55,9 +55,6 @@ impl Player {
         let no_clip_violation = i.no_clip() && !self.is_spectator();
         // autoJump is a client-side preference; remember it, do not resend.
         self.auto_jump = i.auto_jump();
-        permission_mismatch
-            || flying_changed
-            || no_clip_violation
-            || (i.is_flying() && !may_fly)
+        permission_mismatch || flying_changed || no_clip_violation || (i.is_flying() && !may_fly)
     }
 }

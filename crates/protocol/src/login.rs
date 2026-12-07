@@ -12,12 +12,17 @@
 //!           bytes   client data JWT
 //! ```
 //!
-//! Each JWT payload is base64url encoded JSON. The server does NOT verify the
-//! Mojang signature / trusted chain (1.1.5 PocketMine-MP does not either); it
-//! only extracts the player name, identity and skin so the client can be
-//! spawned. `xbox_identity_is_well_formed` can enforce strict *shape* of
-//! identity/XUID fields when the caller chooses an online-style trust mode,
-//! but that is not cryptographic verification of a Mojang-issued chain.
+//! Each JWT payload is base64url encoded JSON. [`parse`] only decodes the
+//! chain and extracts the player name, identity and skin: 1.1.5 PocketMine-MP
+//! did not verify signatures either. [`verify`] adds cryptographic
+//! verification of every chain link (ES384) and of the client data token
+//! against the last link's identity key; a chain is reported as
+//! *authenticated* only when it certifies Mojang's root key. Callers choose
+//! whether to require that (`auth-mode=require-xbox`) or to stay offline.
+
+pub mod auth;
+
+pub use auth::verify;
 
 use serde_json::Value;
 
@@ -39,7 +44,18 @@ pub struct LoginData {
     pub skin: Vec<u8>,
 }
 
-pub fn parse(payload: &[u8]) -> Result<LoginData> {
+/// Undecoded login packet: protocol/edition plus the raw JWT chain links and
+/// the client data token. Kept separate from [`LoginData`] so the
+/// authentication layer can verify signatures over the original bytes.
+#[derive(Debug, Clone, Default)]
+pub struct RawLogin {
+    pub protocol: u32,
+    pub edition: u8,
+    pub chain: Vec<String>,
+    pub client_data: String,
+}
+
+pub fn parse_raw(payload: &[u8]) -> Result<RawLogin> {
     let mut reader = Reader::new(payload);
     let protocol = reader.be_u32()?;
     let edition = reader.u8()?;
@@ -51,72 +67,51 @@ pub fn parse(payload: &[u8]) -> Result<LoginData> {
     let client_jwt_len = body_reader.le_u32()? as usize;
     let client_jwt = body_reader.take(client_jwt_len)?;
 
-    let mut out = LoginData {
-        protocol,
-        edition,
-        ..Default::default()
-    };
-
     let chain: Value = serde_json::from_slice(chain_json)
         .map_err(|e| ProtoError::Msg(format!("invalid chain JSON: {e}")))?;
-
+    let mut links = Vec::new();
     if let Some(entries) = chain.get("chain").and_then(Value::as_array) {
         for entry in entries {
-            let token = if let Some(s) = entry.as_str() {
-                s
+            if let Some(s) = entry.as_str() {
+                links.push(s.to_string());
             } else if let Some(s) = entry.get("chain").and_then(Value::as_str) {
-                s
-            } else {
-                continue;
-            };
-            if out.identity_public_key.is_none() {
-                out.identity_public_key = decode_jwt_header_identity_public_key(token);
-            }
-            let payload = match decode_jwt_payload(token) {
-                Some(payload) => payload,
-                None => continue,
-            };
-            if let Some(extra) = payload.get("extraData") {
-                if let Some(name) = extra.get("displayName").and_then(Value::as_str) {
-                    out.username = name.to_string();
-                }
-                if let Some(identity) = extra.get("identity").and_then(Value::as_str) {
-                    out.identity = Some(identity.to_string());
-                }
-                if let Some(xuid) = extra.get("XUID").and_then(Value::as_str) {
-                    if !xuid.is_empty() {
-                        out.xuid = Some(xuid.to_string());
-                    }
-                }
-            }
-            if let Some(name) = payload.get("displayName").and_then(Value::as_str) {
-                if out.username.is_empty() {
-                    out.username = name.to_string();
-                }
-            }
-            if let Some(identity) = payload.get("identity").and_then(Value::as_str) {
-                if out.identity.is_none() {
-                    out.identity = Some(identity.to_string());
-                }
+                links.push(s.to_string());
             }
         }
     }
 
-    if let Ok(token) = std::str::from_utf8(client_jwt) {
-        if let Some(client) = decode_jwt_payload(token) {
-            out.client_random_id = client
-                .get("ClientRandomId")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            out.skin_id = client
-                .get("SkinId")
-                .and_then(Value::as_str)
-                .unwrap_or("Standard_Custom")
-                .to_string();
-            if let Some(skin) = client.get("SkinData").and_then(Value::as_str) {
-                out.skin = base64_decode(skin);
-            }
+    Ok(RawLogin {
+        protocol,
+        edition,
+        chain: links,
+        client_data: String::from_utf8_lossy(client_jwt).into_owned(),
+    })
+}
+
+pub fn parse(payload: &[u8]) -> Result<LoginData> {
+    data_from_raw(&parse_raw(payload)?)
+}
+
+/// Decode identity/skin fields from an already parsed login packet.
+/// Does not verify signatures; see [`verify`].
+pub(crate) fn data_from_raw(raw: &RawLogin) -> Result<LoginData> {
+    let mut out = LoginData {
+        protocol: raw.protocol,
+        edition: raw.edition,
+        ..Default::default()
+    };
+
+    for token in &raw.chain {
+        if out.identity_public_key.is_none() {
+            out.identity_public_key = decode_jwt_header_identity_public_key(token);
         }
+        if let Some(payload) = decode_jwt_payload(token) {
+            apply_identity_payload(&mut out, &payload);
+        }
+    }
+
+    if let Some(client) = decode_jwt_payload(&raw.client_data) {
+        apply_client_payload(&mut out, &client);
     }
 
     if out.username.is_empty() {
@@ -124,6 +119,47 @@ pub fn parse(payload: &[u8]) -> Result<LoginData> {
     }
 
     Ok(out)
+}
+
+fn apply_identity_payload(out: &mut LoginData, payload: &Value) {
+    if let Some(extra) = payload.get("extraData") {
+        if let Some(name) = extra.get("displayName").and_then(Value::as_str) {
+            out.username = name.to_string();
+        }
+        if let Some(identity) = extra.get("identity").and_then(Value::as_str) {
+            out.identity = Some(identity.to_string());
+        }
+        if let Some(xuid) = extra.get("XUID").and_then(Value::as_str) {
+            if !xuid.is_empty() {
+                out.xuid = Some(xuid.to_string());
+            }
+        }
+    }
+    if let Some(name) = payload.get("displayName").and_then(Value::as_str) {
+        if out.username.is_empty() {
+            out.username = name.to_string();
+        }
+    }
+    if let Some(identity) = payload.get("identity").and_then(Value::as_str) {
+        if out.identity.is_none() {
+            out.identity = Some(identity.to_string());
+        }
+    }
+}
+
+fn apply_client_payload(out: &mut LoginData, client: &Value) {
+    out.client_random_id = client
+        .get("ClientRandomId")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    out.skin_id = client
+        .get("SkinId")
+        .and_then(Value::as_str)
+        .unwrap_or("Standard_Custom")
+        .to_string();
+    if let Some(skin) = client.get("SkinData").and_then(Value::as_str) {
+        out.skin = base64_decode(skin);
+    }
 }
 
 fn decode_jwt_payload(token: &str) -> Option<Value> {

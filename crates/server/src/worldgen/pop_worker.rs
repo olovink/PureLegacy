@@ -21,7 +21,7 @@ pub struct PopJob {
     pub cz: i32,
     pub seed: i64,
     pub chunks: [[Option<Arc<GeneratedChunk>>; 3]; 3],
-    pub modifications: ModSnapshot,
+    pub(crate) modifications: ModSnapshot,
     /// Active vanilla `ChunkGeneratorSettings`.
     pub settings: ChunkGeneratorSettings,
     /// `worldObj.getSeaLevel()`.

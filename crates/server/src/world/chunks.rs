@@ -113,20 +113,14 @@ impl World {
 
     /// Length of the in-memory stored-chunk cache.
     pub(super) fn stored_loaded_len(&self) -> usize {
-        let cache = self
-            .stored_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let cache = self.stored_cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.map.len()
     }
 
     /// Is the chunk persisted on disk (loaded or indexed)?
     pub(super) fn stored_contains(&self, key: &(i32, i32)) -> bool {
         {
-            let cache = self
-                .stored_cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let cache = self.stored_cache.lock().unwrap_or_else(|e| e.into_inner());
             if cache.map.contains_key(key) {
                 return true;
             }
@@ -136,10 +130,7 @@ impl World {
 
     /// Insert a stored chunk into the bounded LRU.
     pub(super) fn stored_insert(&self, key: (i32, i32), chunk: Arc<GeneratedChunk>) {
-        let mut cache = self
-            .stored_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut cache = self.stored_cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.clock += 1;
         let now = cache.clock;
         cache.map.insert(key, (chunk, now));
@@ -147,10 +138,7 @@ impl World {
     }
 
     fn stored_cache_hit(&self, key: (i32, i32)) -> Option<Arc<GeneratedChunk>> {
-        let mut cache = self
-            .stored_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut cache = self.stored_cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.clock += 1;
         let now = cache.clock;
         match cache.map.get_mut(&key) {
@@ -185,12 +173,8 @@ impl World {
                 None => {
                     let meta = self.stored_index.get(&key)?;
                     let storage = self.storage.as_ref()?;
-                    let rx = storage.request_chunk(
-                        key.0,
-                        key.1,
-                        &meta.subchunk_ys,
-                        meta.has_data_2d,
-                    )?;
+                    let rx =
+                        storage.request_chunk(key.0, key.1, &meta.subchunk_ys, meta.has_data_2d)?;
                     pending.insert(key, rx);
                     // Bound the in-flight map: drop finished reads nobody consumed.
                     if pending.len() > 512 {
@@ -416,10 +400,15 @@ impl World {
         let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
         let neighbor_payloads = self.neighbor_payloads_for_light(chunk_x, chunk_z);
         self.pending_chunk_data.insert(key);
-        if !self
-            .chunk_data_worker
-            .enqueue(chunk_x, chunk_z, ver, chunk, mods, neighbors, neighbor_payloads)
-        {
+        if !self.chunk_data_worker.enqueue(
+            chunk_x,
+            chunk_z,
+            ver,
+            chunk,
+            mods,
+            neighbors,
+            neighbor_payloads,
+        ) {
             self.pending_chunk_data.remove(&key);
         }
     }
@@ -458,10 +447,15 @@ impl World {
         let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
         let neighbor_payloads = self.neighbor_payloads_for_light(chunk_x, chunk_z);
         self.pending_chunk_data.insert(key);
-        if !self
-            .chunk_data_worker
-            .enqueue(chunk_x, chunk_z, ver, chunk, mods, neighbors, neighbor_payloads)
-        {
+        if !self.chunk_data_worker.enqueue(
+            chunk_x,
+            chunk_z,
+            ver,
+            chunk,
+            mods,
+            neighbors,
+            neighbor_payloads,
+        ) {
             self.pending_chunk_data.remove(&key);
         }
         None
@@ -546,7 +540,12 @@ impl World {
             let key = (clamp_chunk(x), clamp_chunk(z));
             self.chunk_cache.get(&key).cloned()
         };
-        [get(cx - 1, cz), get(cx + 1, cz), get(cx, cz - 1), get(cx, cz + 1)]
+        [
+            get(cx - 1, cz),
+            get(cx + 1, cz),
+            get(cx, cz - 1),
+            get(cx, cz + 1),
+        ]
     }
 
     pub(super) fn collect_chunk_mods(&self, chunk_x: i32, chunk_z: i32) -> Vec<(u16, u8, u8)> {

@@ -5,6 +5,8 @@ members = [
     "crates/raknet",
     "crates/server",
 ]
+# cargo-fuzz crate with libFuzzer targets; built separately on nightly.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"

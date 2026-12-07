@@ -1,24 +1,27 @@
 //! Player/session state and small gameplay helpers.
 
 pub mod adventure;
+pub mod armor;
 pub mod chunks;
 pub mod combat;
-pub mod fall;
-pub mod geometry;
 pub mod crafting;
+pub mod fall;
 pub mod gamemode;
+pub mod geometry;
 pub mod inventory;
 pub mod metadata;
 pub mod movement;
 pub mod permissions;
-pub mod session;
 pub mod persistence;
+pub mod session;
+pub mod stack;
 pub mod vanilla_data;
 
-pub use permissions::default_permissions;
+pub use combat::DamageCause;
 pub use fall::fall_damage;
 pub use geometry::{face_offset, normalize_hotbar};
 pub use inventory::{creative_items, InventoryTransactionResult, PendingInventoryTransaction};
+pub use permissions::default_permissions;
 
 use protocol::types::{self, Item};
 use std::collections::{HashSet, VecDeque};
@@ -33,8 +36,6 @@ pub const MAX_STACK: usize = 64;
 pub const MAX_HEALTH: i32 = 20;
 /// Clearance below the world floor before void damage starts.
 pub const VOID_DAMAGE_Y: f32 = -8.0;
-
-
 
 /// Player state.
 ///
@@ -305,28 +306,17 @@ impl Player {
         self.y + types::PLAYER_EYE_HEIGHT
     }
 
-
-
-
-
     /// Clear transient movement state after a teleport/respawn.
-
 
     // --- Health / combat ---
 
-
-
     /// Survival and adventure can take damage; creative/spectator cannot.
 
-
-
     /// Reset connection-scoped state while keeping persisted player data.
-
 
     // --- Chunk view (LiteCore-like) ---
 
     /// Rebuild the current view queue (used on radius change / hard resync).
-
 
     /// Rebuild the current view like LiteCore's `orderChunks`: the load queue
     /// is replaced from the new center, already-used chunks inside the view
@@ -346,32 +336,7 @@ impl Player {
     /// chunks. Keeping out-of-view pending entries can starve the current
     /// center during repeated movement.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     // --- Lifecycle ---
-
-
-
-
-
-
-
-
 
     pub fn start_breaking(&mut self, tick: i64, position: (i32, i32, i32)) {
         self.last_break_tick = Some(tick);
@@ -383,55 +348,29 @@ impl Player {
         self.last_break_position = None;
     }
 
-
-
-
-
-
-
     // --- Gameplay / inventory ---
-
-
-
-
 
     /// Inventory slot linked to the held hotbar slot; `None` when the link is
     /// cleared (`-1`), matching PMMP's `getItemInHand()`.
 
-
-
-
     /// Put `item` into the first empty inventory slot.
 
-
     /// Whether the whole stack fits into existing stacks or empty slots.
-
 
     /// Atomically add a full stack. Returns `false` (and changes nothing) when
     /// the inventory cannot hold the whole stack.
 
-
-
-
     /// Remove up to `count` matching items. Returns how many were removed.
-
-
-
-
-
 
     /// Queue a protocol `ContainerSetSlot` transaction, following PMMP's
     /// `SimpleTransactionGroup`: execute once source stacks still match and no
     /// net-new items would be created (creative players bypass the balance).
 
-
     /// Drop any half-finished transaction group. Returns `true` if one existed,
     /// so the caller can resynchronise the client's predicted state.
 
-
     /// Apply an armor slot change (window 120, slots 0..3). Uses the same
     /// source/target validation as inventory transactions but against armor.
-
 
     fn can_execute_inventory_transaction(&self, creative: bool) -> bool {
         self.can_execute_mixed_transaction(creative)
@@ -470,36 +409,13 @@ impl Player {
         // exactly like PMMP's `isCreative(true)` bypass.
         creative || (need.is_empty() && have.is_empty())
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 }
 
 /// Repair hotbar links loaded from older saves: the legacy default was all
 /// `-1`, and malformed saves may contain duplicates. Missing/unlinked slots
 /// fall back to the identity link so the held item is defined after login.
 
-
 /// Vanilla-style fall damage: no damage up to 3 blocks, then 1 per block.
-
 
 fn match_inventory_items(need: &mut Vec<Item>, have: &mut Vec<Item>) {
     // Keep item identity, including raw NBT and placement/destroy restrictions.
@@ -528,8 +444,6 @@ fn match_inventory_items(need: &mut Vec<Item>, have: &mut Vec<Item>) {
     }
     need.retain(|item| item.count > 0);
 }
-
-
 
 pub fn build_chunk_queue(cx: i32, cz: i32, radius: i32) -> VecDeque<(i32, i32)> {
     let radius = radius.max(0);
@@ -569,8 +483,6 @@ fn chunk_in_view(cx: i32, cz: i32, x: i32, z: i32, radius: i32) -> bool {
         && offset_z < radius
         && offset_x * offset_x + offset_z * offset_z <= radius * radius
 }
-
-
 
 pub fn sanitize_name(name: &str) -> String {
     let c: String = name.chars().filter(|c| !c.is_control()).take(32).collect();
@@ -709,10 +621,7 @@ mod tests {
             p.apply_container_set_slot_transaction(0, Item::AIR),
             InventoryTransactionResult::Applied
         );
-        assert_eq!(
-            p.open_window.as_ref().unwrap().slots[0],
-            Item::new(5, 0, 2)
-        );
+        assert_eq!(p.open_window.as_ref().unwrap().slots[0], Item::new(5, 0, 2));
 
         // Taking the result consumes the grid, not the inventory.
         let ev = protocol::packets::CraftingEventInput {
@@ -739,18 +648,21 @@ mod tests {
     #[test]
     fn workbench_preview_matches_the_grid() {
         let planks = vec![Item::new(5, 0, 1), Item::new(5, 0, 1)];
-        assert_eq!(
-            crafting::workbench_result(&planks),
-            Item::new(280, 0, 4)
-        );
+        assert_eq!(crafting::workbench_result(&planks), Item::new(280, 0, 4));
         assert_eq!(crafting::workbench_result(&[]), Item::AIR);
     }
 
     #[test]
     fn creative_items_come_from_the_reference_list() {
         let items = inventory::creative_items();
-        assert!(items.len() > 700, "creative list too small: {}", items.len());
-        assert!(items.iter().all(|i| i.id > 0 && i.count >= 1 && !i.is_air()));
+        assert!(
+            items.len() > 700,
+            "creative list too small: {}",
+            items.len()
+        );
+        assert!(items
+            .iter()
+            .all(|i| i.id > 0 && i.count >= 1 && !i.is_air()));
         assert!(items.iter().any(|i| i.id == 1), "stone missing");
         assert!(
             items.iter().any(|i| i.id == 5 && i.damage == 1),
@@ -984,7 +896,9 @@ mod tests {
     fn adventure_flags(p: &Player) -> u32 {
         let pkt = p.adventure_settings_packet();
         assert_eq!(pkt[0], protocol::ids::ADVENTURE_SETTINGS);
-        protocol::packets::parse_adventure_settings(&pkt[1..]).unwrap().flags()
+        protocol::packets::parse_adventure_settings(&pkt[1..])
+            .unwrap()
+            .flags()
     }
 
     #[test]
@@ -994,8 +908,14 @@ mod tests {
         // Survival, not op, auto-jump on, not flying.
         let p = player();
         let flags = adventure_flags(&p);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_AUTO_JUMP, pk::ADVENTURE_FLAG_AUTO_JUMP);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_BUILDER, pk::ADVENTURE_FLAG_WORLD_BUILDER);
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_AUTO_JUMP,
+            pk::ADVENTURE_FLAG_AUTO_JUMP
+        );
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_WORLD_BUILDER,
+            pk::ADVENTURE_FLAG_WORLD_BUILDER
+        );
         assert_eq!(flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT, 0);
         assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_IMMUTABLE, 0);
         assert_eq!(flags & pk::ADVENTURE_FLAG_IS_FLYING, 0);
@@ -1007,8 +927,14 @@ mod tests {
         let mut p = player();
         p.gamemode = 1;
         let flags = adventure_flags(&p);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT, pk::ADVENTURE_FLAG_ALLOW_FLIGHT);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_BUILDER, pk::ADVENTURE_FLAG_WORLD_BUILDER);
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT,
+            pk::ADVENTURE_FLAG_ALLOW_FLIGHT
+        );
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_WORLD_BUILDER,
+            pk::ADVENTURE_FLAG_WORLD_BUILDER
+        );
 
         // Adventure: worldBuilder off.
         let mut p = player();
@@ -1019,11 +945,23 @@ mod tests {
         let mut p = player();
         p.set_gamemode(3);
         let flags = adventure_flags(&p);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_IMMUTABLE, pk::ADVENTURE_FLAG_WORLD_IMMUTABLE);
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_WORLD_IMMUTABLE,
+            pk::ADVENTURE_FLAG_WORLD_IMMUTABLE
+        );
         assert_eq!(flags & pk::ADVENTURE_FLAG_NO_PVP, pk::ADVENTURE_FLAG_NO_PVP);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_NO_CLIP, pk::ADVENTURE_FLAG_NO_CLIP);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT, pk::ADVENTURE_FLAG_ALLOW_FLIGHT);
-        assert_eq!(flags & pk::ADVENTURE_FLAG_IS_FLYING, pk::ADVENTURE_FLAG_IS_FLYING);
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_NO_CLIP,
+            pk::ADVENTURE_FLAG_NO_CLIP
+        );
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_ALLOW_FLIGHT,
+            pk::ADVENTURE_FLAG_ALLOW_FLIGHT
+        );
+        assert_eq!(
+            flags & pk::ADVENTURE_FLAG_IS_FLYING,
+            pk::ADVENTURE_FLAG_IS_FLYING
+        );
         assert_eq!(flags & pk::ADVENTURE_FLAG_WORLD_BUILDER, 0);
 
         // auto_jump reflects the stored client preference.
@@ -1035,7 +973,10 @@ mod tests {
         let mut p = player();
         p.flying = true;
         p.gamemode = 1;
-        assert_eq!(adventure_flags(&p) & pk::ADVENTURE_FLAG_IS_FLYING, pk::ADVENTURE_FLAG_IS_FLYING);
+        assert_eq!(
+            adventure_flags(&p) & pk::ADVENTURE_FLAG_IS_FLYING,
+            pk::ADVENTURE_FLAG_IS_FLYING
+        );
 
         // Operator permission.
         let mut p = player();

@@ -21,11 +21,15 @@ pub fn encode_container_items(items: &[Item]) -> Vec<u8> {
         out.extend_from_slice(&item.damage.to_le_bytes());
         out.push(item.count);
         write_str(&mut out, &item.nbt);
-        out.extend_from_slice(&(item.can_place_on.len().min(u16::MAX as usize) as u16).to_le_bytes());
+        out.extend_from_slice(
+            &(item.can_place_on.len().min(u16::MAX as usize) as u16).to_le_bytes(),
+        );
         for name in item.can_place_on.iter().take(u16::MAX as usize) {
             write_str(&mut out, name.as_bytes());
         }
-        out.extend_from_slice(&(item.can_destroy.len().min(u16::MAX as usize) as u16).to_le_bytes());
+        out.extend_from_slice(
+            &(item.can_destroy.len().min(u16::MAX as usize) as u16).to_le_bytes(),
+        );
         for name in item.can_destroy.iter().take(u16::MAX as usize) {
             write_str(&mut out, name.as_bytes());
         }

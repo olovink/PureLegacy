@@ -168,15 +168,15 @@ impl Server {
                     reset_transaction = true;
                 } else {
                     use crate::server::player::InventoryTransactionResult::*;
-                    let result =
-                        p.apply_container_window_slot(window, i.slot as usize, i.item);
+                    let result = p.apply_container_window_slot(window, i.slot as usize, i.item);
                     if matches!(result, Applied | Rejected) {
                         // The group may have changed both the container and the
                         // player inventory; echo the authoritative state.
                         resync = true;
-                        container_sync = p.open_window.as_ref().map(|w| {
-                            (w.window_id, w.owner, w.slots.clone())
-                        });
+                        container_sync = p
+                            .open_window
+                            .as_ref()
+                            .map(|w| (w.window_id, w.owner, w.slots.clone()));
                     }
                     if result == Rejected {
                         reset_transaction = true;
@@ -216,11 +216,7 @@ impl Server {
             let Some(p) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
-            let Some(window) = p
-                .open_window
-                .as_mut()
-                .filter(|w| w.window_id == window_id)
-            else {
+            let Some(window) = p.open_window.as_mut().filter(|w| w.window_id == window_id) else {
                 return Ok(());
             };
             if window.window_type == crate::server::player::WORKBENCH_WINDOW_TYPE {
@@ -247,6 +243,11 @@ impl Server {
                 }
                 crate::server::player::WindowOwner::Block(_) => {}
             }
+            if let crate::server::player::WindowOwner::Block(pos) = owner {
+                if window_type == crate::server::furnace::FURNACE_WINDOW_TYPE {
+                    self.activate_furnace(pos);
+                }
+            }
             self.send_mcpe_one(
                 addr,
                 packets::container_set_content(window_id, player_entity_id, &slots, &[]),
@@ -267,7 +268,12 @@ impl Server {
 
     /// Return crafting-grid contents when a block window closes, dropping
     /// anything the inventory cannot hold.
-    fn return_window_items(&mut self, addr: SocketAddr, _pos: (i32, i32, i32), slots: Vec<Item>) {
+    pub(crate) fn return_window_items(
+        &mut self,
+        addr: SocketAddr,
+        _pos: (i32, i32, i32),
+        slots: Vec<Item>,
+    ) {
         let Some((px, py, pz)) = self.players.get(&addr).map(|p| (p.x, p.eye_y(), p.z)) else {
             return;
         };
@@ -286,15 +292,7 @@ impl Server {
                 .unwrap_or(false);
             if !added {
                 let phase = index as f32 * 1.3;
-                self.spawn_item_entity(
-                    item,
-                    px,
-                    py,
-                    pz,
-                    phase.sin() * 0.1,
-                    0.1,
-                    phase.cos() * 0.1,
-                );
+                self.spawn_item_entity(item, px, py, pz, phase.sin() * 0.1, 0.1, phase.cos() * 0.1);
             }
         }
         if let Some(p) = self.players.get(&addr) {

@@ -14,10 +14,10 @@ impl Server {
         if self.players.contains_key(&addr) {
             return Ok(());
         }
-        let ld = login::parse(body).map_err(|e| e.to_string())?;
-        if ld.protocol != ids::CURRENT_PROTOCOL {
-            warn!(%addr, got=ld.protocol, expected=ids::CURRENT_PROTOCOL, "protocol mismatch");
-            let s = if ld.protocol < ids::CURRENT_PROTOCOL {
+        let parsed = login::parse(body).map_err(|e| e.to_string())?;
+        if parsed.protocol != ids::CURRENT_PROTOCOL {
+            warn!(%addr, got=parsed.protocol, expected=ids::CURRENT_PROTOCOL, "protocol mismatch");
+            let s = if parsed.protocol < ids::CURRENT_PROTOCOL {
                 1
             } else {
                 2
@@ -26,17 +26,16 @@ impl Server {
             self.rak.disconnect(&addr);
             return Ok(());
         }
-        let name = sanitize_name(&ld.username);
         // Protocol 113 Pocket uses edition 0. Keep parsing the byte, but do
         // not let an unknown edition select a different protocol/auth path.
-        if ld.edition != 0 {
+        if parsed.edition != 0 {
             self.send_mcpe_one(addr, packets::disconnect("Unsupported game edition"));
             self.rak.disconnect(&addr);
             return Ok(());
         }
-        if ld.skin_id.is_empty()
-            || ld.skin_id.len() > MAX_SKIN_ID_LENGTH
-            || ld.skin.len() > MAX_SKIN_BYTES
+        if parsed.skin_id.is_empty()
+            || parsed.skin_id.len() > MAX_SKIN_ID_LENGTH
+            || parsed.skin.len() > MAX_SKIN_BYTES
         {
             self.send_mcpe_one(addr, packets::disconnect("Invalid skin"));
             self.rak.disconnect(&addr);
@@ -53,6 +52,50 @@ impl Server {
             self.rak.disconnect(&addr);
             return Ok(());
         }
+
+        // In online mode the JWT chain must be cryptographically anchored at
+        // Mojang's root key before the name is used for bans/ops/whitelist.
+        // Offline mode keeps the 1.1.5-compatible behaviour, but still
+        // verifies when the client provides a verifiable chain.
+        let require_xbox = self.config.xbox_auth || self.config.auth_mode.requires_xbox_identity();
+        let ld = if require_xbox {
+            match login::verify(body) {
+                Ok(verified) if verified.authenticated => verified.data,
+                Ok(_) => {
+                    warn!(%addr, "rejected login: chain is not signed by Mojang");
+                    self.send_mcpe_one(
+                        addr,
+                        packets::disconnect("Xbox Live authentication required"),
+                    );
+                    self.rak.disconnect(&addr);
+                    return Ok(());
+                }
+                Err(e) => {
+                    warn!(%addr, error = %e, "rejected login: chain verification failed");
+                    self.send_mcpe_one(
+                        addr,
+                        packets::disconnect("Xbox Live authentication required"),
+                    );
+                    self.rak.disconnect(&addr);
+                    return Ok(());
+                }
+            }
+        } else {
+            match login::verify(body) {
+                Ok(verified) => {
+                    if verified.authenticated {
+                        info!(%addr, "login chain verified against Mojang root key");
+                    }
+                    verified.data
+                }
+                Err(e) => {
+                    debug!(%addr, error = %e, "login chain could not be verified (offline mode)");
+                    parsed
+                }
+            }
+        };
+        let name = sanitize_name(&ld.username);
+
         if let Some(reason) = self.admin.is_name_banned(&name) {
             let msg = if reason.is_empty() {
                 "You are banned".to_string()
@@ -63,7 +106,6 @@ impl Server {
             self.rak.disconnect(&addr);
             return Ok(());
         }
-        let require_xbox = self.config.xbox_auth || self.config.auth_mode.requires_xbox_identity();
         if require_xbox
             && !login::xbox_identity_is_well_formed(ld.identity.as_deref(), ld.xuid.as_deref())
         {

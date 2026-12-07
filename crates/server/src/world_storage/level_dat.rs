@@ -86,7 +86,12 @@ pub(super) fn nbt_string(out: &mut Vec<u8>, name: &str, value: &str) {
     nbt_string_value(out, value);
 }
 
-pub(in crate::world_storage) fn encode_level_dat(seed: i64, name: &str, gamemode: i32, time: i64) -> Vec<u8> {
+pub(in crate::world_storage) fn encode_level_dat(
+    seed: i64,
+    name: &str,
+    gamemode: i32,
+    time: i64,
+) -> Vec<u8> {
     let now = chrono::Utc::now().timestamp();
     let mut out = Vec::with_capacity(INITIAL_LEVEL_DAT_CAPACITY);
     out.push(NBT_TAG_COMPOUND);

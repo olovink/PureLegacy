@@ -1,4 +1,4 @@
-﻿//! MCPE packet dispatch and handlers (protocol 113 / 1.1.0.55).
+//! MCPE packet dispatch and handlers (protocol 113 / 1.1.0.55).
 
 use protocol::{batch, ids};
 use std::net::SocketAddr;
@@ -174,4 +174,3 @@ impl Server {
         }
     }
 }
-

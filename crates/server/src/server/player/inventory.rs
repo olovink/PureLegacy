@@ -2,7 +2,7 @@
 
 use protocol::types::Item;
 
-use super::{Player, MAX_STACK};
+use super::{stack, Player};
 
 const TRANSACTION_GROUP_TIMEOUT_SECS: f64 = 8.0;
 
@@ -63,12 +63,13 @@ impl Player {
         if item.is_air() {
             return false;
         }
+        let limit = stack::max_stack(item) as usize;
         let mut space = 0usize;
         for slot in &self.inventory {
             if slot.is_air() {
-                space += MAX_STACK;
+                space += limit;
             } else if slot.id == item.id && slot.damage == item.damage {
-                space += MAX_STACK.saturating_sub(slot.count as usize);
+                space += limit.saturating_sub(slot.count as usize);
             }
             if space >= item.count as usize {
                 return true;
@@ -81,13 +82,14 @@ impl Player {
         if !self.can_accept_item(&item) {
             return false;
         }
+        let limit = stack::max_stack(&item) as usize;
         let mut remaining = item.count as usize;
         for slot in self.inventory.iter_mut() {
             if remaining == 0 {
                 break;
             }
             if !slot.is_air() && slot.id == item.id && slot.damage == item.damage {
-                let take = MAX_STACK.saturating_sub(slot.count as usize).min(remaining);
+                let take = limit.saturating_sub(slot.count as usize).min(remaining);
                 slot.count += take as u8;
                 remaining -= take;
             }
@@ -97,7 +99,7 @@ impl Player {
                 break;
             }
             if slot.is_air() {
-                let take = MAX_STACK.min(remaining);
+                let take = limit.min(remaining);
                 *slot = Item::new(item.id, item.damage, take as u8);
                 remaining -= take;
             }
@@ -207,7 +209,7 @@ impl Player {
         let target = if target.is_air() { Item::AIR } else { target };
         if !target.is_air()
             && (target.id <= 0
-                || target.count > 64
+                || target.count > stack::max_stack(&target)
                 || target.damage < 0
                 || target.damage == i16::MAX)
         {
@@ -284,7 +286,7 @@ impl Player {
         let target = if target.is_air() { Item::AIR } else { target };
         if !target.is_air()
             && (target.id <= 0
-                || target.count > 64
+                || target.count > stack::max_stack(&target)
                 || target.damage < 0
                 || target.damage == i16::MAX)
         {
@@ -394,7 +396,7 @@ impl Player {
         let target = if target.is_air() { Item::AIR } else { target };
         if !target.is_air()
             && (target.id <= 0
-                || target.count > 64
+                || target.count > stack::max_stack(&target)
                 || target.damage < 0
                 || target.damage == i16::MAX)
         {

@@ -57,11 +57,7 @@ pub fn detected_language() -> Language {
 }
 
 /// Command description in `language`, or the English fallback.
-pub fn command_description(
-    language: Language,
-    name: &str,
-    fallback: &'static str,
-) -> &'static str {
+pub fn command_description(language: Language, name: &str, fallback: &'static str) -> &'static str {
     match language {
         Language::Ru => ru::COMMAND_DESCRIPTIONS
             .iter()
@@ -234,7 +230,10 @@ mod tests {
 
     #[test]
     fn missing_key_falls_back_to_the_key() {
-        assert_eq!(translate(Language::Ru, "definitely.missing", &[]), "definitely.missing");
+        assert_eq!(
+            translate(Language::Ru, "definitely.missing", &[]),
+            "definitely.missing"
+        );
     }
 
     #[test]

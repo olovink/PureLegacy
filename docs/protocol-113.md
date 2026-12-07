@@ -118,8 +118,10 @@ uvarint canDestroyCount; string canDestroy[]
 8. Сервер: `ChunkRadiusUpdated` + `FullChunkData` для квадратного радиуса.
 9. Сервер через ~400 мс: `PlayStatus(3 PLAYER_SPAWN)` + приветственный `Text`.
 
-Особенности 1.1.5 / PM 1.6.2: без Mojang JWT signature verification, без
-encryption. Login body: `u32 BE protocol`, `u8 edition`, `uvarint bodyLen`,
+Особенности 1.1.5 / PM 1.6.2: по умолчанию (`auth-mode=offline`) подпись
+Mojang/JWT не требуется; в `auth-mode=require-xbox` цепочка проверяется
+криптографически (ES384, корень Mojang, затем client data). Encryption нет.
+Login body: `u32 BE protocol`, `u8 edition`, `uvarint bodyLen`,
 body = `u32 LE chainLen + chain JSON + u32 LE clientLen + client JWT`.
 
 ## 6. Формат чанка
@@ -264,16 +266,17 @@ block light — от emissive-блоков (лава, glowstone, torch и т.п.
 - **`Login` (0x01, C→S)** — первый MCPE-пакет после установления RakNet-сессии:
   версия протокола, edition и две JWT-части (цепочка identity и client data).
   В 1.1.5 на этом этапе ещё нет шифрования. *PureLegacy:* разбирает wrapper и
-  payload, проверяет `protocol == 113`; подпись не проверяет.
+  payload, проверяет `protocol == 113`; в `auth-mode=require-xbox` проверяет
+  ES384-подписи цепочки и client data, иначе (offline) подпись не требует.
 - **`PlayStatus` (0x02, S→C)** — статус входа: `0` login success, `1` failed
   client, `2` failed server, `3` player spawn. Сервер шлёт `0` после Login и `3`,
   когда мир и чанки готовы. *PureLegacy:* builder.
 - **`ServerToClientHandshake` (0x03, S→C)** — начало шифрования: публичный ключ
-  сервера и server token (JWT). *PureLegacy:* codec; отправляется только при
-  `encryption=true` (config-gated best-effort).
+  сервера и server token (JWT). *PureLegacy:* codec есть, но не отправляется:
+  encryption удалён из ядра.
 - **`ClientToServerHandshake` (0x04, C→S)** — пустой ответ клиента; после него
-  сессия переходит на AES-256-CFB8. *PureLegacy:* принимается; при pending
-  encryption включает сессию и продолжает login.
+  сессия переходит на AES-256-CFB8. *PureLegacy:* принимается как no-op;
+  login продолжается без шифрования.
 - **`Disconnect` (0x05, ⇄)** — закрытие соединения с сообщением;
   `hideScreen=true` скрывает экран и текст. *PureLegacy:* builder S→C.
 - **`ResourcePacksInfo` (0x06, S→C)** — список behavior/resource паков (id,
@@ -554,12 +557,15 @@ block light — от emissive-блоков (лава, glowstone, torch и т.п.
 - **Безопасность/легитимность**: код предназначен для собственного локального
   ядра. Нет логики подмены/спуфинга пакетов для обхода античита или EULA чужих
   серверов.
-- **Login**: парсится минимум login wrapper и JWT payload; проверяется только
-  `protocol == 113`. Подпись Mojang/JWT не проверяется. Encryption
-  (`ServerToClientHandshake`/`ClientToServerHandshake`, AES-256-CFB8)
-  реализован как config-gated best-effort (`encryption=true`, по умолчанию
-  `false`); без валидного client identity public key сервер продолжает login
-  без шифрования.
+- **Login**: парсится login wrapper и JWT payload; проверяется
+  `protocol == 113`. `protocol::login::verify` проверяет ES384-подписи всех
+  звеньев цепочки, связку `identityPublicKey` → следующее звено, подпись
+  client data и сроки `nbf`/`iat`/`exp`, а также якорит цепочку на корневом
+  ключе Mojang. В offline-режиме (по умолчанию) непроверяемая цепочка
+  принимается как в 1.1.5; в `auth-mode=require-xbox` логин без цепочки,
+  подписанной Mojang, и без корректных `identity`/`XUID` отклоняется.
+  Encryption (`ServerToClientHandshake`/`ClientToServerHandshake`,
+  AES-256-CFB8) удалён из ядра; handshake-пакеты принимаются как no-op.
 - **StartGame**: поля соответствуют PM 1.6.2 порядку для 113
   (`entityUniqueId`, `runtimeId`, `gamemode`, `pos`, `pitch/yaw`, `seed=-1`,
   `dimension=0`, `generator=1`, `worldGamemode`, `difficulty`, `spawn`,
@@ -581,7 +587,8 @@ block light — от emissive-блоков (лава, glowstone, torch и т.п.
   core + dropped items (дроп/физика/подбор/despawn), команды, permissions,
   query/RCON, сохранение мира и игроков.
 - **Ещё не реализовано**: мобы/AI, combat с мобами и бронёй,
-  голод/регенерация, крафт, block entities, шифрование, авторизация Xbox Live.
+  голод/регенерация, крафт, block entities. Шифрование удалено из ядра;
+  Xbox-цепочка проверяется в `auth-mode=require-xbox`.
   План — в [`gameplay-roadmap.md`](gameplay-roadmap.md).
 
 ## 11. Замечания

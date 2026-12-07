@@ -239,7 +239,11 @@ fn rows_from_snapshot(snapshot: HashMap<&'static str, Stat>) -> Vec<ReportRow> {
                 total_ms / s.count as f64
             };
             let max_ms = s.max_ns as f64 / 1_000_000.0;
-            let min_ms = if s.count == 0 { 0.0 } else { s.min_ns as f64 / 1_000_000.0 };
+            let min_ms = if s.count == 0 {
+                0.0
+            } else {
+                s.min_ns as f64 / 1_000_000.0
+            };
             let p50_ms = percentile_ms(&s.samples, 0.50);
             let p95_ms = percentile_ms(&s.samples, 0.95);
             let p99_ms = percentile_ms(&s.samples, 0.99);
@@ -449,7 +453,9 @@ pub fn write_full_report() -> std::io::Result<PathBuf> {
     }
     let mut out = String::new();
 
-    out.push_str("# scopes\nname\tcount\ttotal_ms\tavg_ms\tmin_ms\tp50_ms\tp95_ms\tp99_ms\tmax_ms\n");
+    out.push_str(
+        "# scopes\nname\tcount\ttotal_ms\tavg_ms\tmin_ms\tp50_ms\tp95_ms\tp99_ms\tmax_ms\n",
+    );
     for r in snapshot_rows() {
         out.push_str(&format!(
             "{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\n",
@@ -469,26 +475,52 @@ pub fn write_full_report() -> std::io::Result<PathBuf> {
 
     let sys = sysmetrics::sample();
     out.push_str("\n# system\nkey\tvalue\n");
-    out.push_str(&format!("memory_rss_bytes\t{}\n", opt_u64(sys.memory_rss_bytes)));
-    out.push_str(&format!("memory_peak_bytes\t{}\n", opt_u64(sys.memory_peak_bytes)));
-    out.push_str(&format!("memory_virtual_bytes\t{}\n", opt_u64(sys.memory_virtual_bytes)));
-    out.push_str(&format!("system_memory_total_bytes\t{}\n", opt_u64(sys.system_memory_total_bytes)));
-    out.push_str(&format!("system_memory_available_bytes\t{}\n", opt_u64(sys.system_memory_available_bytes)));
-    out.push_str(&format!("process_cpu_percent\t{}\n", opt_f64(sys.process_cpu_percent)));
-    out.push_str(&format!("system_cpu_percent\t{}\n", opt_f64(sys.system_cpu_percent)));
+    out.push_str(&format!(
+        "memory_rss_bytes\t{}\n",
+        opt_u64(sys.memory_rss_bytes)
+    ));
+    out.push_str(&format!(
+        "memory_peak_bytes\t{}\n",
+        opt_u64(sys.memory_peak_bytes)
+    ));
+    out.push_str(&format!(
+        "memory_virtual_bytes\t{}\n",
+        opt_u64(sys.memory_virtual_bytes)
+    ));
+    out.push_str(&format!(
+        "system_memory_total_bytes\t{}\n",
+        opt_u64(sys.system_memory_total_bytes)
+    ));
+    out.push_str(&format!(
+        "system_memory_available_bytes\t{}\n",
+        opt_u64(sys.system_memory_available_bytes)
+    ));
+    out.push_str(&format!(
+        "process_cpu_percent\t{}\n",
+        opt_f64(sys.process_cpu_percent)
+    ));
+    out.push_str(&format!(
+        "system_cpu_percent\t{}\n",
+        opt_f64(sys.system_cpu_percent)
+    ));
     out.push_str(&format!("thread_count\t{}\n", opt_u64(sys.thread_count)));
-    out.push_str(&format!("process_uptime_secs\t{}\n", opt_f64(sys.process_uptime_secs)));
+    out.push_str(&format!(
+        "process_uptime_secs\t{}\n",
+        opt_f64(sys.process_uptime_secs)
+    ));
 
     fs::write(&path, out)?;
     Ok(path)
 }
 
 fn opt_u64(v: Option<u64>) -> String {
-    v.map(|x| x.to_string()).unwrap_or_else(|| "n/a".to_string())
+    v.map(|x| x.to_string())
+        .unwrap_or_else(|| "n/a".to_string())
 }
 
 fn opt_f64(v: Option<f64>) -> String {
-    v.map(|x| format!("{x:.3}")).unwrap_or_else(|| "n/a".to_string())
+    v.map(|x| format!("{x:.3}"))
+        .unwrap_or_else(|| "n/a".to_string())
 }
 
 fn write_report_file_tuples(
@@ -525,11 +557,17 @@ mod tests {
         timing("world.chunk_data", Duration::from_millis(3));
 
         let counters = counters_snapshot();
-        assert!(counters.iter().any(|(k, v)| k == "net.packets_sent" && *v == 5));
-        assert!(counters.iter().any(|(k, v)| k == "chunks.serialized" && *v == 1));
+        assert!(counters
+            .iter()
+            .any(|(k, v)| k == "net.packets_sent" && *v == 5));
+        assert!(counters
+            .iter()
+            .any(|(k, v)| k == "chunks.serialized" && *v == 1));
 
         let gauges = gauges_snapshot();
-        assert!(gauges.iter().any(|(k, v)| k == "net.avg_ping_ms" && (*v - 12.5).abs() < 1e-9));
+        assert!(gauges
+            .iter()
+            .any(|(k, v)| k == "net.avg_ping_ms" && (*v - 12.5).abs() < 1e-9));
 
         let rows = snapshot_rows();
         let row = rows.iter().find(|r| r.name == "world.chunk_data").unwrap();

@@ -286,6 +286,7 @@ impl Server {
             return;
         }
         self.close_windows_at_block((x, y, z));
+        self.remove_furnace((x, y, z));
         self.world.set_block(x, y, z, BLOCK_AIR, 0);
         // Containers drop their stored contents when broken.
         if let Some(items) = self.world.remove_block_entity((x, y, z)) {
@@ -335,13 +336,18 @@ impl Server {
     /// Re-send `UpdateBlock` for a changed block plus its 6 neighbours with the
     /// current authoritative state (vanilla `FLAG_ALL`), so clients re-render
     /// and re-evaluate adjacent blocks. `NEIGHBOR_FACES` includes self at (0,0,0).
-    fn broadcast_block_update_with_neighbors(&mut self, x: i32, y: i32, z: i32) {
+    pub(crate) fn broadcast_block_update_with_neighbors(&mut self, x: i32, y: i32, z: i32) {
         let mut pkts = Vec::with_capacity(NEIGHBOR_FACES.len());
         for (dx, dy, dz) in NEIGHBOR_FACES {
             let (nx, ny, nz) = (x + dx, y + dy, z + dz);
             let (id, data) = self.world.get_block(nx, ny, nz);
             pkts.push(packets::update_block(
-                nx, ny, nz, id as u32, data, packets::UPDATE_BLOCK_FLAG_ALL,
+                nx,
+                ny,
+                nz,
+                id as u32,
+                data,
+                packets::UPDATE_BLOCK_FLAG_ALL,
             ));
         }
         self.broadcast(&pkts, None);
@@ -371,7 +377,11 @@ impl Server {
         let target = self.world.get_block(x, y, z);
         // Creative is instant-break; some clients don't send a matching START_BREAK
         // before RemoveBlock, so don't require a recorded break start there.
-        if !in_world || !in_reach || (!started_here && !p.is_creative()) || !crate::blocks::is_breakable(target.0) {
+        if !in_world
+            || !in_reach
+            || (!started_here && !p.is_creative())
+            || !crate::blocks::is_breakable(target.0)
+        {
             return Ok(());
         }
 
@@ -650,5 +660,12 @@ impl Server {
 }
 
 // Neighbour faces checked for vanilla UpdateBlock propagation.
-const NEIGHBOR_FACES: [(i32, i32, i32); 7] =
-    [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];
+const NEIGHBOR_FACES: [(i32, i32, i32); 7] = [
+    (0, 0, 0),
+    (1, 0, 0),
+    (-1, 0, 0),
+    (0, 1, 0),
+    (0, -1, 0),
+    (0, 0, 1),
+    (0, 0, -1),
+];

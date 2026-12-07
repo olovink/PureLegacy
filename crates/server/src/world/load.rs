@@ -48,8 +48,10 @@ fn prepare_loaded_world(
         .map(|n| n.get())
         .unwrap_or(1)
         .clamp(1, 8);
-    let mut converted: Vec<((i32, i32), (crate::worldgen::generator::GeneratedChunk, bool))> =
-        Vec::with_capacity(chunks.len());
+    let mut converted: Vec<(
+        (i32, i32),
+        (crate::worldgen::generator::GeneratedChunk, bool),
+    )> = Vec::with_capacity(chunks.len());
 
     if workers <= 1 || chunks.len() < 64 {
         for chunk in chunks {
@@ -74,7 +76,10 @@ fn prepare_loaded_world(
         }
 
         let mut out_parts: Vec<
-            Vec<((i32, i32), (crate::worldgen::generator::GeneratedChunk, bool))>,
+            Vec<(
+                (i32, i32),
+                (crate::worldgen::generator::GeneratedChunk, bool),
+            )>,
         > = Vec::with_capacity(parts.len());
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(parts.len());
@@ -293,7 +298,10 @@ impl World {
         while !self.world_loaded {
             self.poll_world_load();
             if !self.world_loaded {
-                let status = (self.stored_loaded_len() + self.stored_index.len(), self.load_total);
+                let status = (
+                    self.stored_loaded_len() + self.stored_index.len(),
+                    self.load_total,
+                );
                 if last_status != Some(status)
                     && last_report.elapsed() >= std::time::Duration::from_millis(250)
                 {

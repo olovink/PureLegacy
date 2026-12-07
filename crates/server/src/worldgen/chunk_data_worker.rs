@@ -290,10 +290,24 @@ pub fn build_chunk_payload(
     chunk: &GeneratedChunk,
     mods: &[(u16, u8, u8)],
 ) -> Arc<[u8]> {
-    build_chunk_payload_with_neighbors(cx, cz, chunk, mods, [None, None, None, None], [None, None, None, None])
+    build_chunk_payload_with_neighbors(
+        cx,
+        cz,
+        chunk,
+        mods,
+        [None, None, None, None],
+        [None, None, None, None],
+    )
 }
 
-fn payload_nibble(payload: &[u8], subchunk_count: usize, is_block_light: bool, lx: usize, y: usize, lz: usize) -> u8 {
+fn payload_nibble(
+    payload: &[u8],
+    subchunk_count: usize,
+    is_block_light: bool,
+    lx: usize,
+    y: usize,
+    lz: usize,
+) -> u8 {
     let sub = y / 16;
     if sub >= subchunk_count {
         return if is_block_light { 0 } else { 15 };
@@ -306,7 +320,11 @@ fn payload_nibble(payload: &[u8], subchunk_count: usize, is_block_light: bool, l
     let offset = if is_block_light { block } else { sky };
     let idx = (lx << 7) | (lz << 3) | (local_y >> 1);
     let b = payload.get(offset + idx).copied().unwrap_or(0);
-    if local_y & 1 == 0 { b & 0x0f } else { b >> 4 }
+    if local_y & 1 == 0 {
+        b & 0x0f
+    } else {
+        b >> 4
+    }
 }
 
 pub fn build_chunk_payload_with_neighbors(
@@ -397,88 +415,166 @@ pub fn build_chunk_payload_with_neighbors(
     let mut cross_sky: Vec<(usize, u8)> = Vec::new();
     let mut cross_block: Vec<(usize, u8)> = Vec::new();
     let mut push_cross = |idx: usize, sky: u8, block: u8| {
-        if sky > 1 { cross_sky.push((idx, sky)); }
-        if block > 0 { cross_block.push((idx, block)); }
+        if sky > 1 {
+            cross_sky.push((idx, sky));
+        }
+        if block > 0 {
+            cross_block.push((idx, block));
+        }
     };
     let neighbor_edges: [(usize, i32, i32); 4] = [(0, -1, 0), (1, 1, 0), (2, 0, -1), (3, 0, 1)];
     for (ni, _dx, _dz) in neighbor_edges {
         let np = neighbor_payloads[ni];
         let nsub = np.and_then(|p| p.first().copied()).unwrap_or(0) as usize;
         let has_payload = np.is_some() && nsub > 0;
-        let Some(nchunk) = neighbors[ni] else { continue };
+        let Some(nchunk) = neighbors[ni] else {
+            continue;
+        };
         match ni {
-            0 => { // neighbor -x, its lx=15 touches our lx=0
+            0 => {
+                // neighbor -x, its lx=15 touches our lx=0
                 for lz in 0..16usize {
                     let ncol = &nchunk.blocks[(lz * 16 + 15) * WH..(lz * 16 + 15 + 1) * WH];
                     let mut level = 15u8;
                     for y in (0..WH).rev() {
                         let id = ncol[y].0;
-                        if light_table.opaque(id) { level = 0; } else { level = level.saturating_sub(light_table.opacity(id)); }
-                        let emission = if id != BLOCK_AIR { light_table.emission[id as usize] } else { 0 };
+                        if light_table.opaque(id) {
+                            level = 0;
+                        } else {
+                            level = level.saturating_sub(light_table.opacity(id));
+                        }
+                        let emission = if id != BLOCK_AIR {
+                            light_table.emission[id as usize]
+                        } else {
+                            0
+                        };
                         let (sky_in, blk_in) = if has_payload {
                             let p = np.unwrap();
-                            (payload_nibble(p, nsub, false, 15, y, lz).saturating_sub(1),
-                             payload_nibble(p, nsub, true, 15, y, lz).saturating_sub(1))
+                            (
+                                payload_nibble(p, nsub, false, 15, y, lz).saturating_sub(1),
+                                payload_nibble(p, nsub, true, 15, y, lz).saturating_sub(1),
+                            )
                         } else {
-                            (if level > 0 { level.saturating_sub(1) } else { 0 }, emission.saturating_sub(1))
+                            (
+                                if level > 0 {
+                                    level.saturating_sub(1)
+                                } else {
+                                    0
+                                },
+                                emission.saturating_sub(1),
+                            )
                         };
                         push_cross(volume_index(0, y, lz), sky_in, blk_in);
                     }
                 }
             }
-            1 => { // neighbor +x, its lx=0 touches our lx=15
+            1 => {
+                // neighbor +x, its lx=0 touches our lx=15
                 for lz in 0..16usize {
                     let ncol = &nchunk.blocks[(lz * 16 + 0) * WH..(lz * 16 + 0 + 1) * WH];
                     let mut level = 15u8;
                     for y in (0..WH).rev() {
                         let id = ncol[y].0;
-                        if light_table.opaque(id) { level = 0; } else { level = level.saturating_sub(light_table.opacity(id)); }
-                        let emission = if id != BLOCK_AIR { light_table.emission[id as usize] } else { 0 };
+                        if light_table.opaque(id) {
+                            level = 0;
+                        } else {
+                            level = level.saturating_sub(light_table.opacity(id));
+                        }
+                        let emission = if id != BLOCK_AIR {
+                            light_table.emission[id as usize]
+                        } else {
+                            0
+                        };
                         let (sky_in, blk_in) = if has_payload {
                             let p = np.unwrap();
-                            (payload_nibble(p, nsub, false, 0, y, lz).saturating_sub(1),
-                             payload_nibble(p, nsub, true, 0, y, lz).saturating_sub(1))
+                            (
+                                payload_nibble(p, nsub, false, 0, y, lz).saturating_sub(1),
+                                payload_nibble(p, nsub, true, 0, y, lz).saturating_sub(1),
+                            )
                         } else {
-                            (if level > 0 { level.saturating_sub(1) } else { 0 }, emission.saturating_sub(1))
+                            (
+                                if level > 0 {
+                                    level.saturating_sub(1)
+                                } else {
+                                    0
+                                },
+                                emission.saturating_sub(1),
+                            )
                         };
                         push_cross(volume_index(15, y, lz), sky_in, blk_in);
                     }
                 }
             }
-            2 => { // neighbor -z, its lz=15 touches our lz=0
+            2 => {
+                // neighbor -z, its lz=15 touches our lz=0
                 for lx in 0..16usize {
                     let ncol = &nchunk.blocks[(15 * 16 + lx) * WH..(15 * 16 + lx + 1) * WH];
                     let mut level = 15u8;
                     for y in (0..WH).rev() {
                         let id = ncol[y].0;
-                        if light_table.opaque(id) { level = 0; } else { level = level.saturating_sub(light_table.opacity(id)); }
-                        let emission = if id != BLOCK_AIR { light_table.emission[id as usize] } else { 0 };
+                        if light_table.opaque(id) {
+                            level = 0;
+                        } else {
+                            level = level.saturating_sub(light_table.opacity(id));
+                        }
+                        let emission = if id != BLOCK_AIR {
+                            light_table.emission[id as usize]
+                        } else {
+                            0
+                        };
                         let (sky_in, blk_in) = if has_payload {
                             let p = np.unwrap();
-                            (payload_nibble(p, nsub, false, lx, y, 15).saturating_sub(1),
-                             payload_nibble(p, nsub, true, lx, y, 15).saturating_sub(1))
+                            (
+                                payload_nibble(p, nsub, false, lx, y, 15).saturating_sub(1),
+                                payload_nibble(p, nsub, true, lx, y, 15).saturating_sub(1),
+                            )
                         } else {
-                            (if level > 0 { level.saturating_sub(1) } else { 0 }, emission.saturating_sub(1))
+                            (
+                                if level > 0 {
+                                    level.saturating_sub(1)
+                                } else {
+                                    0
+                                },
+                                emission.saturating_sub(1),
+                            )
                         };
                         push_cross(volume_index(lx, y, 0), sky_in, blk_in);
                     }
                 }
             }
-            3 => { // neighbor +z, its lz=0 touches our lz=15
+            3 => {
+                // neighbor +z, its lz=0 touches our lz=15
                 for lx in 0..16usize {
                     // Neighbour column at lz = 0.
                     let ncol = &nchunk.blocks[lx * WH..(lx + 1) * WH];
                     let mut level = 15u8;
                     for y in (0..WH).rev() {
                         let id = ncol[y].0;
-                        if light_table.opaque(id) { level = 0; } else { level = level.saturating_sub(light_table.opacity(id)); }
-                        let emission = if id != BLOCK_AIR { light_table.emission[id as usize] } else { 0 };
+                        if light_table.opaque(id) {
+                            level = 0;
+                        } else {
+                            level = level.saturating_sub(light_table.opacity(id));
+                        }
+                        let emission = if id != BLOCK_AIR {
+                            light_table.emission[id as usize]
+                        } else {
+                            0
+                        };
                         let (sky_in, blk_in) = if has_payload {
                             let p = np.unwrap();
-                            (payload_nibble(p, nsub, false, lx, y, 0).saturating_sub(1),
-                             payload_nibble(p, nsub, true, lx, y, 0).saturating_sub(1))
+                            (
+                                payload_nibble(p, nsub, false, lx, y, 0).saturating_sub(1),
+                                payload_nibble(p, nsub, true, lx, y, 0).saturating_sub(1),
+                            )
                         } else {
-                            (if level > 0 { level.saturating_sub(1) } else { 0 }, emission.saturating_sub(1))
+                            (
+                                if level > 0 {
+                                    level.saturating_sub(1)
+                                } else {
+                                    0
+                                },
+                                emission.saturating_sub(1),
+                            )
                         };
                         push_cross(volume_index(lx, y, 15), sky_in, blk_in);
                     }
@@ -499,7 +595,12 @@ pub fn build_chunk_payload_with_neighbors(
         light_table,
     );
     if !cross_block.is_empty() {
-        flood_light(&mut block_volume, columns.as_ref(), &cross_block, light_table);
+        flood_light(
+            &mut block_volume,
+            columns.as_ref(),
+            &cross_block,
+            light_table,
+        );
     }
 
     let subchunk_count = (((max_y / 16) + 1) as usize).clamp(1, MAX_SUBCHUNKS);

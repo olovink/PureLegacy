@@ -18,7 +18,10 @@ static COMPRESSION_LEVEL: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(DEFAULT_COMPRESSION_LEVEL);
 
 pub fn set_compression_level(level: u8) {
-    COMPRESSION_LEVEL.store(level.min(MAX_COMPRESSION_LEVEL), std::sync::atomic::Ordering::Relaxed);
+    COMPRESSION_LEVEL.store(
+        level.min(MAX_COMPRESSION_LEVEL),
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 
 pub fn compression_level() -> u8 {

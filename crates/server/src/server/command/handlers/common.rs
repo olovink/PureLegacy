@@ -8,10 +8,18 @@ pub(super) fn system_lines(sys: &crate::profiler::SystemMetrics) -> Vec<String> 
         "§6-- system --".to_string(),
         format!(
             "§7cpu_process=§f{}% §7cpu_system=§f{}% §7threads=§f{} §7uptime=§f{}s",
-            sys.process_cpu_percent.map(|x| format!("{x:.1}")).unwrap_or_else(|| "n/a".into()),
-            sys.system_cpu_percent.map(|x| format!("{x:.1}")).unwrap_or_else(|| "n/a".into()),
-            sys.thread_count.map(|t| t.to_string()).unwrap_or_else(|| "n/a".into()),
-            sys.process_uptime_secs.map(|s| format!("{s:.0}")).unwrap_or_else(|| "n/a".into()),
+            sys.process_cpu_percent
+                .map(|x| format!("{x:.1}"))
+                .unwrap_or_else(|| "n/a".into()),
+            sys.system_cpu_percent
+                .map(|x| format!("{x:.1}"))
+                .unwrap_or_else(|| "n/a".into()),
+            sys.thread_count
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| "n/a".into()),
+            sys.process_uptime_secs
+                .map(|s| format!("{s:.0}"))
+                .unwrap_or_else(|| "n/a".into()),
         ),
         format!(
             "§7mem_rss=§f{} §7mem_peak=§f{} §7mem_virt=§f{} §7sys_total=§f{} §7sys_avail=§f{}",

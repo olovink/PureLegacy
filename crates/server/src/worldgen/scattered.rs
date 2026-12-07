@@ -1925,7 +1925,7 @@ mod tests {
         }
     }
 
-    pub(crate) fn generate_all(seed: i64, biome: Biome) -> MockWorld {
+    fn generate_all(seed: i64, biome: Biome) -> MockWorld {
         let mut world = MockWorld::new(biome);
         for cx in 0..28 {
             for cz in 0..28 {
@@ -1935,7 +1935,7 @@ mod tests {
         world
     }
 
-    pub(crate) fn count(world: &MockWorld, id: u8) -> usize {
+    fn count(world: &MockWorld, id: u8) -> usize {
         world
             .blocks
             .values()

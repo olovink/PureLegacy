@@ -19,11 +19,21 @@ pub(in crate::server::command) fn cmd_list(
         .filter(|p| p.completed_login)
         .map(|p| p.name.clone())
         .collect();
-    { let message = server.tf("player.players", &[&names.len(), &server.config.max_players, &if names.is_empty() {
-                "§7none".to_string()
-            } else {
-                names.join("§7, §f")
-            }]); origin.reply(server, message) };
+    {
+        let message = server.tf(
+            "player.players",
+            &[
+                &names.len(),
+                &server.config.max_players,
+                &if names.is_empty() {
+                    "§7none".to_string()
+                } else {
+                    names.join("§7, §f")
+                },
+            ],
+        );
+        origin.reply(server, message)
+    };
     false
 }
 
@@ -32,7 +42,17 @@ pub(in crate::server::command) fn cmd_ver(
     origin: &mut CommandOrigin<'_>,
     _args: &[&str],
 ) -> bool {
-    { let message = server.tf("player.mcpe_protocol", &[&server.config.name, &protocol::ids::MINECRAFT_VERSION_NETWORK, &protocol::ids::CURRENT_PROTOCOL]); origin.reply(server, message) };
+    {
+        let message = server.tf(
+            "player.mcpe_protocol",
+            &[
+                &server.config.name,
+                &protocol::ids::MINECRAFT_VERSION_NETWORK,
+                &protocol::ids::CURRENT_PROTOCOL,
+            ],
+        );
+        origin.reply(server, message)
+    };
     false
 }
 
@@ -53,7 +73,10 @@ pub(in crate::server::command) fn cmd_kick(
     };
     let targets = resolve_targets(server, origin, target);
     if targets.is_empty() {
-        { let message = server.tf("player.player_not_found", &[&target]); origin.reply(server, message) };
+        {
+            let message = server.tf("player.player_not_found", &[&target]);
+            origin.reply(server, message)
+        };
         return false;
     }
     let mut kicked = Vec::new();
@@ -69,7 +92,10 @@ pub(in crate::server::command) fn cmd_kick(
         server.on_disconnect(addr, &format!("kicked: {reason}"));
         kicked.push(name);
     }
-    { let message = server.tf("player.kicked", &[&kicked.join("§7, §f"), &reason]); origin.reply(server, message) };
+    {
+        let message = server.tf("player.kicked", &[&kicked.join("§7, §f"), &reason]);
+        origin.reply(server, message)
+    };
     false
 }
 
@@ -98,10 +124,7 @@ pub(in crate::server::command) fn cmd_give(
             );
             (Some(content_pkt), format!("Gave {} x{}", id, count))
         } else {
-            (
-                None,
-                "§cInventory full".to_string(),
-            )
+            (None, "§cInventory full".to_string())
         }
     };
     if let Some(pkt) = content_pkt {
@@ -123,7 +146,10 @@ pub(in crate::server::command) fn cmd_gamemode(
     let targets: Vec<SocketAddr> = if let Some(name) = args.get(1) {
         let t = resolve_targets(server, origin, name);
         if t.is_empty() {
-            { let message = server.tf("player.player_not_found", &[&name]); origin.reply(server, message) };
+            {
+                let message = server.tf("player.player_not_found", &[&name]);
+                origin.reply(server, message)
+            };
             return false;
         }
         t
@@ -168,14 +194,22 @@ pub(in crate::server::command) fn cmd_gamemode(
             Some(target_addr),
         );
         if origin.player_addr() != Some(target_addr) {
-            let message =
-                server.tf("player.your_gamemode_was_set_to", &[&gamemode_name(mode), &mode]);
+            let message = server.tf(
+                "player.your_gamemode_was_set_to",
+                &[&gamemode_name(mode), &mode],
+            );
             server.send_mcpe_one(target_addr, packets::text_system(&message));
         }
         names.push(target_name);
     }
     if !names.is_empty() {
-        { let message = server.tf("player.set_gamemode_of_to", &[&names.join("§7, §f"), &gamemode_name(mode), &mode]); origin.reply(server, message) };
+        {
+            let message = server.tf(
+                "player.set_gamemode_of_to",
+                &[&names.join("§7, §f"), &gamemode_name(mode), &mode],
+            );
+            origin.reply(server, message)
+        };
     }
     false
 }
@@ -187,25 +221,25 @@ pub(in crate::server::command) fn cmd_plugins(
 ) -> bool {
     let plugins = server.plugins.plugins();
     if plugins.is_empty() {
-        { let message = server.tf("player.plugins_0_none_dir", &[&server.plugins.plugins_dir().display()]); origin.reply(server, message) };
+        {
+            let message = server.tf(
+                "player.plugins_0_none_dir",
+                &[&server.plugins.plugins_dir().display()],
+            );
+            origin.reply(server, message)
+        };
         return false;
     }
 
     let mut names = Vec::with_capacity(plugins.len());
     for p in plugins {
-        let status = if p.enabled() {
-            "§a"
-        } else {
-            "§c"
-        };
-        names.push(format!(
-            "{}{} §7{}",
-            status,
-            p.name(),
-            p.version()
-        ));
+        let status = if p.enabled() { "§a" } else { "§c" };
+        names.push(format!("{}{} §7{}", status, p.name(), p.version()));
     }
-    { let message = server.tf("player.plugins", &[&plugins.len(), &names.join("§7, §f")]); origin.reply(server, message) };
+    {
+        let message = server.tf("player.plugins", &[&plugins.len(), &names.join("§7, §f")]);
+        origin.reply(server, message)
+    };
     false
 }
 
@@ -221,7 +255,10 @@ pub(in crate::server::command) fn cmd_kill(
             .find(|(_, p)| p.name.eq_ignore_ascii_case(name) && p.is_spawned())
             .map(|(addr, p)| (*addr, p.name.clone()));
         let Some((addr, display)) = found else {
-            { let message = server.tf("player.player_not_found", &[&name]); origin.reply(server, message) };
+            {
+                let message = server.tf("player.player_not_found", &[&name]);
+                origin.reply(server, message)
+            };
             return false;
         };
         // Only allow killing others if console/op context already passed permission check.
@@ -237,7 +274,10 @@ pub(in crate::server::command) fn cmd_kill(
                 return false;
             }
         }
-        { let message = server.tf("player.killed", &[&display]); origin.reply(server, message) };
+        {
+            let message = server.tf("player.killed", &[&display]);
+            origin.reply(server, message)
+        };
         addr
     } else {
         match origin {
@@ -249,7 +289,11 @@ pub(in crate::server::command) fn cmd_kill(
         }
     };
 
-    if !server.damage_player(target_addr, 1_000_000) {
+    if !server.damage_player(
+        target_addr,
+        1_000_000,
+        crate::server::player::DamageCause::Command,
+    ) {
         // If already dead or not damageable, still give feedback.
         let msg = "§cTarget cannot be killed right now.";
         origin.reply(server, msg);

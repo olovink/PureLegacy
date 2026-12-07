@@ -274,8 +274,7 @@ pub struct LoadedWorldData {
     pub modifications: ModMap,
     pub bedrock_chunks: Vec<RawBedrockChunk>,
     /// Persisted container block entities: position -> encoded slots.
-    pub block_entities:
-        HashMap<(i32, i32, i32), Vec<u8>, BuildHasherDefault<FxHasher>>,
+    pub block_entities: HashMap<(i32, i32, i32), Vec<u8>, BuildHasherDefault<FxHasher>>,
     /// Compact per-chunk index for lazy chunk loading (see `StoredChunkMeta`).
     pub stored_index: HashMap<(i32, i32), StoredChunkMeta, BuildHasherDefault<FxHasher>>,
 }
@@ -364,8 +363,7 @@ pub(super) struct ScanResult {
     pub modifications: ModMap,
     pub bedrock_chunks: Vec<RawBedrockChunk>,
     pub stored_index: HashMap<(i32, i32), StoredChunkMeta, BuildHasherDefault<FxHasher>>,
-    pub block_entities:
-        HashMap<(i32, i32, i32), Vec<u8>, BuildHasherDefault<FxHasher>>,
+    pub block_entities: HashMap<(i32, i32, i32), Vec<u8>, BuildHasherDefault<FxHasher>>,
 }
 
 pub(in crate::world_storage) fn load_db(

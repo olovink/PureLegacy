@@ -1,0 +1,24 @@
+# PureLegacy settings (pure.yml)
+# Copy to pure.yml. The server creates a default pure.yml when it is missing.
+# Unknown keys and malformed values are ignored, so a typo cannot prevent startup.
+
+chunk-sending:
+  # Chunks sent per player per tick (1..64).
+  per-tick: 32
+  # Chunks streamed around the spawn point before the player may spawn (1..64).
+  spawn-radius: 4
+
+world:
+  # true = keep the whole world in RAM at startup (Bukkit-style preload)
+  # false = compact index + on-demand chunk loading (low memory)
+  preload: false
+  # Max stored chunks kept in RAM when preload is false (LRU).
+  max-cached-chunks: 1024
+
+network:
+  query: true
+  # zlib level for batch packets, 0..9.
+  compression-level: 6
+
+plugins:
+  directory: "plugins"

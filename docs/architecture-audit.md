@@ -102,8 +102,8 @@
   тест с заранее заполненным каналом.
 - **Открыто**: подмена identity через неподписанный JWT (P1), наблюдаемость
   ошибок player save/flush (P2), политика malformed compressed batch (P2).
-- **Проверки на эту дату**: `cargo test --workspace` — 201 passed, 3 ignored,
-  0 failed (protocol 53, server 141, raknet 7).
+- **Проверки на эту дату**: `cargo test --workspace` — 202 passed, 3 ignored,
+  0 failed (protocol 53, server 141 + 1 integration, raknet 7).
 - Checkout теперь является git-репозиторием, поэтому замечание об отсутствии
   `.git` выше больше не актуально.
 - Полный каталог пакетов 113: [`protocol-113.md`](protocol-113.md).

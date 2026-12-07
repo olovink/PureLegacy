@@ -98,8 +98,8 @@ pub(crate) struct CommandBlockState {
 
 pub struct Server {
     pub config: Config,
-    pub(crate) rak: RakNet,
-    pub(crate) world: World,
+    pub rak: RakNet,
+    pub world: World,
     pub(crate) players: HashMap<SocketAddr, Player>,
     pub(crate) entities: EntityManager,
     pub(crate) admin: admin::AdminLists,

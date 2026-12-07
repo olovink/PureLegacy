@@ -152,7 +152,7 @@ impl LogRouter {
 }
 
 /// Owns the logger worker and drains its queue during normal shutdown.
-pub(super) struct LoggerGuard {
+pub struct LoggerGuard {
     tx: SyncSender<LogMessage>,
     worker: Option<JoinHandle<()>>,
     file_enabled: bool,
@@ -160,13 +160,13 @@ pub(super) struct LoggerGuard {
 }
 
 impl LoggerGuard {
-    pub(super) fn file_enabled(&self) -> bool {
+    pub fn file_enabled(&self) -> bool {
         self.file_enabled
     }
 
     /// Console command output bypasses the severity filter, but goes through
     /// the same formatter and output sinks as tracing events.
-    pub(super) fn console_message(&self, message: &str) {
+    pub fn console_message(&self, message: &str) {
         for line in message.lines().filter(|line| !line.is_empty()) {
             if self.tx.send(LogMessage::Console(line.to_string())).is_err() {
                 eprintln!("[PureLegacy logger] output worker stopped; console output was lost");
@@ -175,14 +175,14 @@ impl LoggerGuard {
         }
     }
 
-    pub(super) fn flush(&self) {
+    pub fn flush(&self) {
         let (tx, rx) = mpsc::sync_channel(0);
         if self.tx.send(LogMessage::Flush(tx)).is_ok() {
             let _ = rx.recv();
         }
     }
 
-    pub(super) fn shutdown(&mut self) {
+    pub fn shutdown(&mut self) {
         if self.stopped {
             return;
         }
@@ -456,7 +456,7 @@ fn open_log_file(path: &Path) -> Option<std::io::BufWriter<std::fs::File>> {
 
 /// Installs the global tracing subscriber and starts the serialized output
 /// worker. File rotation happens once at startup; older files remain compressed.
-pub(super) fn init_logging(
+pub fn init_logging(
     config: &crate::server::Config,
     printer: Option<Box<dyn rustyline::ExternalPrinter + Send>>,
 ) -> LoggerGuard {
@@ -526,7 +526,7 @@ pub(super) fn init_logging(
 }
 
 /// Removes terminal escapes before placing command output on RCON.
-pub(super) fn strip_ansi(input: &str) -> String {
+pub fn strip_ansi(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -576,7 +576,7 @@ mod ansi_tests {
 }
 
 #[cfg(windows)]
-pub(super) fn enable_ansi() {
+pub fn enable_ansi() {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetStdHandle(nStdHandle: u32) -> *mut core::ffi::c_void;

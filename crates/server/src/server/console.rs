@@ -11,7 +11,7 @@ use rustyline::validate::Validator;
 use rustyline::{Context, Editor, ExternalPrinter, Helper};
 use tokio::sync::mpsc;
 
-pub(crate) struct CommandHelper;
+pub struct CommandHelper;
 
 fn command_names() -> Vec<&'static str> {
     let mut names = Vec::new();

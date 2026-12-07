@@ -2,7 +2,7 @@
 
 use crate::server::{self, Config};
 
-pub(super) fn parse_args() -> Config {
+pub fn parse_args() -> Config {
     let mut config = Config::default();
     // Load server.properties first; CLI flags below override file values.
     server::config_file::load_default_into(&mut config);

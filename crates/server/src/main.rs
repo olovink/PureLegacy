@@ -1,17 +1,13 @@
-﻿pub mod blocks;
-mod cli;
-mod logging;
-pub mod profiler;
-mod server;
-mod world;
-mod world_storage;
-mod worldgen;
+﻿use purelegacy_server::cli;
+use purelegacy_server::logging;
+use purelegacy_server::profiler;
+use purelegacy_server::server;
+use purelegacy_server::server::query::QueryHandler;
+use purelegacy_server::server::rcon;
+use purelegacy_server::server::Server;
 
 use raknet::RakNet;
 use rand::Rng;
-use server::query::QueryHandler;
-use server::rcon;
-use server::Server;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;

@@ -569,13 +569,20 @@ pub(in crate::server::command) fn cmd_gamemode(
             };
             player.set_gamemode(mode);
             let runtime_id = player.runtime_id;
+            let entity_id = player.entity_id;
             let metadata = player.metadata();
             let target_name = player.name.clone();
             let spectator = player.is_spectator();
+            let creative = if spectator {
+                Vec::new()
+            } else {
+                crate::server::player::creative_items()
+            };
             let pkts = vec![
                 packets::set_player_game_type(player.client_friendly_gamemode()),
                 player.adventure_settings_packet(),
                 packets::set_entity_data(runtime_id, &metadata),
+                packets::container_set_content(121, entity_id, &creative, &[]),
             ];
             (pkts, runtime_id, metadata, target_name, spectator)
         };

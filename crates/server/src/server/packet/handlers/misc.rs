@@ -47,21 +47,38 @@ impl Server {
         body: &[u8],
     ) -> Result<(), String> {
         let requested = packets::parse_set_player_game_type(body).map_err(|e| e.to_string())?;
-        let (wire_mode, settings, resend) = {
+        let (wire_mode, settings, resend, changed, entity_id, creative) = {
             let Some(player) = self.players.get_mut(&addr) else {
                 return Ok(());
             };
+            let before = player.gamemode;
             // Only operators change gamemode; `Player` decides + reports resend.
             let (_mode_inner, resend_inner) = player.request_set_gamemode(requested);
+            let changed = player.gamemode != before;
+            let creative = if player.is_spectator() {
+                Vec::new()
+            } else {
+                crate::server::player::creative_items()
+            };
             (
                 player.client_friendly_gamemode(),
                 player.adventure_settings_packet(),
                 resend_inner,
+                changed,
+                player.entity_id,
+                creative,
             )
         };
 
-        if resend {
-            self.send_mcpe(addr, &[packets::set_player_game_type(wire_mode), settings]);
+        if resend || changed {
+            self.send_mcpe(
+                addr,
+                &[
+                    packets::set_player_game_type(wire_mode),
+                    settings,
+                    packets::container_set_content(121, entity_id, &creative, &[]),
+                ],
+            );
         }
         Ok(())
     }

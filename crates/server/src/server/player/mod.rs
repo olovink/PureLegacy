@@ -17,7 +17,7 @@ pub mod persistence;
 pub use permissions::default_permissions;
 pub use fall::fall_damage;
 pub use geometry::{face_offset, normalize_hotbar};
-pub use inventory::{InventoryTransactionResult, PendingInventoryTransaction};
+pub use inventory::{creative_items, InventoryTransactionResult, PendingInventoryTransaction};
 
 use protocol::types::{self, Item};
 use std::collections::{HashSet, VecDeque};
@@ -593,6 +593,21 @@ mod tests {
         assert_eq!(slots[0], Item::new(263, 0, 2));
         assert!(p.current_transaction.is_empty());
         assert!(p.open_window.is_none());
+    }
+
+    #[test]
+    fn creative_items_cover_the_block_registry_without_air() {
+        let items = inventory::creative_items();
+        assert!(items.len() > 100, "creative list too small: {}", items.len());
+        assert!(items.iter().all(|i| i.id > 0 && i.count == 1 && !i.is_air()));
+        assert!(items.iter().any(|i| i.id == 1), "stone missing");
+        assert!(
+            items.iter().any(|i| i.id == 5 && i.damage == 1),
+            "spruce planks variant missing"
+        );
+        assert!(items
+            .iter()
+            .all(|i| crate::blocks::block_name(i.id as u8, i.damage as u8) != "unknown"));
     }
 
     #[test]

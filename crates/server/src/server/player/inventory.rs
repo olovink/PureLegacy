@@ -30,6 +30,30 @@ pub enum InventoryTransactionResult {
     Rejected,
 }
 
+/// Every placeable block state the legacy registry distinguishes, used to
+/// populate the creative inventory window (`ContainerSetContent` 121).
+pub fn creative_items() -> Vec<Item> {
+    let mut items = Vec::new();
+    for id in 1..=255u8 {
+        if !crate::blocks::can_be_placed(id) {
+            continue;
+        }
+        let class = crate::blocks::block_class(id);
+        if class.name() == "unknown" {
+            continue;
+        }
+        let names = class.meta_names();
+        if names.is_empty() {
+            items.push(Item::new(id as i32, 0, 1));
+        } else {
+            for &(meta, _) in names {
+                items.push(Item::new(id as i32, meta as i16, 1));
+            }
+        }
+    }
+    items
+}
+
 impl Player {
     pub fn held_inventory_slot(&self) -> Option<usize> {
         let held = self.held_slot as usize;

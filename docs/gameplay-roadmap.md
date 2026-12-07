@@ -27,6 +27,8 @@ protocol 113 (новые поля, палитры и Data3D не использ�
 - Movement (`MovePlayer`), teleport (`/tp`, `/spawn`) и respawn идут через
   единый authoritative-путь: clamp → chunk-view reorder → MovePlayer+Respawn.
 - Block break/place, tool durability, inventory/hotbar sync, held item.
+- Creative-окно (`ContainerSetContent` 121) заполняется из реестра блоков,
+  поэтому в креативе доступен весь зарегистрированный набор блоков.
 - Commands, permissions/op, gamemode, chat/console, query, RCON.
 - Persistence игрока в LevelDB (`player:<lowercase name>`).
 

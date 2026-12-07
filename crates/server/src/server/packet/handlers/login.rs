@@ -3,7 +3,7 @@ use protocol::{ids, login, packets};
 use std::net::SocketAddr;
 use tracing::{debug, info, warn};
 
-use crate::server::player::{random_uuid_wire, sanitize_name, Player, MAX_RADIUS};
+use crate::server::player::{creative_items, random_uuid_wire, sanitize_name, Player, MAX_RADIUS};
 use crate::server::Server;
 
 const MAX_SKIN_ID_LENGTH: usize = 128;
@@ -184,6 +184,11 @@ impl Server {
         let held_item = p.held_item();
         let held_inventory_slot = p.held_inventory_slot().map_or(-1, |slot| slot as i32);
         let (sx, sy, sz) = self.world.spawn_point();
+        let creative = if p.is_spectator() {
+            Vec::new()
+        } else {
+            creative_items()
+        };
         let mut pkts = vec![
             packets::start_game(
                 entity_id,
@@ -207,7 +212,7 @@ impl Server {
             packets::set_player_game_type(gamemode),
             packets::container_set_content(0, entity_id, &inventory, &hotbar),
             packets::container_set_content(120, entity_id, &armor, &[]),
-            packets::container_set_content(121, entity_id, &[], &[]),
+            packets::container_set_content(121, entity_id, &creative, &[]),
             // Tell the client which hotbar slot/item is in hand after the
             // authoritative contents above. Protocol 113 uses 9-44 for real
             // inventory slots and 255 for "no slot" (PMMP MobEquipmentPacket).

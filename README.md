@@ -106,9 +106,12 @@ plugins/      # Плагины для загрузки сервером
 
 ## Документация
 
-- [`docs/protocol-113.md`](docs/protocol-113.md) — заметки по протоколу 113
+Онлайн-версия: <https://olovink.github.io/PureLegacy/>
+
+- [`docs/protocol-113.md`](docs/protocol-113.md) — протокол 113: каталог всех пакетов, payload и кодеки
 - [`docs/gameplay-roadmap.md`](docs/gameplay-roadmap.md) — roadmap по геймплею
 - [`docs/plugins.md`](docs/plugins.md) — нативные плагины (C ABI)
+- [`docs/architecture-audit.md`](docs/architecture-audit.md) — архитектурный аудит
 
 ## Тесты
 

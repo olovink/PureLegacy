@@ -78,3 +78,7 @@ cargo build --release
 
 Then copy the built library into `plugins/`.
 
+The loader scans the directory for `.dll`/`.so`/`.dylib` files and does not
+depend on the file name (entries are loaded in path order), so the library can be
+renamed, e.g. `status_tip.dll`.
+

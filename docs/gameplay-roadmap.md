@@ -44,24 +44,21 @@ protocol 113 (новые поля, палитры и Data3D не использ�
 - Поблизости лежащие одинаковые стаки item entity могут сливаться в один.
 - Без NBT у item entity.
 
-### Уже есть в protocol-крейте, но ещё не включено в gameplay
+### Кодеки и gameplay
 
-`AddEntity` (мобы), `SetEntityLink`, `HurtArmor`, `ChangeDimension`,
-`GameRulesChanged`, `SpawnExperienceOrb`, `SetEntityData`, `Container*`,
-`CraftingData` и парсеры `Interact`, `Respawn`, `ContainerSetSlot`,
-`MobArmorEquipment`.
+Полный статус каждого пакета (направление, payload, builder/parser) ведётся в
+[`protocol-113.md`](protocol-113.md) и не дублируется здесь. Наличие кодека не
+означает, что действие включено в gameplay-flow: неподдержанные операции пока
+только разбираются и игнорируются либо явно отмечаются как неподдержанные.
 
-Пакеты `SetTime`, `SetDifficulty`, `PlaySound`, `StopSound`, `SetTitle`,
-`ShowCredits` и `Transfer` уже включены в gameplay через команды `/time`,
-`/difficulty`, `/playsound`, `/stopsound`, `/title`, `/credits` и `/transfer`.
-`SetEntityMotion` используется для melee-knockback, `Camera` — через `/camera`.
+Уже включены в gameplay: `SetTime`, `SetDifficulty`, `PlaySound`, `StopSound`,
+`SetTitle`, `ShowCredits`, `Transfer`, `SetEntityMotion` (melee-knockback) и
+`Camera` (`/camera`).
 
-В protocol-крейте также есть wire builders/parsers для многих объявленных
-пакетов 113: включая resource-pack chunks, map data, entity effects/links,
-paintings/explosions, equipment, legacy inventory/crafting input, player input,
-command-block update и ShowStoreOffer. Наличие codec не означает, что
-соответствующее действие включено в gameplay-flow: unsupported игровые операции
-пока только разбираются и игнорируются либо явно отмечаются как неподдержанные.
+Готовы в protocol-крейте, но ещё не включены в gameplay: `AddEntity` (мобы),
+`SetEntityLink`, `HurtArmor`, `ChangeDimension`, `GameRulesChanged`,
+`SpawnExperienceOrb`, `SetEntityData`, `Container*`, `CraftingData`, а также
+парсеры `Interact`, `ContainerSetSlot`, `MobArmorEquipment`.
 
 ## Порядок работ
 
@@ -176,16 +173,17 @@ command-block update и ShowStoreOffer. Наличие codec не означае
 
 ## Ближайший практический шаг
 
-E1 + E2 уже дают видимый результат: предметы падают, лежат в мире и
-подбираются, а entity-инфраструктура готова для мобов и combat.
+E1–E3 уже дают видимый результат: предметы падают, лежат в мире и подбираются,
+работают health/damage/death/respawn, а entity-инфраструктура готова для мобов
+и combat.
 
 Дальше по приоритету:
 
-1. **E3**: health/damage/death/respawn (fall damage, lava, void, `SetHealth`,
-   `EntityEvent`, блокировка movement после смерти).
-2. **E2.1**: merge одинаковых item-стаков и `SetEntityMotion` при броске.
-3. **E5**: block entities (сундуки/таблички) и `UpdateBlock` с обновлением
+1. **E4**: inventory/containers/crafting — полная модель стака,
+   `InventoryAction`, `ContainerSetSlot/Content/Data`, рецепты и броня.
+2. **E5**: block entities (сундуки/таблички) и `UpdateBlock` с обновлением
    соседей.
-4. **E6**: первые мобы на готовом `EntityManager` + простой AI.
+3. **E6**: первые мобы на готовом `EntityManager` + простой AI.
+4. **E7**: сохранение и восстановление сущностей.
 
 Профилировать после каждого этапа: `PURELEGACY_PROFILE=1`, `/profiler`.

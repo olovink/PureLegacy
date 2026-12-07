@@ -9,9 +9,14 @@ debug/
 /.idea/
 /.aiforopenide/
 server.properties
+/pure.yml
+/examples/
 
 # Rust
 **/*.rs.bk
 *.pdb
 **/mutants.out*/
 rustc-ice-*.txt
+
+# AI for OpenIDE — local agent state (chat transcripts, memory, snapshots; may contain secrets).
+!.aiforopenide/config.json

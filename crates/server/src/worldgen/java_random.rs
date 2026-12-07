@@ -42,7 +42,8 @@ impl JavaRandom {
         loop {
             let bits = self.next(31);
             let value = bits % bound;
-            if bits - value + (bound - 1) >= 0 {
+            // Java int arithmetic wraps; `bits + bound - 1` can overflow i32.
+            if bits.wrapping_sub(value).wrapping_add(bound - 1) >= 0 {
                 return value;
             }
         }
@@ -75,5 +76,36 @@ mod tests {
         assert_eq!(r.next_int(), -1155484576);
         assert_eq!(r.next_int(), -723955400);
         assert_eq!(r.next_int(), 1033096058);
+    }
+
+    #[test]
+    fn bounded_int_handles_java_overflow() {
+        // Force the next 31-bit draw to be i32::MAX by inverting one LCG step:
+        // state1 = state0 * MULTIPLIER + ADDEND, and next(31) = state1 >> 17.
+        const MULT: u64 = 0x5DEECE66D;
+        const ADD: u64 = 0xB;
+        const MASK_U: u64 = (1u64 << 48) - 1;
+        let mut inv: u64 = 1;
+        for _ in 0..6 {
+            inv = inv.wrapping_mul(2u64.wrapping_sub(MULT.wrapping_mul(inv)));
+        }
+        inv &= MASK_U;
+        let state1: u64 = 0x7FFF_FFFFu64 << 17;
+        let state0 = state1.wrapping_sub(ADD).wrapping_mul(inv) & MASK_U;
+        let mut r = JavaRandom::new((state0 ^ MULT) as i64);
+        let bits = {
+            let mut peek = r.clone();
+            peek.next(31)
+        };
+        assert_eq!(bits, i32::MAX);
+        let value = bits % 6;
+        assert!(
+            bits.checked_sub(value)
+                .and_then(|v| v.checked_add(5))
+                .is_none(),
+            "test must exercise the overflowing rejection check"
+        );
+        let got = r.next_int_bounded(6);
+        assert!((0..6).contains(&got));
     }
 }

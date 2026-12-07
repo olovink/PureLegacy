@@ -15,6 +15,7 @@ pub mod pop_worker;
 pub mod populate;
 pub mod populator;
 pub mod primer;
+pub mod scattered;
 pub mod settings;
 pub mod structures;
 

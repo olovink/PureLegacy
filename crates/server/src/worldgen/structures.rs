@@ -376,10 +376,9 @@ pub fn generate_mineshaft(
 }
 
 pub fn generate_temple(world: &mut impl GenWorld, seed: i64, chunk_x: i32, chunk_z: i32) -> bool {
-    // Do not emit the old placeholder perimeter: it was only a 9x9 sandstone
-    // outline, not a temple, and appeared as an unexplained square in terrain.
-    let _ = (world, seed, chunk_x, chunk_z);
-    false
+    // `MapGenScatteredFeature`: desert pyramid / jungle temple / swamp hut /
+    // igloo, placed on the vanilla 32-chunk region grid.
+    super::scattered::generate_scattered(world, seed, chunk_x, chunk_z)
 }
 
 #[cfg(test)]

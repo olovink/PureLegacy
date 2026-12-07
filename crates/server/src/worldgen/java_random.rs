@@ -25,7 +25,6 @@ impl JavaRandom {
         (self.seed >> (48 - bits as i64)) as i32
     }
 
-    #[cfg(test)]
     pub fn next_int(&mut self) -> i32 {
         self.next(32)
     }

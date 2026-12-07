@@ -141,6 +141,21 @@ impl BoundingBox {
             && self.min_y <= other.max_y
     }
 
+    pub(crate) fn intersects_xz(&self, min_x: i32, min_z: i32, max_x: i32, max_z: i32) -> bool {
+        self.max_x >= min_x && self.min_x <= max_x && self.max_z >= min_z && self.min_z <= max_z
+    }
+
+    pub(crate) fn create_proper(x1: i32, y1: i32, z1: i32, x2: i32, y2: i32, z2: i32) -> Self {
+        Self::new(
+            x1.min(x2),
+            y1.min(y2),
+            z1.min(z2),
+            x1.max(x2),
+            y1.max(y2),
+            z1.max(z2),
+        )
+    }
+
     pub(crate) fn is_inside(&self, x: i32, y: i32, z: i32) -> bool {
         x >= self.min_x
             && x <= self.max_x

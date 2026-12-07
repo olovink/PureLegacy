@@ -60,6 +60,19 @@ pub trait ChunkGenerator: Send + Sync {
     fn generate_chunk(&self, chunk_x: i32, chunk_z: i32) -> GeneratedChunk {
         self.generate_base_chunk(chunk_x, chunk_z)
     }
+
+    /// Biome lookup for a rectangular area. Structure placement scans large
+    /// squares; implementations backed by a `BiomeProvider` override this with
+    /// one batched layer call.
+    fn biomes_in_area(&self, x: i32, z: i32, width: i32, height: i32) -> Vec<Biome> {
+        let mut out = Vec::with_capacity((width.max(0) * height.max(0)) as usize);
+        for dz in 0..height {
+            for dx in 0..width {
+                out.push(self.biome_at(x + dx, z + dz));
+            }
+        }
+        out
+    }
 }
 
 impl<T: ChunkGenerator + ?Sized> ChunkGenerator for std::sync::Arc<T> {
@@ -77,6 +90,10 @@ impl<T: ChunkGenerator + ?Sized> ChunkGenerator for std::sync::Arc<T> {
 
     fn settings(&self) -> &ChunkGeneratorSettings {
         (**self).settings()
+    }
+
+    fn biomes_in_area(&self, x: i32, z: i32, width: i32, height: i32) -> Vec<Biome> {
+        (**self).biomes_in_area(x, z, width, height)
     }
 }
 
@@ -611,6 +628,10 @@ impl ChunkGenerator for WorldGenerator {
     #[inline]
     fn settings(&self) -> &ChunkGeneratorSettings {
         WorldGenerator::settings(self)
+    }
+
+    fn biomes_in_area(&self, x: i32, z: i32, width: i32, height: i32) -> Vec<Biome> {
+        self.biome_provider.get_biomes(x, z, width, height)
     }
 }
 

@@ -84,6 +84,9 @@ pub struct PopulationWorkspace<'a, V: ModificationView> {
     write_bits: Box<[u8]>,
     /// `worldObj.getSeaLevel()` (`ChunkGeneratorSettings.seaLevel`).
     sea_level: i32,
+    /// Fallback biome lookup outside the loaded 3x3 neighbourhood. Vanilla
+    /// structure placement queries biomes far outside the chunks it writes.
+    biome_source: Option<Arc<dyn super::generator::ChunkGenerator>>,
 }
 
 impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
@@ -104,12 +107,20 @@ impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
             touched: FxHashSet::default(),
             write_bits: vec![0u8; 48 * 48 * 128 / 8].into_boxed_slice(),
             sea_level: SEA_LEVEL,
+            biome_source: None,
         }
     }
 
     /// Set the sea level reported to population (`world.setSeaLevel`).
     pub fn with_sea_level(mut self, sea_level: i32) -> Self {
         self.sea_level = sea_level;
+        self
+    }
+
+    /// Provide the generator's biome lookup for positions outside the 3x3
+    /// neighbourhood (structure placement scans wider areas).
+    pub fn with_biome_source(mut self, source: Arc<dyn super::generator::ChunkGenerator>) -> Self {
+        self.biome_source = Some(source);
         self
     }
 
@@ -224,7 +235,26 @@ impl<V: ModificationView> GenWorld for PopulationWorkspace<'_, V> {
     fn biome(&self, x: i32, z: i32) -> Biome {
         match self.chunk_at(x >> 4, z >> 4) {
             Some(chunk) => chunk.biome_at(x & 15, z & 15),
-            None => Biome::from_id(0),
+            None => self
+                .biome_source
+                .as_ref()
+                .map(|source| source.biome_at(x, z))
+                .unwrap_or(Biome::from_id(0)),
+        }
+    }
+
+    fn biomes_in_area(&self, x: i32, z: i32, width: i32, height: i32) -> Vec<Biome> {
+        match &self.biome_source {
+            Some(source) => source.biomes_in_area(x, z, width, height),
+            None => {
+                let mut out = Vec::with_capacity((width.max(0) * height.max(0)) as usize);
+                for dz in 0..height {
+                    for dx in 0..width {
+                        out.push(self.biome(x + dx, z + dz));
+                    }
+                }
+                out
+            }
         }
     }
 

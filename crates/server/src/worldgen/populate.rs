@@ -327,6 +327,11 @@ pub fn populate_chunk(
             ^ seed,
     );
 
+    // Vanilla generates the ocean monument first, then the other structures.
+    if map_features_enabled {
+        let _ = super::ocean_monument::generate_ocean_monument(world, seed, chunk_x, chunk_z);
+    }
+
     // Vanilla generates villages before lakes. A generated village suppresses
     // the water-lake roll for this chunk, matching `flag` in
     // `ChunkGeneratorOverworld.populate`.

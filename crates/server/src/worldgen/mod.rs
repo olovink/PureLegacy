@@ -12,6 +12,7 @@ pub mod java_random;
 pub mod mapgen;
 pub mod mineshaft;
 pub mod noise112;
+pub mod ocean_monument;
 pub mod pop_worker;
 pub mod populate;
 pub mod populator;

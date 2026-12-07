@@ -139,6 +139,7 @@ impl World {
                 settings: self.generator.settings().clone(),
                 sea_level: self.generator.sea_level(),
                 map_features_enabled: true,
+                biome_source: Arc::clone(&self.generator),
             })
         };
         if let Err(job) = enqueue_result {
@@ -186,9 +187,7 @@ impl World {
             // Persist only chunks that have runtime modifications or were loaded
             // from storage. Purely generated/populated chunks are deterministic
             // and can be regenerated on restart, avoiding heavy DB writes.
-            if self.modifications.contains_key(&(cx, cz))
-                || self.stored_contains(&(cx, cz))
-            {
+            if self.modifications.contains_key(&(cx, cz)) || self.stored_contains(&(cx, cz)) {
                 self.mark_save_dirty(cx, cz);
             }
             if (cx, cz) != center {

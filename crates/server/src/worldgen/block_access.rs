@@ -12,6 +12,17 @@ pub trait GenWorld {
     fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8, meta: u8);
     fn biome(&self, x: i32, z: i32) -> Biome;
 
+    /// Batched biome query used by structure placement.
+    fn biomes_in_area(&self, x: i32, z: i32, width: i32, height: i32) -> Vec<Biome> {
+        let mut out = Vec::with_capacity((width.max(0) * height.max(0)) as usize);
+        for dz in 0..height {
+            for dx in 0..width {
+                out.push(self.biome(x + dx, z + dz));
+            }
+        }
+        out
+    }
+
     #[inline]
     fn id(&self, x: i32, y: i32, z: i32) -> u8 {
         self.block(x, y, z).0

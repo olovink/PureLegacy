@@ -28,6 +28,8 @@ pub struct PopJob {
     pub sea_level: i32,
     /// `WorldInfo.isMapFeaturesEnabled()`.
     pub map_features_enabled: bool,
+    /// Generator biome lookup for structure placement outside the 3x3 area.
+    pub biome_source: std::sync::Arc<dyn super::generator::ChunkGenerator>,
 }
 
 pub struct PopResult {
@@ -117,7 +119,8 @@ fn worker_loop(job_rx: Arc<Mutex<Receiver<PopJob>>>, res_tx: SyncSender<PopResul
             let _prof = crate::profiler::scope("world.populate_chunk");
             let mut workspace =
                 PopulationWorkspace::new(job.cx, job.cz, job.chunks, &job.modifications)
-                    .with_sea_level(job.sea_level);
+                    .with_sea_level(job.sea_level)
+                    .with_biome_source(job.biome_source);
             populate::populate_chunk(
                 &mut workspace,
                 job.cx,

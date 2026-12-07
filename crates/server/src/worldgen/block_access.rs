@@ -12,6 +12,11 @@ pub trait GenWorld {
     fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8, meta: u8);
     fn biome(&self, x: i32, z: i32) -> Biome;
 
+    /// Queue a chest minecart for the game thread. World generation runs on a
+    /// worker and cannot touch entities directly; the population result carries
+    /// the request and the server spawns it when the chunk is applied.
+    fn spawn_minecart_chest(&mut self, _spawn: MinecartSpawn) {}
+
     /// Batched biome query used by structure placement.
     fn biomes_in_area(&self, x: i32, z: i32, width: i32, height: i32) -> Vec<Biome> {
         let mut out = Vec::with_capacity((width.max(0) * height.max(0)) as usize);
@@ -61,6 +66,17 @@ pub trait GenWorld {
         }
         0
     }
+}
+
+/// A chest minecart produced by a population pass. Loot is generated on the
+/// game thread from `loot_seed`, keeping world generation free of gameplay
+/// item tables.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinecartSpawn {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub loot_seed: i64,
 }
 
 pub fn is_liquid(id: u8) -> bool {

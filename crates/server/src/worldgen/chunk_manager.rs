@@ -29,7 +29,7 @@ type FxHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 type FxHashSet<K> = HashSet<K, BuildHasherDefault<FxHasher>>;
 
 use super::biome::Biome;
-use super::block_access::GenWorld;
+use super::block_access::{GenWorld, MinecartSpawn};
 use super::generator::{GeneratedChunk, MAX_GEN_HEIGHT, SEA_LEVEL};
 
 /// Read-only view of the sparse modification overlay.
@@ -63,6 +63,8 @@ pub struct PopulationChanges {
     pub writes: FxHashMap<(i32, i32, i32), PopulationWrite>,
     /// Chunks containing at least one write (always inside the 3x3 workspace).
     pub touched: FxHashSet<(i32, i32)>,
+    /// Entities (chest minecarts) the pass wants spawned in the live world.
+    pub minecart_spawns: Vec<MinecartSpawn>,
 }
 
 /// Isolated 3x3 chunk workspace used by one population pass.
@@ -80,6 +82,7 @@ pub struct PopulationWorkspace<'a, V: ModificationView> {
     global_empty: bool,
     writes: FxHashMap<(i32, i32, i32), PopulationWrite>,
     touched: FxHashSet<(i32, i32)>,
+    minecart_spawns: Vec<MinecartSpawn>,
     /// Bitset for 48x48x128 3x3 area: fast negative lookup for writes.
     write_bits: Box<[u8]>,
     /// `worldObj.getSeaLevel()` (`ChunkGeneratorSettings.seaLevel`).
@@ -105,6 +108,7 @@ impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
             global_empty,
             writes: FxHashMap::default(),
             touched: FxHashSet::default(),
+            minecart_spawns: Vec::new(),
             write_bits: vec![0u8; 48 * 48 * 128 / 8].into_boxed_slice(),
             sea_level: SEA_LEVEL,
             biome_source: None,
@@ -174,6 +178,7 @@ impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
         PopulationChanges {
             writes: self.writes,
             touched: self.touched,
+            minecart_spawns: self.minecart_spawns,
         }
     }
 }
@@ -230,6 +235,14 @@ impl<V: ModificationView> GenWorld for PopulationWorkspace<'_, V> {
             },
         );
         self.touched.insert(chunk);
+    }
+
+    fn spawn_minecart_chest(&mut self, spawn: MinecartSpawn) {
+        // Only keep spawns inside the workspace the pass is allowed to touch.
+        let chunk = (spawn.x.floor() as i32 >> 4, spawn.z.floor() as i32 >> 4);
+        if self.chunk_at(chunk.0, chunk.1).is_some() {
+            self.minecart_spawns.push(spawn);
+        }
     }
 
     fn biome(&self, x: i32, z: i32) -> Biome {

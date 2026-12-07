@@ -64,6 +64,7 @@ pub mod config_file;
 pub mod console;
 
 pub mod entity;
+pub mod loot;
 pub(crate) mod net_compress;
 pub mod packet;
 pub mod player;

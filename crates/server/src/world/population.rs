@@ -174,6 +174,7 @@ impl World {
                 self.insert_modification((x, y, z), state);
             }
         }
+        self.pending_minecart_spawns.extend(changes.minecart_spawns);
 
         // Population always finalises the centre, even when this pass happened
         // to emit no blocks, because the chunk's persisted state changes.
@@ -199,6 +200,14 @@ impl World {
             }
         }
         true
+    }
+
+    /// Drain chest minecarts produced by population passes. The entity
+    /// manager lives on the server, so the world only queues them.
+    pub fn take_pending_minecart_spawns(
+        &mut self,
+    ) -> Vec<crate::worldgen::block_access::MinecartSpawn> {
+        std::mem::take(&mut self.pending_minecart_spawns)
     }
 
     pub(super) fn population_result_is_current(&self, ticket: &PopulationTicket) -> bool {

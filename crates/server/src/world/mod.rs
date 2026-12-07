@@ -207,6 +207,9 @@ pub struct World {
     /// Chunks whose serialized data changed after being cached/sent.
     /// Populators can write into adjacent chunks; those must be re-sent.
     dirty_chunks: std::collections::HashSet<(i32, i32)>,
+    /// Chest minecarts requested by population passes. Drained by the game
+    /// thread, which owns the entity manager.
+    pending_minecart_spawns: Vec<crate::worldgen::block_access::MinecartSpawn>,
     /// Chunks that need to be persisted, with the contents generation.
     save_dirty: HashMap<(i32, i32), u64>,
     /// Chunks currently being written by the storage worker.
@@ -263,6 +266,7 @@ impl World {
             world_loaded: true,
             load_total: 0,
             dirty_chunks: std::collections::HashSet::new(),
+            pending_minecart_spawns: Vec::new(),
             save_dirty: HashMap::new(),
             save_inflight: HashMap::new(),
             save_snapshots: HashMap::new(),
@@ -323,6 +327,7 @@ impl World {
                     world_loaded: false,
                     load_total: 0,
                     dirty_chunks: std::collections::HashSet::new(),
+                    pending_minecart_spawns: Vec::new(),
                     save_dirty: HashMap::new(),
                     save_inflight: HashMap::new(),
                     save_snapshots: HashMap::new(),

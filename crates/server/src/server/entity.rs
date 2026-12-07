@@ -45,7 +45,13 @@ const ITEM_POSITION_PACKET_INTERVAL_TICKS: u32 = 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityKind {
     Item,
+    /// Chest minecart spawned in mineshaft corridors.
+    MinecartChest,
 }
+
+/// Bedrock 1.1.5 (protocol 113) entity type id for a chest minecart.
+/// Reference: LiteCore `MinecartChest::NETWORK_ID = 98`.
+pub const ENTITY_TYPE_MINECART_CHEST: u32 = 98;
 
 #[derive(Debug, Clone)]
 pub struct Entity {
@@ -62,6 +68,8 @@ pub struct Entity {
     pub on_ground: bool,
     /// Item stack for `EntityKind::Item`.
     pub item: Option<Item>,
+    /// Container contents for `EntityKind::MinecartChest`.
+    pub loot: Option<Vec<Item>>,
 }
 
 impl Entity {
@@ -89,6 +97,32 @@ impl Entity {
             age: 0,
             on_ground: false,
             item: Some(item),
+            loot: None,
+        }
+    }
+
+    fn new_minecart_chest(
+        unique_id: i64,
+        runtime_id: u64,
+        loot: Vec<Item>,
+        x: f32,
+        y: f32,
+        z: f32,
+    ) -> Self {
+        Self {
+            unique_id,
+            runtime_id,
+            kind: EntityKind::MinecartChest,
+            x,
+            y,
+            z,
+            vx: 0.0,
+            vy: 0.0,
+            vz: 0.0,
+            age: 0,
+            on_ground: true,
+            item: None,
+            loot: Some(loot),
         }
     }
 
@@ -97,7 +131,8 @@ impl Entity {
         ((self.x.floor() as i32) >> 4, (self.z.floor() as i32) >> 4)
     }
 
-    fn add_packets(&self) -> [Vec<u8>; 2] {
+    fn add_packets(&self) -> Vec<Vec<u8>> {
+        let metadata = base_metadata();
         match self.kind {
             EntityKind::Item => {
                 let item = self.item.clone().unwrap_or(Item::AIR);
@@ -115,22 +150,41 @@ impl Entity {
                 // LiteCore's Item::spawnTo sends AddItemEntity followed by
                 // the normal Entity metadata packet. Metadata is not part of
                 // the AddItemEntity wire format.
-                let metadata: Metadata = vec![
-                    (protocol::types::DATA_FLAGS, MetaValue::Long(0)),
-                    (protocol::types::DATA_AIR, MetaValue::Short(400)),
-                    (protocol::types::DATA_MAX_AIR, MetaValue::Short(400)),
-                    (
-                        protocol::types::DATA_NAMETAG,
-                        MetaValue::String(String::new()),
-                    ),
-                    (protocol::types::DATA_LEAD_HOLDER_EID, MetaValue::Long(-1)),
-                    (protocol::types::DATA_SCALE, MetaValue::Float(1.0)),
-                ];
                 let metadata = packets::set_entity_data(self.runtime_id, &metadata);
-                [add, metadata]
+                vec![add, metadata]
+            }
+            EntityKind::MinecartChest => {
+                let add = packets::add_entity(
+                    self.unique_id,
+                    self.runtime_id,
+                    ENTITY_TYPE_MINECART_CHEST,
+                    (self.x, self.y, self.z),
+                    (0.0, 0.0, 0.0),
+                    0.0,
+                    0.0,
+                    &[],
+                    &metadata,
+                    &[],
+                );
+                vec![add]
             }
         }
     }
+}
+
+/// Metadata shared by the simple entity kinds PureLegacy streams.
+fn base_metadata() -> Metadata {
+    vec![
+        (protocol::types::DATA_FLAGS, MetaValue::Long(0)),
+        (protocol::types::DATA_AIR, MetaValue::Short(400)),
+        (protocol::types::DATA_MAX_AIR, MetaValue::Short(400)),
+        (
+            protocol::types::DATA_NAMETAG,
+            MetaValue::String(String::new()),
+        ),
+        (protocol::types::DATA_LEAD_HOLDER_EID, MetaValue::Long(-1)),
+        (protocol::types::DATA_SCALE, MetaValue::Float(1.0)),
+    ]
 }
 
 #[derive(Debug, Default)]
@@ -229,6 +283,20 @@ impl EntityManager {
         let entity = Entity::new_item(unique_id, runtime_id, remaining, x, y, z, vx, vy, vz);
         self.insert(entity);
         unique_id
+    }
+
+    /// Spawn a chest minecart with already-generated loot.
+    pub fn spawn_minecart_chest(&mut self, loot: Vec<Item>, x: f32, y: f32, z: f32) -> i64 {
+        let (unique_id, runtime_id) = self.ids.allocate();
+        let entity = Entity::new_minecart_chest(unique_id, runtime_id, loot, x, y, z);
+        self.insert(entity);
+        unique_id
+    }
+
+    pub fn minecarts(&self) -> impl Iterator<Item = &Entity> {
+        self.entities
+            .values()
+            .filter(|e| e.kind == EntityKind::MinecartChest)
     }
 
     /// Find a nearby item entity with the same stack that no player has seen
@@ -546,10 +614,42 @@ impl Server {
         self.entities.spawn_item(item, x, y, z, vx, vy, vz)
     }
 
+    /// Remove a chest minecart and scatter its contents as item entities.
+    pub(crate) fn destroy_minecart(&mut self, id: i64) {
+        let Some((entity, known)) = self.entities.remove(id) else {
+            return;
+        };
+        let remove = packets::remove_entity(entity.unique_id);
+        for addr in known {
+            self.send_mcpe_one(addr, remove.clone());
+        }
+        for (index, item) in entity.loot.unwrap_or_default().into_iter().enumerate() {
+            let phase = index as f32 * 1.7;
+            self.spawn_item_entity(
+                item,
+                entity.x,
+                entity.y + 0.25,
+                entity.z,
+                phase.sin() * 0.12,
+                0.18,
+                phase.cos() * 0.12,
+            );
+        }
+    }
+
     /// Modern tick hook: physics, movement broadcast, pickup and per-player
     /// visibility diff against the already-sent chunk view.
     pub(crate) fn tick_entities(&mut self) {
         let _prof = crate::profiler::scope("server.tick_entities");
+
+        // Chest minecarts requested by population passes. Generation runs on
+        // workers, so the world only queues the request; loot and entity ids
+        // are created here on the game thread.
+        for spawn in self.world.take_pending_minecart_spawns() {
+            let loot = crate::server::loot::mineshaft_loot(spawn.loot_seed);
+            self.entities
+                .spawn_minecart_chest(loot, spawn.x, spawn.y, spawn.z);
+        }
 
         let active_chunks: HashSet<(i32, i32)> = self
             .players
@@ -703,6 +803,20 @@ mod tests {
         let (uid2, rid2) = alloc.allocate();
         assert_eq!(uid2, 2);
         assert_eq!(rid2, 2);
+    }
+
+    #[test]
+    fn minecart_chest_streams_add_entity_and_keeps_loot() {
+        let mut manager = EntityManager::new();
+        let id = manager.spawn_minecart_chest(vec![Item::new(263, 0, 2)], 1.5, 64.5, 1.5);
+        let entity = manager.get(id).unwrap();
+        assert_eq!(entity.kind, EntityKind::MinecartChest);
+        let packets = entity.add_packets();
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0][0], ids::ADD_ENTITY);
+
+        let (removed, _) = manager.remove(id).unwrap();
+        assert_eq!(removed.loot.unwrap(), vec![Item::new(263, 0, 2)]);
     }
 
     #[test]

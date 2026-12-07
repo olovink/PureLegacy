@@ -494,11 +494,9 @@ impl BlockSelector {
     }
 }
 
-/// Deterministic per-position value in `[0, 1)`, replacing the sequential
-/// `Random` of `fillWithRandomizedBlocks`. A sequential RNG cannot be replayed
-/// per chunk with the same results, while a coordinate hash gives every chunk
-/// of one structure the same block choices.
-pub(crate) fn hash_float(seed: u64, x: i32, y: i32, z: i32) -> f32 {
+/// Deterministic per-position hash, shared by structure block choices and
+/// loot seeds.
+pub(crate) fn hash_u64(seed: u64, x: i32, y: i32, z: i32) -> u64 {
     let mut h = seed
         ^ (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
@@ -508,7 +506,15 @@ pub(crate) fn hash_float(seed: u64, x: i32, y: i32, z: i32) -> f32 {
     h ^= h >> 27;
     h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
     h ^= h >> 31;
-    ((h >> 40) as f32) / ((1u32 << 24) as f32)
+    h
+}
+
+/// Deterministic per-position value in `[0, 1)`, replacing the sequential
+/// `Random` of `fillWithRandomizedBlocks`. A sequential RNG cannot be replayed
+/// per chunk with the same results, while a coordinate hash gives every chunk
+/// of one structure the same block choices.
+pub(crate) fn hash_float(seed: u64, x: i32, y: i32, z: i32) -> f32 {
+    ((hash_u64(seed, x, y, z) >> 40) as f32) / ((1u32 << 24) as f32)
 }
 
 // -----------------------------------------------------------------------------

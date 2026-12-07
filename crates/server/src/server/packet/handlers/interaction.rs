@@ -86,7 +86,15 @@ impl Server {
 
     pub(super) fn handle_interact(&mut self, addr: SocketAddr, body: &[u8]) -> Result<(), String> {
         let i = packets::parse_interact(body).map_err(|e| e.to_string())?;
-        let (source_eye, held, source_runtime, riding_runtime_id, target_addr, target_is_item) = {
+        let (
+            source_eye,
+            held,
+            source_runtime,
+            riding_runtime_id,
+            target_addr,
+            target_is_item,
+            target_minecart,
+        ) = {
             let Some(p) = self.players.get(&addr) else {
                 return Ok(());
             };
@@ -105,6 +113,11 @@ impl Server {
                     .entities
                     .items()
                     .any(|e| e.runtime_id == i.target_runtime_id);
+            let target_minecart = self
+                .entities
+                .minecarts()
+                .find(|e| e.runtime_id == i.target_runtime_id)
+                .map(|e| (e.unique_id, e.x, e.y, e.z));
             (
                 (p.x, p.eye_y(), p.z),
                 p.held_item(),
@@ -112,6 +125,7 @@ impl Server {
                 p.riding_runtime_id,
                 target_addr,
                 target_is_item,
+                target_minecart,
             )
         };
 
@@ -120,11 +134,26 @@ impl Server {
                 // No entity interaction/trading system exists yet. Validate
                 // that the client is referring to a real entity instead of
                 // silently accepting arbitrary runtime ids.
-                if i.target_runtime_id != 0 && target_addr.is_none() && !target_is_item {
+                if i.target_runtime_id != 0
+                    && target_addr.is_none()
+                    && !target_is_item
+                    && target_minecart.is_none()
+                {
                     return Ok(());
                 }
             }
             INTERACT_LEFT_CLICK => {
+                // Attacking a chest minecart destroys it and drops its loot.
+                if let Some((id, mx, my, mz)) = target_minecart {
+                    let dx = mx - source_eye.0;
+                    let dy = my - source_eye.1;
+                    let dz = mz - source_eye.2;
+                    if dx * dx + dy * dy + dz * dz > MAX_INTERACT_DISTANCE_SQ {
+                        return Ok(());
+                    }
+                    self.destroy_minecart(id);
+                    return Ok(());
+                }
                 if i.target_runtime_id == 0
                     || i.target_runtime_id == source_runtime
                     || target_is_item

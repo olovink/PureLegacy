@@ -6,9 +6,9 @@
 //! `MapGenBase` RNG for each chunk that may overlap it. No structure state has
 //! to survive between ticks or population passes.
 
-use super::block_access::{is_full_block, is_liquid, GenWorld};
+use super::block_access::{is_full_block, is_liquid, GenWorld, MinecartSpawn};
 use super::java_random::JavaRandom;
-use super::scattered::{hash_float, map_gen_random, BoundingBox, Facing, PieceBase};
+use super::scattered::{hash_float, hash_u64, map_gen_random, BoundingBox, Facing, PieceBase};
 use crate::blocks::ids::*;
 
 const CHANCE: f64 = 0.004;
@@ -1820,7 +1820,20 @@ fn generate_chest<W: GenWorld>(
         && world.block(bx, by, bz).0 == AIR
         && world.block(bx, by - 1, bz).0 != AIR
     {
-        base.set_block(world, clip, x, y, z, (CHEST, 4));
+        // Vanilla `StructureMineshaftPieces.Corridor.generateChest` places a
+        // rail and spawns a chest minecart on it instead of a chest block.
+        let shape = if hash_float(base.piece_seed(), 81, y, z) < 0.5 {
+            0
+        } else {
+            1
+        };
+        base.set_block(world, clip, x, y, z, (RAIL, shape));
+        world.spawn_minecart_chest(MinecartSpawn {
+            x: bx as f32 + 0.5,
+            y: by as f32 + 0.5,
+            z: bz as f32 + 0.5,
+            loot_seed: hash_u64(base.piece_seed(), 82, y, z) as i64,
+        });
         true
     } else {
         false
@@ -1836,6 +1849,7 @@ mod tests {
     struct MockWorld {
         edits: HashMap<(i32, i32, i32), (u8, u8)>,
         biome: Biome,
+        spawns: Vec<MinecartSpawn>,
     }
 
     impl MockWorld {
@@ -1843,6 +1857,7 @@ mod tests {
             Self {
                 edits: HashMap::new(),
                 biome,
+                spawns: Vec::new(),
             }
         }
     }
@@ -1865,6 +1880,9 @@ mod tests {
         }
         fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8, meta: u8) {
             self.edits.insert((x, y, z), (id, meta));
+        }
+        fn spawn_minecart_chest(&mut self, spawn: MinecartSpawn) {
+            self.spawns.push(spawn);
         }
         fn biome(&self, _x: i32, _z: i32) -> Biome {
             self.biome
@@ -1971,6 +1989,23 @@ mod tests {
             chunks.insert((x >> 4, z >> 4));
         }
         assert!(chunks.len() > 1, "mineshaft should span chunks: {chunks:?}");
+    }
+
+    #[test]
+    fn chest_spawns_rail_and_chest_minecart() {
+        let mut world = MockWorld::new(Biome::PLAINS);
+        let bbox = BoundingBox::new(0, 50, 0, 4, 55, 4);
+        let base = PieceBase::from_bbox(Some(Facing::South), bbox, 42);
+        let clip = BoundingBox::new(-8, 0, -8, 8, 127, 8);
+        assert!(generate_chest(&base, &mut world, &clip, 0, 10, 0));
+
+        // Rail is placed where the old code wrote a chest block.
+        assert_eq!(world.edits.get(&(0, 60, 0)).map(|s| s.0), Some(RAIL));
+        // And the chest minecart is queued at the block centre.
+        assert_eq!(world.spawns.len(), 1);
+        let spawn = &world.spawns[0];
+        assert_eq!((spawn.x, spawn.y, spawn.z), (0.5, 60.5, 0.5));
+        assert_ne!(spawn.loot_seed, 0);
     }
 
     #[test]

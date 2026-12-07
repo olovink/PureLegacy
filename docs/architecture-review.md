@@ -19,7 +19,7 @@
 | Метрика | Значение |
 |---|---|
 | Крейты | `protocol`, `raknet`, `purelegacy-server` (bin) |
-| Rust-файлы | 374 (protocol 15, raknet 7, server 352) |
+| Rust-файлы | 379 (protocol 15, raknet 7, server 357) |
 | Строк Rust | ≈ 52 600 |
 | Размер исходников | ≈ 1.86 МБ |
 | Тесты | 204 `#[test]`, 3 `#[ignore]` (бенчмарки/инспекция) |
@@ -29,7 +29,7 @@
 | `.unwrap()` / `.expect()` | 341 / 33 |
 | `unsafe` блоки/функции | 37 (22 в `server/plugin.rs`) |
 | `#[allow(dead_code)]` | 64 |
-| Самые крупные файлы | `worldgen/ocean_monument.rs` 2539, `worldgen/features.rs` 2493, `worldgen/mineshaft.rs` 1952, `worldgen/scattered.rs` 1875, `command/handlers/general.rs` 1317 |
+| Самые крупные файлы | `worldgen/ocean_monument.rs` 2539, `worldgen/features.rs` 2493, `worldgen/mineshaft.rs` 1952, `worldgen/scattered.rs` 1875, `server/player/mod.rs` 946 |
 
 ## Краткий вывод
 
@@ -147,6 +147,8 @@ Workspace здоровый: чистое разделение на wire-format, 
 
 ### P3-2. `command/handlers/general.rs` — 1317 строк
 
+- **Статус (2026-12-07)**: исправлено. Файл разбит на `handlers/{chat,common,player,status,ui,world}.rs`;
+  `handlers.rs` реэкспортирует их, таблица команд не менялась.
 - **Где**: `server/command/handlers/general.rs`.
 - **Почему важно**: все базовые команды в одном файле.
 - **Решение**: по файлу на группу (`movement.rs`, `world.rs`, `chat.rs`, `admin.rs`), регистрация в `command/mod.rs` через таблицу.

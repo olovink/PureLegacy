@@ -556,7 +556,10 @@ fn suggest_command(name: &str) -> Option<&'static str> {
         let candidates = std::iter::once(c.name).chain(c.aliases.iter().copied());
         for cand in candidates {
             let cand_l = cand.to_ascii_lowercase();
-            if cand_l.starts_with(&name_l) || name_l.starts_with(&cand_l) || cand_l.contains(&name_l) {
+            if cand_l.starts_with(&name_l)
+                || name_l.starts_with(&cand_l)
+                || cand_l.contains(&name_l)
+            {
                 let dist = cand_l.len().abs_diff(name_l.len());
                 if best.map_or(true, |(_, d)| dist < d) {
                     best = Some((c.name, dist));
@@ -574,7 +577,10 @@ pub fn dispatch(
     args: &[String],
 ) -> bool {
     if name.is_empty() {
-        origin.reply(server, "§cEmpty command. Use §e/help§7 to see available commands.");
+        origin.reply(
+            server,
+            "§cEmpty command. Use §e/help§7 to see available commands.",
+        );
         return false;
     }
 
@@ -612,11 +618,7 @@ pub fn dispatch(
     if args.len() < required {
         origin.reply(
             server,
-            format!(
-                "§cUsage: {}\n§7{}",
-                usage_for(spec),
-                spec.description
-            ),
+            format!("§cUsage: {}\n§7{}", usage_for(spec), spec.description),
         );
         return false;
     }

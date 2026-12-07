@@ -1,0 +1,35 @@
+# PureLegacy
+
+Лёгкий сервер **Minecraft: Bedrock Edition 1.1.5** (протокол **113**) на Rust.
+
+> Проект ориентирован на простую и быструю базу для классического Bedrock 1.1.5:
+> сеть, генерация мира, базовый геймплей и нативные плагины.
+
+## Возможности
+
+- **Сеть / протокол** — RakNet 6 + MCPE protocol 113, login / resource-pack
+  flow, batch/packet handling, базовая синхронизация игроков.
+- **Мир** — генерация в стиле Java 1.12.2, сохранение чанков в Bedrock LevelDB,
+  фоновая загрузка/запись, streaming чанков с prefetch/backpressure,
+  расчёт sky/block light.
+- **Геймплей** — движение/телепорт/respawn, блоки и инвентарь, entity core +
+  dropped items, здоровье/урон/смерть, команды, permissions, query, RCON.
+- **Плагины** — нативные `.dll`/`.so`/`.dylib` через C ABI, lifecycle
+  `on_load`/`on_enable`/`on_disable`/`on_tick`, host API.
+
+## Быстрый старт
+
+```powershell
+cargo build -p purelegacy-server
+cargo run -p purelegacy-server
+```
+
+## Документация
+
+- [Протокол 113](protocol-113.md) — устройство протокола, каталог всех пакетов,
+  payload и кодеки.
+- [Roadmap по геймплею](gameplay-roadmap.md) — состояние gameplay-слоя и порядок
+  работ.
+- [Нативные плагины](plugins.md) — ABI и lifecycle.
+- [Архитектурный аудит](architecture-audit.md) — находки по сети, workers и
+  хранилищу.

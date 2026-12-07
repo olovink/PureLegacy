@@ -1,0 +1,15 @@
+[book]
+title = "PureLegacy"
+authors = ["olovink"]
+description = "Документация PureLegacy — лёгкого сервера Minecraft Bedrock 1.1.5 (протокол 113) на Rust"
+language = "ru"
+src = "docs"
+
+[build]
+build-dir = "book"
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/olovink/PureLegacy"
+edit-url-template = "https://github.com/olovink/PureLegacy/edit/main/docs/{path}"

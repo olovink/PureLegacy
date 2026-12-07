@@ -11,6 +11,7 @@ debug/
 server.properties
 /pure.yml
 /examples/
+/book/
 
 # Rust
 **/*.rs.bk

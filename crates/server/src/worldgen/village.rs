@@ -1,26 +1,29 @@
-//! Procedural village generation for protocol 113.
+//! Vanilla-style village generation (port of Java `MapGenVillage` +
+//! `StructureVillagePieces`, protocol 113 blocks).
 //!
-//! Inspired by Java `MapGenVillage` / `StructureVillagePieces`: a well at the
-//! centre, a cross of roads and buildings placed along them. Pieces are
-//! planned with bounding boxes (nothing overlaps) and every write stays inside
-//! the 3x3 population workspace.
+//! A village is a tree of pieces rooted at a well. Roads branch out of the
+//! well, houses hang off the roads and houses spawn further roads, exactly like
+//! the Java generator. The tree is rebuilt deterministically from the start
+//! chunk's RNG for every chunk that may overlap the village, and each piece
+//! writes only inside the current chunk's post-process window.
+//!
+//! Block ids are the Bedrock 1.1.5 legacy ids; Java-only block states are
+//! mapped to their 1.1.5 equivalents.
 
 use super::block_access::{is_liquid, GenWorld};
 use super::java_random::JavaRandom;
+use super::scattered::{BoundingBox, Facing, PieceBase};
 use crate::blocks::ids::*;
 
 const REGION_CHUNKS: i32 = 32;
 const SEPARATION_CHUNKS: i32 = 8;
 const VILLAGE_SALT: i64 = 10_387_312;
-/// Margin kept from the edge of the 3x3 population workspace.
-const WORKSPACE_MARGIN: i32 = 2;
-const MAX_BUILDINGS: usize = 9;
-/// Highest terrain spread a building may sit on.
-const MAX_BUILDING_SLOPE: i32 = 4;
-/// Highest terrain spread a road may cross.
-const MAX_ROAD_SLOPE: i32 = 6;
-/// Head room cleared above a building floor.
-const MAX_CLEARANCE: i32 = 12;
+/// A village cannot extend further than 112 blocks from its start bbox.
+const MAX_EXTENT: i32 = 112;
+const MAX_GENERATION_DEPTH: i32 = 50;
+const MAX_ROAD_DEPTH: i32 = 3;
+/// Average ground level is sampled at this Y, like `StructureComponent`.
+const SAMPLE_Y: i32 = 64;
 
 fn floor_div(value: i32, divisor: i32) -> i32 {
     let q = value / divisor;
@@ -41,737 +44,1227 @@ fn region_random(seed: i64, region_x: i32, region_z: i32) -> JavaRandom {
     )
 }
 
-/// RNG positioned after the start-coordinate draws when this chunk is the
-/// village start chunk.
-fn start_random(seed: i64, chunk_x: i32, chunk_z: i32) -> Option<JavaRandom> {
-    let region_x = floor_div(chunk_x, REGION_CHUNKS);
-    let region_z = floor_div(chunk_z, REGION_CHUNKS);
-    let mut random = region_random(seed, region_x, region_z);
-    let start_x =
-        region_x * REGION_CHUNKS + random.next_int_bounded(REGION_CHUNKS - SEPARATION_CHUNKS);
-    let start_z =
-        region_z * REGION_CHUNKS + random.next_int_bounded(REGION_CHUNKS - SEPARATION_CHUNKS);
-    ((chunk_x, chunk_z) == (start_x, start_z)).then_some(random)
+/// `MathHelper.getInt(random, min, max)`: uniform in `min..=max`.
+fn get_int(random: &mut JavaRandom, min: i32, max: i32) -> i32 {
+    min + random.next_int_bounded(max - min + 1)
 }
+
+// ---------------------------------------------------------------------------
+// Palette
+// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 struct Palette {
-    wall: (u8, u8),
-    roof: (u8, u8),
-    foundation: (u8, u8),
+    planks: (u8, u8),
     log: (u8, u8),
-    floor: (u8, u8),
+    cobble: (u8, u8),
+    gravel: (u8, u8),
     path: (u8, u8),
+    stair_stone: (u8, u8),
 }
 
-fn palette_for(biome: super::biome::Biome) -> Palette {
-    match biome.base_id() {
-        2 => Palette {
-            wall: (SANDSTONE, 0),
-            roof: (SANDSTONE, 0),
-            foundation: (SANDSTONE, 0),
-            log: (LOG, WOOD_OAK),
-            floor: (SANDSTONE, 0),
+fn palette_for(structure_type: i32) -> Palette {
+    match structure_type {
+        // Desert
+        1 => Palette {
+            planks: (SANDSTONE, 0),
+            log: (SANDSTONE, 0),
+            cobble: (SANDSTONE, 0),
+            gravel: (SANDSTONE, 0),
             path: (SANDSTONE, 0),
+            stair_stone: (SANDSTONE_STAIRS, 0),
         },
-        5 => Palette {
-            wall: (PLANKS, WOOD_SPRUCE),
-            roof: (PLANKS, WOOD_SPRUCE),
-            foundation: (COBBLESTONE, 0),
-            log: (LOG, WOOD_SPRUCE),
-            floor: (PLANKS, WOOD_SPRUCE),
-            path: (GRASS_PATH, 0),
-        },
-        35 => Palette {
-            wall: (PLANKS, WOOD_ACACIA),
-            roof: (PLANKS, WOOD_ACACIA),
-            foundation: (LOG2, WOOD_ACACIA),
+        // Savanna
+        2 => Palette {
+            planks: (PLANKS, WOOD_ACACIA),
             log: (LOG2, WOOD_ACACIA),
-            floor: (PLANKS, WOOD_ACACIA),
+            cobble: (COBBLESTONE, 0),
+            gravel: (GRAVEL, 0),
             path: (GRASS_PATH, 0),
+            stair_stone: (STONE_STAIRS, 0),
         },
+        // Taiga
+        3 => Palette {
+            planks: (PLANKS, WOOD_SPRUCE),
+            log: (LOG, WOOD_SPRUCE),
+            cobble: (COBBLESTONE, 0),
+            gravel: (GRAVEL, 0),
+            path: (GRASS_PATH, 0),
+            stair_stone: (STONE_STAIRS, 0),
+        },
+        // Plains
         _ => Palette {
-            wall: (PLANKS, WOOD_OAK),
-            roof: (PLANKS, WOOD_OAK),
-            foundation: (COBBLESTONE, 0),
+            planks: (PLANKS, WOOD_OAK),
             log: (LOG, WOOD_OAK),
-            floor: (PLANKS, WOOD_OAK),
+            cobble: (COBBLESTONE, 0),
+            gravel: (GRAVEL, 0),
             path: (GRASS_PATH, 0),
+            stair_stone: (STONE_STAIRS, 0),
         },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bounding boxes
+// ---------------------------------------------------------------------------
+
+/// `StructureBoundingBox.getComponentToAddBoundingBox`.
+#[allow(clippy::too_many_arguments)]
+fn component_bbox(
+    x: i32,
+    y: i32,
+    z: i32,
+    ox: i32,
+    oy: i32,
+    oz: i32,
+    sx: i32,
+    sy: i32,
+    sz: i32,
+    facing: Facing,
+) -> BoundingBox {
+    match facing {
+        Facing::North => BoundingBox::new(
+            x + ox,
+            y + oy,
+            z - sz + 1 + oz,
+            x + sx - 1 + ox,
+            y + sy - 1 + oy,
+            z + oz,
+        ),
+        Facing::South => BoundingBox::new(
+            x + ox,
+            y + oy,
+            z + oz,
+            x + sx - 1 + ox,
+            y + sy - 1 + oy,
+            z + sz - 1 + oz,
+        ),
+        Facing::West => BoundingBox::new(
+            x - sz + 1 + oz,
+            y + oy,
+            z + ox,
+            x + oz,
+            y + sy - 1 + oy,
+            z + sx - 1 + ox,
+        ),
+        Facing::East => BoundingBox::new(
+            x + oz,
+            y + oy,
+            z + ox,
+            x + sz - 1 + oz,
+            y + sy - 1 + oy,
+            z + sx - 1 + ox,
+        ),
+    }
+}
+
+fn x_size(b: &BoundingBox) -> i32 {
+    b.max_x - b.min_x + 1
+}
+
+fn z_size(b: &BoundingBox) -> i32 {
+    b.max_z - b.min_z + 1
+}
+
+// ---------------------------------------------------------------------------
+// Pieces
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HouseType {
+    House4Garden,
+    Church,
+    House1,
+    WoodHut,
+    Hall,
+    Field1,
+    Field2,
+    House2,
+    House3,
+}
+
+impl HouseType {
+    /// `(size_x, size_y, size_z)` passed to `getComponentToAddBoundingBox`.
+    fn size(self) -> (i32, i32, i32) {
+        match self {
+            Self::House4Garden => (5, 6, 5),
+            Self::Church => (5, 12, 9),
+            Self::House1 => (9, 9, 6),
+            Self::WoodHut => (4, 6, 5),
+            Self::Hall => (9, 7, 11),
+            Self::Field1 => (13, 4, 9),
+            Self::Field2 => (7, 4, 9),
+            Self::House2 => (10, 6, 7),
+            Self::House3 => (9, 7, 12),
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Well,
-    Road,
-    Lamp,
-    Home,
-    Library,
-    Butcher,
-    Smith,
-    Church,
-    Tower,
-    Pen,
-    Farm(u8),
+    /// Road segment (`StructureVillagePieces.Path`).
+    Path,
+    Torch,
+    House(HouseType),
 }
 
-impl Kind {
-    /// `(width, depth)` of the footprint, door wall included.
-    fn size(self) -> (i32, i32) {
-        match self {
-            Self::Well => (5, 5),
-            Self::Road | Self::Lamp => (1, 1),
-            Self::Home | Self::Butcher => (5, 5),
-            Self::Library => (7, 6),
-            Self::Smith => (6, 6),
-            Self::Church => (6, 9),
-            Self::Tower => (4, 4),
-            Self::Pen => (6, 5),
-            Self::Farm(_) => (7, 5),
-        }
-    }
-}
-
-/// Door facing: 0 north (-z), 1 east (+x), 2 south (+z), 3 west (-x).
 #[derive(Clone, Copy, Debug)]
 struct Piece {
     kind: Kind,
-    min_x: i32,
-    min_z: i32,
-    width: i32,
-    depth: i32,
-    /// Floor level for buildings; unused for roads.
-    y: i32,
-    facing: u8,
-    door_x: i32,
-    door_z: i32,
+    bbox: BoundingBox,
+    facing: Option<Facing>,
+    component_type: i32,
+    /// House4Garden rolls a terrace flag.
+    roof_accessible: bool,
+    /// Field crops (`Field1` uses four, `Field2` two).
+    crops: [u8; 4],
 }
 
-impl Piece {
-    fn max_x(&self) -> i32 {
-        self.min_x + self.width - 1
-    }
+#[derive(Clone, Debug)]
+struct PieceWeight {
+    house: HouseType,
+    weight: i32,
+    limit: i32,
+    spawned: i32,
+}
 
-    fn max_z(&self) -> i32 {
-        self.min_z + self.depth - 1
-    }
-
-    fn intersects(&self, other: &Piece) -> bool {
-        self.min_x <= other.max_x()
-            && self.max_x() >= other.min_x
-            && self.min_z <= other.max_z()
-            && self.max_z() >= other.min_z
+impl PieceWeight {
+    fn can_spawn_more(&self) -> bool {
+        self.limit == 0 || self.spawned < self.limit
     }
 }
 
-#[derive(Clone, Copy)]
-struct Bounds {
-    min_x: i32,
-    max_x: i32,
-    min_z: i32,
-    max_z: i32,
+/// `getStructureVillageWeightedPieceList`.
+fn weighted_piece_list(random: &mut JavaRandom, size: i32) -> Vec<PieceWeight> {
+    let mut list = vec![
+        PieceWeight {
+            house: HouseType::House4Garden,
+            weight: 4,
+            limit: get_int(random, 2 + size, 4 + size * 2),
+            spawned: 0,
+        },
+        PieceWeight {
+            house: HouseType::Church,
+            weight: 20,
+            limit: get_int(random, size, 1 + size),
+            spawned: 0,
+        },
+        PieceWeight {
+            house: HouseType::House1,
+            weight: 20,
+            limit: get_int(random, size, 2 + size),
+            spawned: 0,
+        },
+        PieceWeight {
+            house: HouseType::WoodHut,
+            weight: 3,
+            limit: get_int(random, 2 + size, 5 + size * 3),
+            spawned: 0,
+        },
+        PieceWeight {
+            house: HouseType::Hall,
+            weight: 15,
+            limit: get_int(random, size, 2 + size),
+            spawned: 0,
+        },
+        PieceWeight {
+            house: HouseType::Field1,
+            weight: 3,
+            limit: get_int(random, 1 + size, 4 + size),
+            spawned: 0,
+        },
+        PieceWeight {
+            house: HouseType::Field2,
+            weight: 3,
+            limit: get_int(random, 2 + size, 4 + size * 2),
+            spawned: 0,
+        },
+        PieceWeight {
+            house: HouseType::House2,
+            weight: 15,
+            limit: get_int(random, 0, 1 + size),
+            spawned: 0,
+        },
+        PieceWeight {
+            house: HouseType::House3,
+            weight: 8,
+            limit: get_int(random, size, 3 + size * 2),
+            spawned: 0,
+        },
+    ];
+    list.retain(|w| w.limit != 0);
+    list
 }
 
-impl Bounds {
-    fn contains(&self, piece: &Piece) -> bool {
-        piece.min_x >= self.min_x
-            && piece.max_x() <= self.max_x
-            && piece.min_z >= self.min_z
-            && piece.max_z() <= self.max_z
+fn random_crop(random: &mut JavaRandom) -> u8 {
+    match random.next_int_bounded(10) {
+        0 | 1 => CARROTS,
+        2 | 3 => POTATOES,
+        4 => BEETROOTS,
+        _ => WHEAT,
     }
 }
 
-fn ground(world: &impl GenWorld, x: i32, z: i32) -> i32 {
-    world.column_height(x, z).clamp(1, world.world_height() - 1)
+/// A village tree under construction.
+struct Village {
+    pieces: Vec<Piece>,
+    weights: Vec<PieceWeight>,
+    last_weight: Option<usize>,
+    pending_houses: Vec<usize>,
+    pending_roads: Vec<usize>,
+    terrain_type: i32,
+    structure_type: i32,
+    start_bbox: BoundingBox,
 }
 
-/// Ground height range of an area, `None` when it is too steep or wet.
-fn buildable_area(
-    world: &impl GenWorld,
-    min_x: i32,
-    min_z: i32,
-    width: i32,
-    depth: i32,
-    max_slope: i32,
-) -> Option<(i32, i32)> {
-    let mut lo = i32::MAX;
-    let mut hi = i32::MIN;
-    for x in min_x..min_x + width {
-        for z in min_z..min_z + depth {
-            let g = ground(world, x, z);
-            // Reject water/lava surfaces (the block below the first air).
-            if is_liquid(world.id(x, g - 1, z)) || is_liquid(world.id(x, g - 2, z)) {
-                return None;
-            }
-            lo = lo.min(g);
-            hi = hi.max(g);
+impl Village {
+    fn new(random: &mut JavaRandom, x: i32, z: i32, biome: super::biome::Biome) -> Self {
+        let structure_type = match biome.base_id() {
+            2 => 1,
+            35 => 2,
+            5 => 3,
+            _ => 0,
+        };
+        let weights = weighted_piece_list(random, 0);
+        // Well constructor: horizontal random rotation (bbox is symmetric).
+        let _rotation = Facing::horizontal_random(random);
+        let well = Piece {
+            kind: Kind::Well,
+            bbox: BoundingBox::new(x, 64, z, x + 5, 78, z + 5),
+            facing: None,
+            component_type: 0,
+            roof_accessible: false,
+            crops: [0; 4],
+        };
+        let start_bbox = well.bbox;
+        // Start constructor: zombie roll is consumed even though unused.
+        let _zombie = random.next_int_bounded(50) == 0;
+        let mut village = Self {
+            pieces: vec![well],
+            weights,
+            last_weight: None,
+            pending_houses: Vec::new(),
+            pending_roads: Vec::new(),
+            terrain_type: 0,
+            structure_type,
+            start_bbox,
+        };
+        // Well::buildComponent -> four roads.
+        village.add_road(random, x - 1, 74, z + 1, Facing::West, 0);
+        village.add_road(random, x + 6, 74, z + 1, Facing::East, 0);
+        village.add_road(random, x + 1, 74, z - 1, Facing::North, 0);
+        village.add_road(random, x + 1, 74, z + 6, Facing::South, 0);
+        village
+    }
+
+    fn find_intersecting(&self, bbox: &BoundingBox) -> bool {
+        self.pieces.iter().any(|p| p.bbox.intersects(bbox))
+    }
+
+    /// `generateAndAddRoadPiece`.
+    fn add_road(
+        &mut self,
+        random: &mut JavaRandom,
+        x: i32,
+        y: i32,
+        z: i32,
+        facing: Facing,
+        component_type: i32,
+    ) -> Option<usize> {
+        if component_type > MAX_ROAD_DEPTH + self.terrain_type {
+            return None;
         }
-    }
-    (hi - lo <= max_slope).then_some((lo, hi))
-}
-
-fn try_add(pieces: &mut Vec<Piece>, piece: Piece, bounds: &Bounds) -> bool {
-    if !bounds.contains(&piece) {
-        return false;
-    }
-    if pieces.iter().any(|p| p.intersects(&piece)) {
-        return false;
-    }
-    pieces.push(piece);
-    true
-}
-
-/// A road rectangle from the well edge outwards.
-fn road_piece(start_x: i32, start_z: i32, dir: (i32, i32), length: i32) -> Piece {
-    let (dx, dz) = dir;
-    let min_x = if dx == 0 {
-        start_x - 1
-    } else {
-        start_x.min(start_x + dx * length)
-    };
-    let min_z = if dz == 0 {
-        start_z - 1
-    } else {
-        start_z.min(start_z + dz * length)
-    };
-    let width = if dx == 0 { 3 } else { length + 1 };
-    let depth = if dz == 0 { 3 } else { length + 1 };
-    Piece {
-        kind: Kind::Road,
-        min_x,
-        min_z,
-        width,
-        depth,
-        y: 0,
-        facing: 0,
-        door_x: 0,
-        door_z: 0,
-    }
-}
-
-/// Footprint for a building whose door is at `(door_x, door_z)` and faces
-/// `facing` (towards the road).
-fn building_piece(kind: Kind, door_x: i32, door_z: i32, facing: u8, y: i32) -> Piece {
-    let (width, depth) = kind.size();
-    let (min_x, min_z) = match facing {
-        // Door faces north: body extends south of the door.
-        0 => (door_x - width / 2, door_z),
-        // Door faces east: body extends west.
-        1 => (door_x - width + 1, door_z - depth / 2),
-        // Door faces south: body extends north.
-        2 => (door_x - width / 2, door_z - depth + 1),
-        // Door faces west: body extends east.
-        _ => (door_x, door_z - depth / 2),
-    };
-    Piece {
-        kind,
-        min_x,
-        min_z,
-        width,
-        depth,
-        y,
-        facing,
-        door_x,
-        door_z,
-    }
-}
-
-fn random_kind(random: &mut JavaRandom) -> Kind {
-    match random.next_int_bounded(12) {
-        0 | 1 => Kind::Farm(if random.next_boolean() {
-            WHEAT
-        } else {
-            CARROTS
-        }),
-        2 => Kind::Library,
-        3 => Kind::Butcher,
-        4 => Kind::Smith,
-        5 => Kind::Church,
-        6 => Kind::Tower,
-        7 => Kind::Pen,
-        _ => Kind::Home,
-    }
-}
-
-fn plan(
-    world: &impl GenWorld,
-    random: &mut JavaRandom,
-    x: i32,
-    z: i32,
-    bounds: Bounds,
-) -> Vec<Piece> {
-    let mut pieces = Vec::new();
-    let well_y = ground(world, x, z);
-    // A well on a cliff or in water would look broken; skip the village.
-    if buildable_area(world, x - 2, z - 2, 5, 5, 4).is_none() {
-        return Vec::new();
-    }
-    pieces.push(Piece {
-        kind: Kind::Well,
-        min_x: x - 2,
-        min_z: z - 2,
-        width: 5,
-        depth: 5,
-        y: well_y,
-        facing: 0,
-        door_x: x,
-        door_z: z,
-    });
-
-    let mut buildings = 0usize;
-    for dir in [(0i32, -1i32), (1, 0), (0, 1), (-1, 0)] {
-        let (dx, dz) = dir;
-        let length = 5 + random.next_int_bounded(8);
-        let road = road_piece(x + dx * 3, z + dz * 3, dir, length);
-        if buildable_area(
-            world,
-            road.min_x,
-            road.min_z,
-            road.width,
-            road.depth,
-            MAX_ROAD_SLOPE,
-        )
-        .is_none()
+        if (x - self.start_bbox.min_x).abs() > MAX_EXTENT
+            || (z - self.start_bbox.min_z).abs() > MAX_EXTENT
         {
-            continue;
+            return None;
         }
-        if !try_add(&mut pieces, road, &bounds) {
-            continue;
+        // Path::findPieceBox: try 7*3..=7*5 long segments, shrinking by 7.
+        let mut bbox = None;
+        let mut i = 7 * get_int(random, 3, 5);
+        while i >= 7 {
+            let candidate = component_bbox(x, y, z, 0, 0, 0, 3, 3, i, facing);
+            if !self.find_intersecting(&candidate) {
+                bbox = Some(candidate);
+                break;
+            }
+            i -= 7;
         }
+        let bbox = bbox?;
+        if bbox.min_y <= 10 {
+            return None;
+        }
+        let index = self.pieces.len();
+        self.pieces.push(Piece {
+            kind: Kind::Path,
+            bbox,
+            facing: Some(facing),
+            component_type,
+            roof_accessible: false,
+            crops: [0; 4],
+        });
+        self.pending_roads.push(index);
+        Some(index)
+    }
 
-        // Buildings along the road, on one or both sides.
-        let slots = length.max(1);
-        let mut d = 2;
-        while d < slots && buildings < MAX_BUILDINGS {
-            let first = if random.next_boolean() { 1 } else { -1 };
-            for side in [first, -first] {
-                if buildings >= MAX_BUILDINGS {
+    /// `generateAndAddComponent`.
+    fn add_component(
+        &mut self,
+        random: &mut JavaRandom,
+        x: i32,
+        y: i32,
+        z: i32,
+        facing: Facing,
+        component_type: i32,
+    ) -> Option<usize> {
+        if component_type > MAX_GENERATION_DEPTH {
+            return None;
+        }
+        if (x - self.start_bbox.min_x).abs() > MAX_EXTENT
+            || (z - self.start_bbox.min_z).abs() > MAX_EXTENT
+        {
+            return None;
+        }
+        let index = self.generate_component(random, x, y, z, facing, component_type + 1)?;
+        self.pending_houses.push(index);
+        Some(index)
+    }
+
+    /// `generateComponent`: weighted house selection, torch fallback.
+    fn generate_component(
+        &mut self,
+        random: &mut JavaRandom,
+        x: i32,
+        y: i32,
+        z: i32,
+        facing: Facing,
+        component_type: i32,
+    ) -> Option<usize> {
+        let total = self.update_piece_weight();
+        if total <= 0 {
+            return None;
+        }
+        let mut attempt = 0;
+        while attempt < 5 {
+            attempt += 1;
+            let mut k = random.next_int_bounded(total);
+            for idx in 0..self.weights.len() {
+                k -= self.weights[idx].weight;
+                if k >= 0 {
+                    continue;
+                }
+                if !self.weights[idx].can_spawn_more()
+                    || (self.last_weight == Some(idx) && self.weights.len() > 1)
+                {
                     break;
                 }
-                if side == -first && random.next_int_bounded(2) == 0 {
-                    continue;
-                }
-                let (door_x, door_z, facing) = if dx == 0 {
-                    (x + side * 2, z + dz * (3 + d), if side > 0 { 3 } else { 1 })
-                } else {
-                    (x + dx * (3 + d), z + side * 2, if side > 0 { 0 } else { 2 })
-                };
-                let kind = random_kind(random);
-                let Some((lo, hi)) = buildable_area_after(world, kind, door_x, door_z, facing)
-                else {
-                    continue;
-                };
-                let y = ((lo + hi) / 2).clamp(lo, hi);
-                let piece = building_piece(kind, door_x, door_z, facing, y);
-                if try_add(&mut pieces, piece, &bounds) {
-                    buildings += 1;
-                }
-            }
-            d += 3 + random.next_int_bounded(3);
-        }
-
-        // A building closing the far end of the arm.
-        if buildings < MAX_BUILDINGS && random.next_int_bounded(3) != 0 {
-            let (door_x, door_z) = (x + dx * (3 + length + 1), z + dz * (3 + length + 1));
-            let facing = match dir {
-                (0, -1) => 2,
-                (1, 0) => 3,
-                (0, 1) => 0,
-                _ => 1,
-            };
-            let kind = random_kind(random);
-            if let Some((lo, hi)) = buildable_area_after(world, kind, door_x, door_z, facing) {
-                let y = ((lo + hi) / 2).clamp(lo, hi);
-                if try_add(
-                    &mut pieces,
-                    building_piece(kind, door_x, door_z, facing, y),
-                    &bounds,
-                ) {
-                    buildings += 1;
+                let house = self.weights[idx].house;
+                if let Some(piece) =
+                    self.create_house(house, random, x, y, z, facing, component_type)
+                {
+                    self.weights[idx].spawned += 1;
+                    self.last_weight = Some(idx);
+                    if !self.weights[idx].can_spawn_more() {
+                        self.weights.remove(idx);
+                    }
+                    let index = self.pieces.len();
+                    self.pieces.push(piece);
+                    return Some(index);
                 }
             }
         }
+        // Torch fallback.
+        let bbox = component_bbox(x, y, z, 0, 0, 0, 3, 4, 2, facing);
+        if self.find_intersecting(&bbox) {
+            return None;
+        }
+        let index = self.pieces.len();
+        self.pieces.push(Piece {
+            kind: Kind::Torch,
+            bbox,
+            facing: Some(facing),
+            component_type,
+            roof_accessible: false,
+            crops: [0; 4],
+        });
+        Some(index)
     }
 
-    // Side branches make the layout less cross-like.
-    for dir in [(0i32, -1i32), (1, 0), (0, 1), (-1, 0)] {
-        if random.next_int_bounded(2) == 0 {
-            continue;
+    fn update_piece_weight(&self) -> i32 {
+        let mut any = false;
+        let mut total = 0;
+        for weight in &self.weights {
+            if weight.limit > 0 && weight.spawned < weight.limit {
+                any = true;
+            }
+            total += weight.weight;
         }
-        let (dx, dz) = dir;
-        let along = 2 + random.next_int_bounded(6);
-        let branch_len = 3 + random.next_int_bounded(4);
-        let side = if random.next_boolean() { 1 } else { -1 };
-        let (bx, bz) = (
-            x + dx * (3 + along) + if dx == 0 { side * 2 } else { 0 },
-            z + dz * (3 + along) + if dz == 0 { side * 2 } else { 0 },
-        );
-        let (bdx, bdz) = if dx == 0 { (side, 0) } else { (0, side) };
-        let branch = road_piece(bx, bz, (bdx, bdz), branch_len);
-        if buildable_area(
-            world,
-            branch.min_x,
-            branch.min_z,
-            branch.width,
-            branch.depth,
-            MAX_ROAD_SLOPE,
-        )
-        .is_none()
-        {
-            continue;
+        if any {
+            total
+        } else {
+            -1
         }
-        try_add(&mut pieces, branch, &bounds);
     }
 
-    // A few lamp posts along the main cross.
-    for (dx, dz) in [(1i32, 1i32), (-1, 1), (1, -1), (-1, -1)] {
-        if random.next_int_bounded(3) != 0 {
-            continue;
+    #[allow(clippy::too_many_arguments)]
+    fn create_house(
+        &mut self,
+        house: HouseType,
+        random: &mut JavaRandom,
+        x: i32,
+        y: i32,
+        z: i32,
+        facing: Facing,
+        component_type: i32,
+    ) -> Option<Piece> {
+        let (sx, sy, sz) = house.size();
+        let bbox = component_bbox(x, y, z, 0, 0, 0, sx, sy, sz, facing);
+        if bbox.min_y <= 10 || self.find_intersecting(&bbox) {
+            return None;
         }
-        let lx = x + dx * (4 + random.next_int_bounded(5));
-        let lz = z + dz * (4 + random.next_int_bounded(5));
-        let lamp = Piece {
-            kind: Kind::Lamp,
-            min_x: lx,
-            min_z: lz,
-            width: 1,
-            depth: 1,
-            y: ground(world, lx, lz),
-            facing: 0,
-            door_x: lx,
-            door_z: lz,
+        let mut piece = Piece {
+            kind: Kind::House(house),
+            bbox,
+            facing: Some(facing),
+            component_type,
+            roof_accessible: false,
+            crops: [0; 4],
         };
-        try_add(&mut pieces, lamp, &bounds);
-    }
-
-    pieces
-}
-
-fn buildable_area_after(
-    world: &impl GenWorld,
-    kind: Kind,
-    door_x: i32,
-    door_z: i32,
-    facing: u8,
-) -> Option<(i32, i32)> {
-    let (width, depth) = kind.size();
-    let piece = building_piece(kind, door_x, door_z, facing, 0);
-    debug_assert_eq!((piece.width, piece.depth), (width, depth));
-    buildable_area(
-        world,
-        piece.min_x,
-        piece.min_z,
-        width,
-        depth,
-        MAX_BUILDING_SLOPE,
-    )
-}
-
-/// Generate the village whose start chunk is `(chunk_x, chunk_z)`.
-pub fn generate_village(world: &mut impl GenWorld, seed: i64, chunk_x: i32, chunk_z: i32) -> bool {
-    let biome = world.biome(chunk_x * 16 + 8, chunk_z * 16 + 8);
-    // `MapGenVillage.VILLAGE_SPAWN_BIOMES`: plains, desert, taiga, savanna.
-    if !matches!(biome.id(), 1 | 2 | 5 | 35) {
-        return false;
-    }
-    let Some(mut random) = start_random(seed, chunk_x, chunk_z) else {
-        return false;
-    };
-    let palette = palette_for(biome);
-    let x = chunk_x * 16 + 2 + random.next_int_bounded(12);
-    let z = chunk_z * 16 + 2 + random.next_int_bounded(12);
-    let bounds = Bounds {
-        min_x: chunk_x * 16 - 16 + WORKSPACE_MARGIN,
-        max_x: chunk_x * 16 + 31 - WORKSPACE_MARGIN,
-        min_z: chunk_z * 16 - 16 + WORKSPACE_MARGIN,
-        max_z: chunk_z * 16 + 31 - WORKSPACE_MARGIN,
-    };
-
-    let pieces = plan(world, &mut random, x, z, bounds);
-    if pieces.is_empty() {
-        return false;
-    }
-    for piece in &pieces {
-        build(world, piece, palette, &mut random);
-    }
-    true
-}
-
-fn build(world: &mut impl GenWorld, piece: &Piece, palette: Palette, random: &mut JavaRandom) {
-    match piece.kind {
-        Kind::Well => build_well(world, piece, palette),
-        Kind::Road => build_road(world, piece, palette),
-        Kind::Lamp => build_lamp(world, piece),
-        Kind::Farm(crop) => build_farm(world, piece, palette, crop),
-        Kind::Pen => build_pen(world, piece, palette),
-        _ => build_house(world, piece, palette, random),
-    }
-}
-
-fn clear_column(world: &mut impl GenWorld, x: i32, z: i32, from: i32, to: i32) {
-    for y in from..=to {
-        world.set_block(x, y, z, AIR, 0);
-    }
-}
-
-fn build_road(world: &mut impl GenWorld, piece: &Piece, palette: Palette) {
-    let along_x = piece.width > piece.depth;
-    for x in piece.min_x..=piece.max_x() {
-        for z in piece.min_z..=piece.max_z() {
-            let g = ground(world, x, z);
-            // Ramp towards higher neighbours so the road stays walkable.
-            let (n1, n2) = if along_x {
-                (ground(world, x - 1, z), ground(world, x + 1, z))
-            } else {
-                (ground(world, x, z - 1), ground(world, x, z + 1))
-            };
-            let top = g.max(n1).max(n2).min(g + 2);
-            for y in g..=top {
-                world.set_block(x, y, z, palette.path.0, palette.path.1);
-            }
-            world.set_block(x, g - 1, z, DIRT, 0);
-            clear_column(world, x, z, top + 1, top + 4);
-        }
-    }
-}
-
-fn build_well(world: &mut impl GenWorld, piece: &Piece, palette: Palette) {
-    let (x, z, y) = (piece.door_x, piece.door_z, piece.y);
-    // Stone ring around a water shaft that extends into the ground, like the
-    // vanilla Well piece (walls one block thick, water inside).
-    for dx in -2i32..=2 {
-        for dz in -2i32..=2 {
-            let border = dx.abs() == 2 || dz.abs() == 2;
-            for dy in -3..=1 {
-                world.set_block(
-                    x + dx,
-                    y + dy,
-                    z + dz,
-                    if border { palette.foundation.0 } else { WATER },
-                    0,
-                );
-            }
-            clear_column(world, x + dx, z + dz, y + 2, y + 5);
-        }
-    }
-    // Corner posts carry the roof.
-    for (dx, dz) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
-        for dy in 2..=3 {
-            world.set_block(x + dx, y + dy, z + dz, FENCE, palette.log.1);
-        }
-    }
-    for dx in -2i32..=2 {
-        for dz in -2i32..=2 {
-            world.set_block(x + dx, y + 4, z + dz, palette.roof.0, palette.roof.1);
-        }
-    }
-    world.set_block(x, y + 5, z, TORCH, 0);
-}
-
-fn build_lamp(world: &mut impl GenWorld, piece: &Piece) {
-    let (x, z, y) = (piece.min_x, piece.min_z, piece.y);
-    clear_column(world, x, z, y + 1, y + 3);
-    world.set_block(x, y, z, COBBLESTONE, 0);
-    world.set_block(x, y + 1, z, FENCE, 0);
-    world.set_block(x, y + 2, z, FENCE, 0);
-    world.set_block(x, y + 3, z, TORCH, 0);
-}
-
-/// Fenced animal pen with a water trough and hay.
-fn build_pen(world: &mut impl GenWorld, piece: &Piece, palette: Palette) {
-    let y = piece.y;
-    for x in piece.min_x..=piece.max_x() {
-        for z in piece.min_z..=piece.max_z() {
-            clear_column(world, x, z, y + 1, y + 4);
-            world.set_block(x, y, z, palette.foundation.0, 0);
-            let edge_x = x == piece.min_x || x == piece.max_x();
-            let edge_z = z == piece.min_z || z == piece.max_z();
-            if edge_x || edge_z {
-                if (x, z) == (piece.door_x, piece.door_z) {
-                    world.set_block(x, y + 1, z, FENCE_GATE, piece.facing);
-                } else {
-                    world.set_block(x, y + 1, z, FENCE, palette.log.1);
+        match house {
+            HouseType::House4Garden => piece.roof_accessible = random.next_boolean(),
+            HouseType::Field1 => {
+                for crop in piece.crops.iter_mut() {
+                    *crop = random_crop(random);
                 }
-                continue;
             }
-            if x == piece.min_x + 1 && z == piece.min_z + 1 {
-                world.set_block(x, y, z, WATER, 0);
-            } else if x == piece.max_x() - 1 && z == piece.max_z() - 1 {
-                world.set_block(x, y + 1, z, HAY_BLOCK, 0);
+            HouseType::Field2 => {
+                piece.crops[0] = random_crop(random);
+                piece.crops[1] = random_crop(random);
             }
+            _ => {}
+        }
+        Some(piece)
+    }
+
+    /// Run one piece's `buildComponent`.
+    fn build_component(&mut self, index: usize, random: &mut JavaRandom) {
+        let piece = self.pieces[index];
+        match piece.kind {
+            Kind::Path => self.build_path_component(index, random),
+            Kind::House(_) | Kind::Torch => {}
+            Kind::Well => {}
         }
     }
-}
 
-fn build_farm(world: &mut impl GenWorld, piece: &Piece, palette: Palette, crop: u8) {
-    let y = piece.y;
-    for x in piece.min_x..=piece.max_x() {
-        for z in piece.min_z..=piece.max_z() {
-            clear_column(world, x, z, y + 1, y + 4);
-            world.set_block(x, y, z, palette.foundation.0, 0);
-            let edge_x = x == piece.min_x || x == piece.max_x();
-            let edge_z = z == piece.min_z || z == piece.max_z();
-            if edge_x || edge_z {
-                world.set_block(x, y + 1, z, LOG, palette.log.1);
-                continue;
+    /// `StructureVillagePieces.Path.buildComponent`.
+    fn build_path_component(&mut self, index: usize, random: &mut JavaRandom) {
+        let piece = self.pieces[index];
+        let bbox = piece.bbox;
+        let facing = piece.facing.unwrap_or(Facing::North);
+        let length = x_size(&bbox).max(z_size(&bbox));
+        let mut flag = false;
+
+        let mut i = random.next_int_bounded(5);
+        while i < length - 8 {
+            if let Some(child) = self.next_component_nn(random, bbox, facing, i) {
+                let child_bbox = self.pieces[child].bbox;
+                i += x_size(&child_bbox).max(z_size(&child_bbox));
+                flag = true;
             }
-            let middle = z == piece.min_z + piece.depth / 2;
-            if middle {
-                world.set_block(x, y, z, WATER, 0);
+            i += 2 + random.next_int_bounded(5);
+        }
+
+        let mut j = random.next_int_bounded(5);
+        while j < length - 8 {
+            if let Some(child) = self.next_component_pp(random, bbox, facing, j) {
+                let child_bbox = self.pieces[child].bbox;
+                j += x_size(&child_bbox).max(z_size(&child_bbox));
+                flag = true;
+            }
+            j += 2 + random.next_int_bounded(5);
+        }
+
+        if flag && random.next_int_bounded(3) > 0 {
+            let (x, z, f) = match facing {
+                Facing::North => (bbox.min_x - 1, bbox.min_z, Facing::West),
+                Facing::South => (bbox.min_x - 1, bbox.max_z - 2, Facing::West),
+                Facing::West => (bbox.min_x, bbox.min_z - 1, Facing::North),
+                Facing::East => (bbox.max_x - 2, bbox.min_z - 1, Facing::North),
+            };
+            self.add_road(random, x, bbox.min_y, z, f, piece.component_type);
+        }
+        if flag && random.next_int_bounded(3) > 0 {
+            let (x, z, f) = match facing {
+                Facing::North => (bbox.max_x + 1, bbox.min_z, Facing::East),
+                Facing::South => (bbox.max_x + 1, bbox.max_z - 2, Facing::East),
+                Facing::West => (bbox.min_x, bbox.max_z + 1, Facing::South),
+                Facing::East => (bbox.max_x - 2, bbox.max_z + 1, Facing::South),
+            };
+            self.add_road(random, x, bbox.min_y, z, f, piece.component_type);
+        }
+    }
+
+    fn next_component_nn(
+        &mut self,
+        random: &mut JavaRandom,
+        bbox: BoundingBox,
+        facing: Facing,
+        offset: i32,
+    ) -> Option<usize> {
+        match facing {
+            Facing::North | Facing::South => self.add_component(
+                random,
+                bbox.min_x - 1,
+                bbox.min_y,
+                bbox.min_z + offset,
+                Facing::West,
+                0,
+            ),
+            Facing::West | Facing::East => self.add_component(
+                random,
+                bbox.min_x + offset,
+                bbox.min_y,
+                bbox.min_z - 1,
+                Facing::North,
+                0,
+            ),
+        }
+    }
+
+    fn next_component_pp(
+        &mut self,
+        random: &mut JavaRandom,
+        bbox: BoundingBox,
+        facing: Facing,
+        offset: i32,
+    ) -> Option<usize> {
+        match facing {
+            Facing::North | Facing::South => self.add_component(
+                random,
+                bbox.max_x + 1,
+                bbox.min_y,
+                bbox.min_z + offset,
+                Facing::East,
+                0,
+            ),
+            Facing::West | Facing::East => self.add_component(
+                random,
+                bbox.min_x + offset,
+                bbox.min_y,
+                bbox.max_z + 1,
+                Facing::South,
+                0,
+            ),
+        }
+    }
+
+    /// Process pending roads/houses exactly like `MapGenVillage.Start`.
+    fn grow(&mut self, random: &mut JavaRandom) {
+        while !self.pending_roads.is_empty() || !self.pending_houses.is_empty() {
+            if self.pending_roads.is_empty() {
+                let pick = random.next_int_bounded(self.pending_houses.len() as i32) as usize;
+                let index = self.pending_houses.remove(pick);
+                self.build_component(index, random);
             } else {
-                world.set_block(x, y, z, FARMLAND, 0);
-                world.set_block(x, y + 1, z, crop, 7);
+                let pick = random.next_int_bounded(self.pending_roads.len() as i32) as usize;
+                let index = self.pending_roads.remove(pick);
+                self.build_component(index, random);
             }
         }
     }
+
+    /// `hasMoreThanTwoComponents`: enough non-road pieces.
+    fn is_sizeable(&self) -> bool {
+        self.pieces.iter().filter(|p| p.kind != Kind::Path).count() > 2
+    }
 }
 
-fn build_house(
+// ---------------------------------------------------------------------------
+// World writing helpers
+// ---------------------------------------------------------------------------
+
+fn average_ground_level(world: &impl GenWorld, clip: &BoundingBox, bbox: &BoundingBox) -> i32 {
+    let mut sum = 0i64;
+    let mut count = 0i64;
+    let ground_floor = world.sea_level() - 1;
+    for z in bbox.min_z..=bbox.max_z {
+        for x in bbox.min_x..=bbox.max_x {
+            if clip.is_inside(x, SAMPLE_Y, z) {
+                sum += world.precip_height(x, z).max(ground_floor) as i64;
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        -1
+    } else {
+        (sum / count) as i32
+    }
+}
+
+/// Offset a piece bbox to the average ground level (`averageGroundLvl < 0`
+/// branch of every village piece). Returns `None` when the piece is outside.
+fn prepare_bbox(
+    world: &impl GenWorld,
+    clip: &BoundingBox,
+    bbox: &BoundingBox,
+    size_y: i32,
+) -> Option<BoundingBox> {
+    let avg = average_ground_level(world, clip, bbox);
+    if avg < 0 {
+        return None;
+    }
+    let mut b = *bbox;
+    b.offset(0, avg - bbox.max_y + size_y - 1, 0);
+    Some(b)
+}
+
+fn clear_upwards<W: GenWorld>(
+    base: &PieceBase,
+    world: &mut W,
+    clip: &BoundingBox,
+    x: i32,
+    y: i32,
+    z: i32,
+) {
+    let (wx, mut wy, wz) = base.world_pos(x, y, z);
+    if !clip.is_inside(wx, wy, wz) {
+        return;
+    }
+    while world.id(wx, wy, wz) != AIR && wy < world.world_height() - 1 {
+        world.set_block(wx, wy, wz, AIR, 0);
+        wy += 1;
+    }
+}
+
+fn replace_air_and_liquid_downwards<W: GenWorld>(
+    base: &PieceBase,
+    world: &mut W,
+    clip: &BoundingBox,
+    x: i32,
+    y: i32,
+    z: i32,
+    state: (u8, u8),
+) {
+    let (wx, mut wy, wz) = base.world_pos(x, y, z);
+    if !clip.is_inside(wx, wy, wz) {
+        return;
+    }
+    while (world.id(wx, wy, wz) == AIR || is_liquid(world.id(wx, wy, wz))) && wy > 1 {
+        world.set_block(wx, wy, wz, state.0, state.1);
+        wy -= 1;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Piece builders
+// ---------------------------------------------------------------------------
+
+fn build_piece(
     world: &mut impl GenWorld,
+    clip: &BoundingBox,
     piece: &Piece,
     palette: Palette,
     random: &mut JavaRandom,
 ) {
-    let (x0, z0) = (piece.min_x, piece.min_z);
-    let (x1, z1) = (piece.max_x(), piece.max_z());
-    let y = piece.y;
-    let wall_height = match piece.kind {
-        Kind::Church => 6,
-        Kind::Tower => 8,
-        _ => 3,
-    };
+    match piece.kind {
+        Kind::Well => build_well(world, clip, &piece.bbox),
+        Kind::Path => build_path(world, clip, piece, palette),
+        Kind::Torch => build_torch(world, clip, piece, palette),
+        Kind::House(house) => match house {
+            HouseType::House4Garden => build_house4_garden(world, clip, piece, palette),
+            HouseType::Field2 => build_field2(world, clip, piece, palette, random),
+            HouseType::Church => build_church(world, clip, piece, palette),
+            _ => build_generic_house(world, clip, piece, palette),
+        },
+    }
+}
 
-    // Foundation down to the terrain and clearance above.
-    for x in x0..=x1 {
-        for z in z0..=z1 {
-            let g = ground(world, x, z);
-            if g < y {
-                for fy in g..y {
-                    world.set_block(x, fy, z, palette.foundation.0, palette.foundation.1);
+/// Well piece: stone ring around a water shaft, posts and roof.
+fn build_well(world: &mut impl GenWorld, clip: &BoundingBox, bbox: &BoundingBox) {
+    let Some(b) = prepare_bbox(world, clip, bbox, 6) else {
+        return;
+    };
+    let cx = (b.min_x + b.max_x) / 2;
+    let cz = (b.min_z + b.max_z) / 2;
+    let y = b.max_y - 4;
+    for dx in -2i32..=2 {
+        for dz in -2i32..=2 {
+            let border = dx.abs() == 2 || dz.abs() == 2;
+            for dy in -3..=1 {
+                if clip.is_inside(cx + dx, y + dy, cz + dz) {
+                    world.set_block(
+                        cx + dx,
+                        y + dy,
+                        cz + dz,
+                        if border { COBBLESTONE } else { WATER },
+                        0,
+                    );
                 }
             }
-            clear_column(world, x, z, y + 1, y + wall_height + MAX_CLEARANCE / 2);
-            world.set_block(x, y, z, palette.floor.0, palette.floor.1);
+            for dy in 2..=5 {
+                if clip.is_inside(cx + dx, y + dy, cz + dz) {
+                    world.set_block(cx + dx, y + dy, cz + dz, AIR, 0);
+                }
+            }
         }
     }
+    for (dx, dz) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
+        for dy in 2..=3 {
+            if clip.is_inside(cx + dx, y + dy, cz + dz) {
+                world.set_block(cx + dx, y + dy, cz + dz, FENCE, 0);
+            }
+        }
+    }
+    for dx in -2i32..=2 {
+        for dz in -2i32..=2 {
+            if clip.is_inside(cx + dx, y + 4, cz + dz) {
+                world.set_block(cx + dx, y + 4, cz + dz, PLANKS, 0);
+            }
+        }
+    }
+    if clip.is_inside(cx, y + 5, cz) {
+        world.set_block(cx, y + 5, cz, TORCH, 0);
+    }
+}
 
-    // Framed walls with windows.
-    for x in x0..=x1 {
-        for z in z0..=z1 {
-            let edge_x = x == x0 || x == x1;
-            let edge_z = z == z0 || z == z1;
-            if !edge_x && !edge_z {
+/// `StructureVillagePieces.Path.addComponentParts`: follow the terrain.
+fn build_path(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
+    for x in piece.bbox.min_x..=piece.bbox.max_x {
+        for z in piece.bbox.min_z..=piece.bbox.max_z {
+            if !clip.is_inside(x, SAMPLE_Y, z) {
                 continue;
             }
-            let corner = edge_x && edge_z;
-            for dy in 1..=wall_height {
-                let window = dy == 2
-                    && !corner
-                    && (((edge_z) && (x - x0) % 2 == 0) || ((edge_x) && (z - z0) % 2 == 0));
-                let state = if corner {
+            let mut y = world.precip_height(x, z) - 1;
+            if y < world.sea_level() {
+                y = world.sea_level() - 1;
+            }
+            while y >= world.sea_level() - 1 {
+                let id = world.id(x, y, z);
+                if id == GRASS && world.id(x, y + 1, z) == AIR {
+                    world.set_block(x, y, z, palette.path.0, palette.path.1);
+                    break;
+                }
+                if is_liquid(id) {
+                    world.set_block(x, y, z, palette.planks.0, palette.planks.1);
+                    break;
+                }
+                if id == SAND || id == SANDSTONE || id == RED_SANDSTONE {
+                    world.set_block(x, y, z, palette.gravel.0, palette.gravel.1);
+                    world.set_block(x, y - 1, z, palette.cobble.0, palette.cobble.1);
+                    break;
+                }
+                y -= 1;
+            }
+        }
+    }
+}
+
+/// `StructureVillagePieces.Torch`.
+fn build_torch(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, _palette: Palette) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 4) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    for y in 0..=3 {
+        for z in 0..=1 {
+            for x in 0..=2 {
+                base.set_block(world, clip, x, y, z, (AIR, 0));
+            }
+        }
+    }
+    base.set_block(world, clip, 1, 0, 0, (FENCE, 0));
+    base.set_block(world, clip, 1, 1, 0, (FENCE, 0));
+    base.set_block(world, clip, 1, 2, 0, (FENCE, 0));
+    base.set_block(world, clip, 1, 3, 0, (WOOL, 0));
+    // Wall torches around the post.
+    base.set_block(world, clip, 2, 3, 0, (TORCH, 2));
+    base.set_block(world, clip, 1, 3, 1, (TORCH, 4));
+    base.set_block(world, clip, 0, 3, 0, (TORCH, 1));
+    base.set_block(world, clip, 1, 3, -1, (TORCH, 3));
+}
+
+/// `StructureVillagePieces.House4Garden`.
+fn build_house4_garden(
+    world: &mut impl GenWorld,
+    clip: &BoundingBox,
+    piece: &Piece,
+    palette: Palette,
+) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 6) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let cobble = palette.cobble;
+    let planks = palette.planks;
+    let stairs = palette.stair_stone;
+    let log = palette.log;
+
+    base.fill_with_blocks(world, clip, 0, 0, 0, 4, 0, 4, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 4, 0, 4, 4, 4, log, log, false);
+    base.fill_with_blocks(world, clip, 1, 4, 1, 3, 4, 3, planks, planks, false);
+    for (x, z) in [(0, 0), (4, 0), (0, 4), (4, 4)] {
+        for y in 1..=3 {
+            base.set_block(world, clip, x, y, z, cobble);
+        }
+    }
+    base.fill_with_blocks(world, clip, 0, 1, 1, 0, 3, 3, planks, planks, false);
+    base.fill_with_blocks(world, clip, 4, 1, 1, 4, 3, 3, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 1, 4, 3, 3, 4, planks, planks, false);
+    base.set_block(world, clip, 0, 2, 2, (GLASS_PANE, 0));
+    base.set_block(world, clip, 2, 2, 4, (GLASS_PANE, 0));
+    base.set_block(world, clip, 4, 2, 2, (GLASS_PANE, 0));
+    base.fill_with_blocks(world, clip, 1, 1, 0, 1, 3, 0, planks, planks, false);
+    base.fill_with_blocks(world, clip, 2, 3, 0, 3, 3, 0, planks, planks, false);
+    base.fill_with_blocks(world, clip, 3, 1, 0, 3, 2, 0, planks, planks, false);
+    if world
+        .block(
+            base.x_with_offset(2, -1),
+            base.y_with_offset(0),
+            base.z_with_offset(2, -1),
+        )
+        .0
+        != AIR
+        && world.id(
+            base.x_with_offset(2, -1),
+            base.y_with_offset(-1),
+            base.z_with_offset(2, -1),
+        ) != AIR
+    {
+        base.set_block(world, clip, 2, 0, -1, stairs);
+        if world.id(
+            base.x_with_offset(2, -1),
+            base.y_with_offset(-1),
+            base.z_with_offset(2, -1),
+        ) == GRASS_PATH
+        {
+            base.set_block(world, clip, 2, -1, -1, (GRASS, 0));
+        }
+    }
+    base.fill_with_blocks(world, clip, 1, 1, 1, 3, 3, 3, (AIR, 0), (AIR, 0), false);
+    if piece.roof_accessible {
+        for &(x, z) in &[
+            (0, 0),
+            (1, 0),
+            (2, 0),
+            (3, 0),
+            (4, 0),
+            (0, 4),
+            (1, 4),
+            (2, 4),
+            (3, 4),
+            (4, 4),
+            (4, 1),
+            (4, 2),
+            (4, 3),
+            (0, 1),
+            (0, 2),
+            (0, 3),
+        ] {
+            base.set_block(world, clip, x, 5, z, (FENCE, 0));
+        }
+        for y in 1..=4 {
+            base.set_block(world, clip, 3, y, 3, (LADDER, 2));
+        }
+    }
+    // Torch on the inner wall.
+    base.set_block(world, clip, 2, 3, 1, (TORCH, 3));
+}
+
+/// `StructureVillagePieces.Field2`.
+fn build_field2(
+    world: &mut impl GenWorld,
+    clip: &BoundingBox,
+    piece: &Piece,
+    palette: Palette,
+    random: &mut JavaRandom,
+) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 4) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let log = palette.log;
+    base.fill_with_blocks(world, clip, 0, 1, 0, 6, 4, 8, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(
+        world,
+        clip,
+        1,
+        0,
+        1,
+        2,
+        0,
+        7,
+        (FARMLAND, 0),
+        (FARMLAND, 0),
+        false,
+    );
+    base.fill_with_blocks(
+        world,
+        clip,
+        4,
+        0,
+        1,
+        5,
+        0,
+        7,
+        (FARMLAND, 0),
+        (FARMLAND, 0),
+        false,
+    );
+    base.fill_with_blocks(world, clip, 0, 0, 0, 0, 0, 8, log, log, false);
+    base.fill_with_blocks(world, clip, 6, 0, 0, 6, 0, 8, log, log, false);
+    base.fill_with_blocks(world, clip, 1, 0, 0, 5, 0, 0, log, log, false);
+    base.fill_with_blocks(world, clip, 1, 0, 8, 5, 0, 8, log, log, false);
+    base.fill_with_blocks(world, clip, 3, 0, 1, 3, 0, 7, (WATER, 0), (WATER, 0), false);
+
+    for i in 1..=7 {
+        let crop = piece.crops[0];
+        let max = crop_max_age(crop);
+        let lo = max / 3;
+        let age_a = get_int(random, lo, max) as u8;
+        let age_b = get_int(random, lo, max) as u8;
+        let crop_b = piece.crops[1];
+        let max_b = crop_max_age(crop_b);
+        let lo_b = max_b / 3;
+        let age_c = get_int(random, lo_b, max_b) as u8;
+        let age_d = get_int(random, lo_b, max_b) as u8;
+        base.set_block(world, clip, 1, 1, i, (crop, age_a));
+        base.set_block(world, clip, 2, 1, i, (crop, age_b));
+        base.set_block(world, clip, 4, 1, i, (crop_b, age_c));
+        base.set_block(world, clip, 5, 1, i, (crop_b, age_d));
+    }
+
+    for j in 0..9 {
+        for k in 0..7 {
+            clear_upwards(&base, world, clip, k, 4, j);
+            replace_air_and_liquid_downwards(&base, world, clip, k, -1, j, (DIRT, 0));
+        }
+    }
+}
+
+fn crop_max_age(crop: u8) -> i32 {
+    match crop {
+        BEETROOTS => 3,
+        _ => 7,
+    }
+}
+
+/// `StructureVillagePieces.Church` (core shapes; detail blocks simplified).
+fn build_church(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 12) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let cobble = palette.cobble;
+    let stair_n = (palette.stair_stone.0, 2u8);
+    let stair_w = (palette.stair_stone.0, 3u8);
+    let stair_e = (palette.stair_stone.0, 1u8);
+
+    base.fill_with_blocks(world, clip, 1, 1, 1, 3, 3, 7, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 1, 5, 1, 3, 9, 3, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 1, 0, 0, 3, 0, 8, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 1, 0, 3, 10, 0, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 1, 1, 0, 10, 3, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 4, 1, 1, 4, 10, 3, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 0, 4, 0, 4, 7, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 4, 0, 4, 4, 4, 7, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 1, 8, 3, 4, 8, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 5, 4, 3, 10, 4, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 5, 5, 3, 5, 7, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 9, 0, 4, 9, 4, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 4, 0, 4, 4, 4, cobble, cobble, false);
+    for &(x, y, z) in &[(0, 11, 2), (4, 11, 2), (2, 11, 0), (2, 11, 4)] {
+        base.set_block(world, clip, x, y, z, cobble);
+    }
+    for &(x, y, z) in &[(1, 1, 6), (1, 1, 7), (2, 1, 7), (3, 1, 6), (3, 1, 7)] {
+        base.set_block(world, clip, x, y, z, cobble);
+    }
+    base.set_block(world, clip, 1, 1, 5, stair_n);
+    base.set_block(world, clip, 2, 1, 6, stair_n);
+    base.set_block(world, clip, 3, 1, 5, stair_n);
+    base.set_block(world, clip, 1, 2, 7, stair_w);
+    base.set_block(world, clip, 3, 2, 7, stair_e);
+
+    for &(x, y, z) in &[
+        (0, 2, 2),
+        (0, 3, 2),
+        (4, 2, 2),
+        (4, 3, 2),
+        (0, 6, 2),
+        (0, 7, 2),
+        (4, 6, 2),
+        (4, 7, 2),
+        (2, 6, 0),
+        (2, 7, 0),
+        (2, 6, 4),
+        (2, 7, 4),
+        (0, 3, 6),
+        (4, 3, 6),
+        (2, 3, 8),
+    ] {
+        base.set_block(world, clip, x, y, z, (GLASS_PANE, 0));
+    }
+    for i in 1..=9 {
+        base.set_block(world, clip, 3, i, 3, (LADDER, 1));
+    }
+    base.set_block(world, clip, 2, 1, 0, (AIR, 0));
+    base.set_block(world, clip, 2, 2, 0, (AIR, 0));
+    base.set_block(world, clip, 2, 1, 0, (WOODEN_DOOR, 0));
+    base.set_block(world, clip, 2, 2, 0, (WOODEN_DOOR, 8));
+
+    for k in 0..9 {
+        for j in 0..5 {
+            clear_upwards(&base, world, clip, j, 12, k);
+            replace_air_and_liquid_downwards(&base, world, clip, j, -1, k, cobble);
+        }
+    }
+}
+
+/// Generic house for the piece types not ported exactly yet: fills its own
+/// vanilla bounding box with a framed house.
+fn build_generic_house(
+    world: &mut impl GenWorld,
+    clip: &BoundingBox,
+    piece: &Piece,
+    palette: Palette,
+) {
+    let house = match piece.kind {
+        Kind::House(h) => h,
+        _ => return,
+    };
+    let (_, size_y, _) = house.size();
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, size_y) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let w = x_size(&b);
+    let d = z_size(&b);
+    let wall_height = (size_y - 2).clamp(3, 8);
+
+    // Clear interior and set the floor.
+    for x in 1..w - 1 {
+        for z in 1..d - 1 {
+            for y in 1..=wall_height {
+                base.set_block(world, clip, x, y, z, (AIR, 0));
+            }
+            base.set_block(world, clip, x, 0, z, palette.planks);
+        }
+    }
+    // Walls.
+    for x in 0..w {
+        for z in 0..d {
+            let edge = x == 0 || x == w - 1 || z == 0 || z == d - 1;
+            if !edge {
+                continue;
+            }
+            let corner = (x == 0 || x == w - 1) && (z == 0 || z == d - 1);
+            for y in 0..=wall_height {
+                let state = if y == 0 {
+                    palette.cobble
+                } else if corner {
                     palette.log
-                } else if window {
+                } else if y == 2 && (x + z) % 3 == 0 {
                     (GLASS_PANE, 0)
                 } else {
-                    palette.wall
+                    palette.planks
                 };
-                world.set_block(x, y + dy, z, state.0, state.1);
+                base.set_block(world, clip, x, y, z, state);
             }
         }
     }
-
-    // Gabled roof along the longer axis.
-    let along_x = piece.width >= piece.depth;
-    let across = if along_x { piece.depth } else { piece.width };
-    let layers = (across / 2).max(1);
-    for layer in 0..=layers {
-        let ry = y + wall_height + 1 + layer;
-        if along_x {
-            let za = z0 + layer;
-            let zb = z1 - layer;
-            if za > zb {
-                break;
-            }
-            for x in x0..=x1 {
-                world.set_block(x, ry, za, palette.roof.0, palette.roof.1);
-                world.set_block(x, ry, zb, palette.roof.0, palette.roof.1);
-            }
-        } else {
-            let xa = x0 + layer;
-            let xb = x1 - layer;
-            if xa > xb {
-                break;
-            }
-            for z in z0..=z1 {
-                world.set_block(xa, ry, z, palette.roof.0, palette.roof.1);
-                world.set_block(xb, ry, z, palette.roof.0, palette.roof.1);
-            }
+    // Gabled roof.
+    let across = w.min(d);
+    for layer in 0..=(across / 2).max(1) {
+        let ry = wall_height + 1 + layer;
+        let xa = layer;
+        let xb = w - 1 - layer;
+        let za = layer;
+        let zb = d - 1 - layer;
+        if xa > xb || za > zb {
+            break;
+        }
+        for x in xa..=xb {
+            base.set_block(world, clip, x, ry, za, palette.planks);
+            base.set_block(world, clip, x, ry, zb, palette.planks);
+        }
+        for z in za..=zb {
+            base.set_block(world, clip, xa, ry, z, palette.planks);
+            base.set_block(world, clip, xb, ry, z, palette.planks);
         }
     }
-
-    // Door on the road-facing wall.
-    let (door_x, door_z) = (piece.door_x, piece.door_z);
-    let door_meta = piece.facing;
-    world.set_block(door_x, y + 1, door_z, WOODEN_DOOR, door_meta);
-    // The upper half carries the hinge/top flag only (Bedrock wire format).
-    world.set_block(door_x, y + 2, door_z, WOODEN_DOOR, 8);
-    // Threshold outside the door.
-    let (ox, oz) = match piece.facing {
-        0 => (0, -1),
-        1 => (1, 0),
-        2 => (0, 1),
-        _ => (-1, 0),
+    // Door on the road side and interior torches.
+    let (dx, dz) = match facing {
+        Facing::North => (w / 2, d - 1),
+        Facing::South => (w / 2, 0),
+        Facing::West => (0, d / 2),
+        Facing::East => (w - 1, d / 2),
     };
-    let outside = ground(world, door_x + ox, door_z + oz);
-    world.set_block(door_x + ox, outside, door_z + oz, GRASS_PATH, 0);
+    base.set_block(world, clip, dx, 1, dz, (WOODEN_DOOR, 0));
+    base.set_block(world, clip, dx, 2, dz, (WOODEN_DOOR, 8));
+    base.set_block(world, clip, 1, 1, 1, (TORCH, 0));
 
-    // Furnish.
-    let cx = (x0 + x1) / 2;
-    let cz = (z0 + z1) / 2;
-    match piece.kind {
-        Kind::Home => {
-            world.set_block(x0 + 1, y + 1, z1 - 1, BED, 0);
-            world.set_block(x0 + 2, y + 1, z1 - 1, BED, 8);
-            world.set_block(x1 - 1, y + 1, z1 - 1, CRAFTING_TABLE, 0);
-            world.set_block(x0 + 1, y + 1, z0 + 1, TORCH, 0);
+    for x in 0..w {
+        for z in 0..d {
+            clear_upwards(&base, world, clip, x, wall_height + 1, z);
+            replace_air_and_liquid_downwards(&base, world, clip, x, -1, z, palette.cobble);
         }
-        Kind::Library => {
-            for x in x0 + 1..x1 {
-                for z in z0 + 1..z1 {
-                    if (x - x0) % 2 == 1 && (z - z0) % 2 == 1 {
-                        world.set_block(x, y + 1, z, BOOKSHELF, 0);
-                    }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+/// Generate the village overlapping chunk `(chunk_x, chunk_z)`, if any.
+pub fn generate_village(world: &mut impl GenWorld, seed: i64, chunk_x: i32, chunk_z: i32) -> bool {
+    let clip = BoundingBox::new(
+        chunk_x * 16 + 8,
+        1,
+        chunk_z * 16 + 8,
+        chunk_x * 16 + 23,
+        world.world_height() - 1,
+        chunk_z * 16 + 23,
+    );
+    let region_x = floor_div(chunk_x, REGION_CHUNKS);
+    let region_z = floor_div(chunk_z, REGION_CHUNKS);
+    let mut generated = false;
+
+    for rz in region_z - 1..=region_z + 1 {
+        for rx in region_x - 1..=region_x + 1 {
+            let mut random = region_random(seed, rx, rz);
+            let start_x =
+                rx * REGION_CHUNKS + random.next_int_bounded(REGION_CHUNKS - SEPARATION_CHUNKS);
+            let start_z =
+                rz * REGION_CHUNKS + random.next_int_bounded(REGION_CHUNKS - SEPARATION_CHUNKS);
+            // Only rebuild villages that can reach this chunk.
+            if (chunk_x - start_x).abs() > 8 || (chunk_z - start_z).abs() > 8 {
+                continue;
+            }
+            let biome = world.biome(start_x * 16 + 8, start_z * 16 + 8);
+            if !matches!(biome.id(), 1 | 2 | 5 | 35) {
+                continue;
+            }
+            let mut village = Village::new(&mut random, start_x * 16 + 2, start_z * 16 + 2, biome);
+            village.grow(&mut random);
+            if !village.is_sizeable() {
+                continue;
+            }
+            let palette = palette_for(village.structure_type);
+            for piece in &village.pieces {
+                if piece.bbox.intersects(&clip) {
+                    build_piece(world, &clip, piece, palette, &mut random);
+                    generated = true;
                 }
             }
-            world.set_block(cx, y + 1, cz, PLANKS, palette.wall.1);
-            world.set_block(cx, y + 1, cz + 1, TORCH, 0);
-        }
-        Kind::Butcher => {
-            world.set_block(x0 + 1, y + 1, z0 + 1, FURNACE, 0);
-            world.set_block(x1 - 1, y + 1, z1 - 1, CHEST, 0);
-            world.set_block(cx, y + 1, cz, FENCE, 0);
-        }
-        Kind::Smith => {
-            world.set_block(x0 + 1, y + 1, z0 + 1, FURNACE, 0);
-            world.set_block(x1 - 1, y + 1, z0 + 1, FURNACE, 0);
-            world.set_block(cx, y + 1, cz, CHEST, 0);
-            world.set_block(x0 + 1, y + 1, z1 - 1, LAVA, 0);
-        }
-        Kind::Church => {
-            // Central aisle and a small bell tower at the far end.
-            for z in z0 + 1..z1 {
-                world.set_block(cx, y + 1, z, AIR, 0);
-            }
-            world.set_block(cx, y + wall_height + 1, cz, TORCH, 0);
-            world.set_block(x0 + 1, y + 1, z1 - 1, TORCH, 0);
-            world.set_block(x1 - 1, y + 1, z1 - 1, TORCH, 0);
-        }
-        _ => {
-            world.set_block(x0 + 1, y + 1, z0 + 1, TORCH, 0);
-            let _ = random;
         }
     }
+    generated
 }
 
 #[cfg(test)]
@@ -821,78 +1314,68 @@ mod tests {
     fn village_start(seed: i64) -> (i32, i32) {
         (-64..64)
             .flat_map(|x| (-64..64).map(move |z| (x, z)))
-            .find(|&(x, z)| start_random(seed, x, z).is_some())
+            .find(|&(x, z)| {
+                let region_x = floor_div(x, REGION_CHUNKS);
+                let region_z = floor_div(z, REGION_CHUNKS);
+                let mut random = region_random(seed, region_x, region_z);
+                let sx = region_x * REGION_CHUNKS
+                    + random.next_int_bounded(REGION_CHUNKS - SEPARATION_CHUNKS);
+                let sz = region_z * REGION_CHUNKS
+                    + random.next_int_bounded(REGION_CHUNKS - SEPARATION_CHUNKS);
+                (x, z) == (sx, sz)
+            })
             .expect("seed must have a village start")
     }
 
     #[test]
-    fn random_kind_includes_special_buildings() {
-        let mut random = JavaRandom::new(7);
-        let (mut tower, mut pen) = (false, false);
-        for _ in 0..500 {
-            match random_kind(&mut random) {
-                Kind::Tower => tower = true,
-                Kind::Pen => pen = true,
-                _ => {}
-            }
-        }
-        assert!(tower && pen, "tower={tower} pen={pen}");
-    }
-
-    #[test]
-    fn village_generation_is_deterministic() {
+    fn village_tree_is_deterministic() {
         let seed = 1234;
         let (cx, cz) = village_start(seed);
-        let mut first = MockWorld::flat(64);
-        let mut second = MockWorld::flat(64);
-        assert!(generate_village(&mut first, seed, cx, cz));
-        assert!(generate_village(&mut second, seed, cx, cz));
-        assert_eq!(first.blocks, second.blocks);
-        assert!(!first.blocks.is_empty());
-    }
-
-    #[test]
-    fn village_contains_expected_structures() {
-        let seed = 1234;
-        let (cx, cz) = village_start(seed);
-        let mut world = MockWorld::flat(64);
-        assert!(generate_village(&mut world, seed, cx, cz));
-        let has = |id: u8| world.blocks.values().any(|(b, _)| *b == id);
-        assert!(has(WATER), "well water");
-        assert!(has(GRASS_PATH), "roads");
-        assert!(has(PLANKS), "house walls/roofs");
-        assert!(has(WOODEN_DOOR), "house doors");
-        assert!(has(FARMLAND), "farms");
-    }
-
-    #[test]
-    fn planned_pieces_do_not_overlap_and_stay_in_bounds() {
-        let seed = 99;
-        let (cx, cz) = village_start(seed);
-        let world = MockWorld::flat(64);
-        let mut random = start_random(seed, cx, cz).unwrap();
-        let x = cx * 16 + 2 + random.next_int_bounded(12);
-        let z = cz * 16 + 2 + random.next_int_bounded(12);
-        let bounds = Bounds {
-            min_x: cx * 16 - 16 + WORKSPACE_MARGIN,
-            max_x: cx * 16 + 31 - WORKSPACE_MARGIN,
-            min_z: cz * 16 - 16 + WORKSPACE_MARGIN,
-            max_z: cz * 16 + 31 - WORKSPACE_MARGIN,
+        let biome = Biome::PLAINS;
+        let mut r1 = region_random(
+            seed,
+            floor_div(cx, REGION_CHUNKS),
+            floor_div(cz, REGION_CHUNKS),
+        );
+        r1.next_int_bounded(24);
+        r1.next_int_bounded(24);
+        let mut r2 = region_random(
+            seed,
+            floor_div(cx, REGION_CHUNKS),
+            floor_div(cz, REGION_CHUNKS),
+        );
+        r2.next_int_bounded(24);
+        r2.next_int_bounded(24);
+        let mut v1 = Village::new(&mut r1, cx * 16 + 2, cz * 16 + 2, biome);
+        let mut v2 = Village::new(&mut r2, cx * 16 + 2, cz * 16 + 2, biome);
+        v1.grow(&mut r1);
+        v2.grow(&mut r2);
+        assert!(v1.is_sizeable());
+        let key = |v: &Village| {
+            v.pieces
+                .iter()
+                .map(|p| (p.kind, p.bbox.min_x, p.bbox.min_y, p.bbox.min_z))
+                .collect::<Vec<_>>()
         };
-        let pieces = plan(&world, &mut random, x, z, bounds);
-        assert!(pieces.len() > 4);
-        for (i, a) in pieces.iter().enumerate() {
-            assert!(bounds.contains(a), "piece {i} outside bounds: {a:?}");
-            for b in &pieces[i + 1..] {
-                assert!(!a.intersects(b), "pieces overlap: {a:?} vs {b:?}");
-            }
-        }
+        assert_eq!(key(&v1), key(&v2));
     }
 
     #[test]
-    fn village_requires_a_candidate_biome_and_start() {
+    fn village_generates_blocks() {
+        let seed = 1234;
+        let (cx, cz) = village_start(seed);
         let mut world = MockWorld::flat(64);
-        // Not a start chunk.
-        assert!(!generate_village(&mut world, 1234, 0, 0));
+        let mut generated = false;
+        // Pieces are generated per post-process window, so scan the area.
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                generated |= generate_village(&mut world, seed, cx + dx, cz + dz);
+            }
+        }
+        assert!(generated);
+        assert!(!world.blocks.is_empty());
+        let has = |id: u8| world.blocks.values().any(|(b, _)| *b == id);
+        assert!(has(COBBLESTONE), "well/roads");
+        assert!(has(WATER), "well water");
     }
 }

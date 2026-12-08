@@ -35,13 +35,18 @@ impl Server {
             );
         }
         // Decrypt when the connection has switched to encrypted transport.
-        let mut decrypted = Vec::new();
+        let decrypted;
         let payload: &[u8] = match self.players.get_mut(&addr).and_then(|p| p.cipher.as_mut()) {
-            Some(cipher) => {
-                decrypted.extend_from_slice(payload);
-                protocol::encryption::decrypt_batch(cipher, &mut decrypted);
-                &decrypted
-            }
+            Some(cipher) => match protocol::encryption::decrypt_batch(cipher, payload) {
+                Ok(plain) => {
+                    decrypted = plain;
+                    &decrypted
+                }
+                Err(e) => {
+                    warn!(%addr, error = e, "encrypted packet decrypt failed");
+                    return;
+                }
+            },
             None => payload,
         };
         let pkts = if payload.first() == Some(&ids::BATCH) {

@@ -29,6 +29,9 @@ use sha2::{Digest, Sha256};
 pub struct CipherPair {
     decrypt: Decryptor<Aes256>,
     encrypt: Encryptor<Aes256>,
+    key: [u8; 32],
+    send_counter: u64,
+    recv_counter: u64,
 }
 
 impl CipherPair {
@@ -42,23 +45,57 @@ impl CipherPair {
         Some(Self {
             decrypt: Decryptor::new_from_slices(&key, iv).ok()?,
             encrypt: Encryptor::new_from_slices(&key, iv).ok()?,
+            key,
+            send_counter: 0,
+            recv_counter: 0,
         })
     }
 
-    /// Decrypt an inbound payload in place.
-    pub fn decrypt(&mut self, data: &mut [u8]) {
-        for byte in data.iter_mut() {
-            let mut block = GenericArray::from_mut_slice(std::slice::from_mut(byte));
-            self.decrypt.decrypt_block_mut(&mut block);
-        }
+    fn checksum(&self, counter: u64, payload: &[u8]) -> [u8; 8] {
+        let mut hasher = Sha256::new();
+        hasher.update(counter.to_le_bytes());
+        hasher.update(payload);
+        hasher.update(self.key);
+        let digest = hasher.finalize();
+        let mut out = [0u8; 8];
+        out.copy_from_slice(&digest[..8]);
+        out
     }
 
-    /// Encrypt an outbound payload in place.
-    pub fn encrypt(&mut self, data: &mut [u8]) {
-        for byte in data.iter_mut() {
+    /// Encrypt an outbound payload, appending the packet checksum trailer.
+    pub fn encrypt(&mut self, payload: &[u8]) -> Vec<u8> {
+        let checksum = self.checksum(self.send_counter, payload);
+        self.send_counter = self.send_counter.wrapping_add(1);
+        let mut out = Vec::with_capacity(payload.len() + 8);
+        out.extend_from_slice(payload);
+        out.extend_from_slice(&checksum);
+        for byte in out.iter_mut() {
             let mut block = GenericArray::from_mut_slice(std::slice::from_mut(byte));
             self.encrypt.encrypt_block_mut(&mut block);
         }
+        out
+    }
+
+    /// Decrypt an inbound payload and verify the checksum trailer.
+    pub fn decrypt(&mut self, data: &[u8]) -> Result<Vec<u8>, &'static str> {
+        if data.len() < 8 {
+            return Err("encrypted payload too short");
+        }
+        let mut out = data.to_vec();
+        for byte in out.iter_mut() {
+            let mut block = GenericArray::from_mut_slice(std::slice::from_mut(byte));
+            self.decrypt.decrypt_block_mut(&mut block);
+        }
+        let split = out.len() - 8;
+        let (payload, checksum) = out.split_at(split);
+        let counter = self.recv_counter;
+        // The counter advances for every received packet, valid or not, so the
+        // stream stays in sync with the sender.
+        self.recv_counter = self.recv_counter.wrapping_add(1);
+        if checksum != self.checksum(counter, payload) {
+            return Err("invalid encryption checksum");
+        }
+        Ok(payload.to_vec())
     }
 }
 
@@ -103,18 +140,26 @@ impl ServerEncryption {
     }
 }
 
-/// Encrypt a batch payload in place, keeping the `0xfe` id in the clear.
-pub fn encrypt_batch(cipher: &mut CipherPair, data: &mut [u8]) {
-    match data.split_first_mut() {
-        Some((id, body)) if *id == crate::ids::BATCH => cipher.encrypt(body),
+/// Encrypt a batch payload, keeping the `0xfe` id in the clear.
+pub fn encrypt_batch(cipher: &mut CipherPair, data: &[u8]) -> Vec<u8> {
+    match data.split_first() {
+        Some((id, body)) if *id == crate::ids::BATCH => {
+            let mut out = vec![crate::ids::BATCH];
+            out.extend_from_slice(&cipher.encrypt(body));
+            out
+        }
         _ => cipher.encrypt(data),
     }
 }
 
-/// Decrypt a batch payload in place, keeping the `0xfe` id in the clear.
-pub fn decrypt_batch(cipher: &mut CipherPair, data: &mut [u8]) {
-    match data.split_first_mut() {
-        Some((id, body)) if *id == crate::ids::BATCH => cipher.decrypt(body),
+/// Decrypt a batch payload, keeping the `0xfe` id in the clear.
+pub fn decrypt_batch(cipher: &mut CipherPair, data: &[u8]) -> Result<Vec<u8>, &'static str> {
+    match data.split_first() {
+        Some((id, body)) if *id == crate::ids::BATCH => {
+            let mut out = vec![crate::ids::BATCH];
+            out.extend_from_slice(&cipher.decrypt(body)?);
+            Ok(out)
+        }
         _ => cipher.decrypt(data),
     }
 }
@@ -173,10 +218,16 @@ mod tests {
             CipherPair::derive(client_shared.raw_secret_bytes(), &salt).unwrap();
 
         let mut message = b"hello bedrock".to_vec();
-        server_cipher.encrypt(&mut message);
-        assert_ne!(message, b"hello bedrock");
-        client_cipher.decrypt(&mut message);
+        let encrypted = server_cipher.encrypt(&message);
+        assert_ne!(encrypted, message);
+        message = client_cipher.decrypt(&encrypted).unwrap();
         assert_eq!(message, b"hello bedrock");
+
+        // The checksum trailer makes tampering detectable.
+        let mut tampered = encrypted.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0xff;
+        assert!(client_cipher.decrypt(&tampered).is_err());
     }
 
     #[test]
@@ -205,12 +256,12 @@ mod tests {
     #[test]
     fn batch_helpers_keep_the_id_in_the_clear() {
         let mut cipher = CipherPair::derive(&[1u8; 48], &[2u8; 16]).unwrap();
-        let mut data = vec![crate::ids::BATCH, 10, 20, 30, 40];
-        encrypt_batch(&mut cipher, &mut data);
-        assert_eq!(data[0], crate::ids::BATCH);
-        assert_ne!(&data[1..], &[10, 20, 30, 40]);
-        decrypt_batch(&mut cipher, &mut data);
-        assert_eq!(data, vec![crate::ids::BATCH, 10, 20, 30, 40]);
+        let data = vec![crate::ids::BATCH, 10, 20, 30, 40];
+        let encrypted = encrypt_batch(&mut cipher, &data);
+        assert_eq!(encrypted[0], crate::ids::BATCH);
+        assert_ne!(&encrypted[1..], &data[1..]);
+        let decrypted = decrypt_batch(&mut cipher, &encrypted).unwrap();
+        assert_eq!(decrypted, data);
     }
 
     #[test]

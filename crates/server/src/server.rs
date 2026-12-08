@@ -403,14 +403,16 @@ impl Server {
         //    order is preserved) and hand them to RakNet. A failed send puts
         //    the original packets back at the front of the player outbox.
         while let Some(mut res) = self.net_compress.try_recv() {
-            let mut encoded = std::mem::take(&mut res.encoded);
-            if let Some(cipher) = self
+            let encoded = std::mem::take(&mut res.encoded);
+            let encoded = if let Some(cipher) = self
                 .players
                 .get_mut(&res.addr)
                 .and_then(|p| p.cipher.as_mut())
             {
-                protocol::encryption::encrypt_batch(cipher, &mut encoded);
-            }
+                protocol::encryption::encrypt_batch(cipher, &encoded)
+            } else {
+                encoded
+            };
             let ok = {
                 let _s = crate::profiler::scope("net.rak_send");
                 self.rak
@@ -472,9 +474,7 @@ impl Server {
                         batch::encode(&critical)
                     };
                     let encoded = if let Some(cipher) = p.cipher.as_mut() {
-                        let mut data = encoded;
-                        protocol::encryption::encrypt_batch(cipher, &mut data);
-                        data
+                        protocol::encryption::encrypt_batch(cipher, &encoded)
                     } else {
                         encoded
                     };

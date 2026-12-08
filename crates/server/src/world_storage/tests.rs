@@ -48,10 +48,21 @@ pub(super) fn block_entities_roundtrip_through_the_database() {
     let pos = (12, 64, -7);
     let items = vec![Item::new(5, 1, 3), Item::new(263, 0, 7)];
     let encoded = encode_container_items(&items);
+    let entity_chunk = (-3, 9);
+    let entities = vec![(
+        ENTITY_KIND_MINECART_CHEST,
+        1.5f32,
+        64.5,
+        -3.5,
+        vec![Item::new(66, 0, 2)],
+    )];
+    let encoded_entities = encode_entities(&entities);
     let mut batch = WriteBatch::default();
     batch.put(&block_entity_key(pos), &encoded);
+    batch.put(&entity_key(entity_chunk.0, entity_chunk.1), &encoded_entities);
     // An empty payload means "removed" and must not be loaded.
     batch.put(&block_entity_key((0, 0, 0)), &[]);
+    batch.put(&entity_key(0, 0), &[]);
     db.write(batch, false).unwrap();
     db.flush().unwrap();
     drop(db);
@@ -62,6 +73,16 @@ pub(super) fn block_entities_roundtrip_through_the_database() {
     assert!(!loaded.block_entities.contains_key(&(0, 0, 0)));
     let decoded = decode_container_items(loaded.block_entities.get(&pos).unwrap()).unwrap();
     assert_eq!(decoded, items);
+
+    assert_eq!(
+        loaded.entity_records.get(&entity_chunk),
+        Some(&encoded_entities)
+    );
+    assert!(!loaded.entity_records.contains_key(&(0, 0)));
+    assert_eq!(
+        decode_entities(loaded.entity_records.get(&entity_chunk).unwrap()).unwrap(),
+        entities
+    );
 
     drop(opened);
     let _ = std::fs::remove_dir_all(&dir);

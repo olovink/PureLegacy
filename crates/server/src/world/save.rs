@@ -437,6 +437,29 @@ impl World {
         Some(removed)
     }
 
+    /// Drain entity records loaded from disk (the server spawns them).
+    pub fn take_pending_entity_loads(&mut self) -> Vec<((i32, i32), Vec<u8>)> {
+        std::mem::take(&mut self.pending_entity_loads)
+    }
+
+    /// Store and persist one chunk's entity record. An empty list deletes it.
+    pub fn save_entity_record(
+        &mut self,
+        cx: i32,
+        cz: i32,
+        entities: &[(u8, f32, f32, f32, Vec<protocol::types::Item>)],
+    ) {
+        let data = crate::world_storage::encode_entities(entities);
+        if entities.is_empty() {
+            self.entity_records.remove(&(cx, cz));
+        } else {
+            self.entity_records.insert((cx, cz), data.clone());
+        }
+        if let Some(storage) = self.storage.as_ref() {
+            storage.save_entity_record(cx, cz, data);
+        }
+    }
+
     /// Drain chunks dirtied by block changes (population cross-border writes, etc).
 
     pub fn take_dirty_chunks(&mut self) -> Vec<(i32, i32)> {

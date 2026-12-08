@@ -64,7 +64,12 @@ fn read_str(bytes: &[u8], off: &mut usize) -> Option<String> {
 
 /// Decode container slots. Returns `None` for corrupt payloads.
 pub fn decode_container_items(bytes: &[u8]) -> Option<Vec<Item>> {
-    let mut off = 0usize;
+    let (items, used) = decode_container_items_at(bytes, 0)?;
+    let _ = used;
+    Some(items)
+}
+
+fn decode_container_items_at(bytes: &[u8], mut off: usize) -> Option<(Vec<Item>, usize)> {
     let count = read_u16(bytes, &mut off)? as usize;
     let mut items = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
@@ -94,7 +99,50 @@ pub fn decode_container_items(bytes: &[u8]) -> Option<Vec<Item>> {
             can_destroy,
         });
     }
-    Some(items)
+    Some((items, off))
+}
+
+/// Kind tag for a persisted chest minecart.
+pub const ENTITY_KIND_MINECART_CHEST: u8 = 1;
+
+/// Encode the entities of one chunk: `(kind, x, y, z, loot)`.
+pub fn encode_entities(entities: &[(u8, f32, f32, f32, Vec<Item>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(entities.len().min(u16::MAX as usize) as u16).to_le_bytes());
+    for (kind, x, y, z, loot) in entities.iter().take(u16::MAX as usize) {
+        out.push(*kind);
+        out.extend_from_slice(&x.to_le_bytes());
+        out.extend_from_slice(&y.to_le_bytes());
+        out.extend_from_slice(&z.to_le_bytes());
+        let encoded = encode_container_items(loot);
+        out.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
+        out.extend_from_slice(&encoded);
+    }
+    out
+}
+
+/// Decode the entities of one chunk.
+pub fn decode_entities(bytes: &[u8]) -> Option<Vec<(u8, f32, f32, f32, Vec<Item>)>> {
+    let mut off = 0usize;
+    let count = read_u16(bytes, &mut off)? as usize;
+    let mut out = Vec::with_capacity(count.min(1024));
+    for _ in 0..count {
+        let kind = *bytes.get(off)?;
+        off += 1;
+        let x = f32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?);
+        off += 4;
+        let y = f32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?);
+        off += 4;
+        let z = f32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?);
+        off += 4;
+        let loot_len = u32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?) as usize;
+        off += 4;
+        let loot_bytes = bytes.get(off..off + loot_len)?;
+        off += loot_len;
+        let (loot, _) = decode_container_items_at(loot_bytes, 0)?;
+        out.push((kind, x, y, z, loot));
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -123,5 +171,22 @@ mod tests {
     fn corrupt_payload_is_rejected() {
         assert!(decode_container_items(&[]).is_none());
         assert!(decode_container_items(&[1, 0, 5]).is_none());
+    }
+
+    #[test]
+    fn entity_record_roundtrip() {
+        let entities = vec![
+            (
+                ENTITY_KIND_MINECART_CHEST,
+                1.5f32,
+                64.5,
+                -3.5,
+                vec![Item::new(66, 0, 3), Item::new(264, 0, 1)],
+            ),
+            (ENTITY_KIND_MINECART_CHEST, 8.5, 32.5, 8.5, Vec::new()),
+        ];
+        let encoded = encode_entities(&entities);
+        assert_eq!(decode_entities(&encoded).unwrap(), entities);
+        assert!(decode_entities(&[1]).is_none());
     }
 }

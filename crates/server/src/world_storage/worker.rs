@@ -153,6 +153,7 @@ impl StorageWorker {
                         bedrock_chunks: scan.bedrock_chunks,
                         stored_index: scan.stored_index,
                         block_entities: scan.block_entities,
+                        entity_records: scan.entity_records,
                     });
                     worker_loop(&mut db, rx, done_tx, &thread_metrics, pending);
                 } else {
@@ -246,6 +247,16 @@ impl StorageWorker {
         let key = crate::world_storage::block_entity_key(pos);
         if self.tx.send(SaveMsg::SavePlayer { key, data }).is_err() {
             warn!("Storage worker unavailable, block entity not saved");
+            return false;
+        }
+        true
+    }
+
+    /// Persist one chunk's entity record. An empty payload removes it.
+    pub fn save_entity_record(&self, cx: i32, cz: i32, data: Vec<u8>) -> bool {
+        let key = crate::world_storage::entity_key(cx, cz);
+        if self.tx.send(SaveMsg::SavePlayer { key, data }).is_err() {
+            warn!("Storage worker unavailable, entity record not saved");
             return false;
         }
         true

@@ -55,6 +55,8 @@ protocol 113 (новые поля, палитры и Data3D не использ�
   выходе чанка из view; движение (`MoveEntity`) — только знающим игрокам.
 - Поблизости лежащие одинаковые стаки item entity могут сливаться в один.
 - Без NBT у item entity.
+- Persistence: chest minecarts сохраняются в LevelDB (`ent:`-записи по чанкам)
+  и восстанавливаются при старте; dropped items не сохраняются (как в vanilla).
 - Chest minecarts: спавнятся в шахтах на рельсах с лутом (таблица abandoned
   mineshaft), открываются правым кликом (`ContainerOpen`/`ContainerSetContent`),
   обмен предметами идёт через общую transaction group с инвентарём игрока,

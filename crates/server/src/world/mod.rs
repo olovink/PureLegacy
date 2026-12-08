@@ -174,6 +174,10 @@ pub struct World {
     modifications: ModIndex,
     /// Container block entities (chest, furnace, ...): position -> slots.
     block_entities: BlockEntityMap,
+    /// Persisted chunk entity records (chunk -> encoded entities).
+    entity_records: HashMap<(i32, i32), Vec<u8>, BuildHasherDefault<FxHasher>>,
+    /// Records waiting to be turned into live entities by the server.
+    pending_entity_loads: Vec<((i32, i32), Vec<u8>)>,
     /// Compact index of every chunk persisted on disk (lazy mode). Payloads
     /// are read through the storage worker on demand.
     stored_index:
@@ -249,6 +253,8 @@ impl World {
             generator,
             modifications: ModIndex::new(),
             block_entities: BlockEntityMap::default(),
+            entity_records: HashMap::default(),
+            pending_entity_loads: Vec::new(),
             stored_index: HashMap::with_hasher(BuildHasherDefault::default()),
             stored_cache: Mutex::new(StoredChunkCache {
                 map: HashMap::new(),
@@ -316,6 +322,8 @@ impl World {
                     generator,
                     modifications: ModIndex::new(),
                     block_entities: BlockEntityMap::default(),
+                    entity_records: HashMap::default(),
+                    pending_entity_loads: Vec::new(),
                     stored_index: HashMap::with_hasher(BuildHasherDefault::default()),
                     stored_cache: Mutex::new(StoredChunkCache {
                         map: HashMap::new(),

@@ -106,8 +106,8 @@
   offline-режим остаётся совместимым с 1.1.5.
 - **Открыто**: наблюдаемость ошибок player save/flush (P2), политика
   malformed compressed batch (P2).
-- **Проверки на эту дату**: `cargo test --workspace` — 241 passed, 3 ignored,
-  0 failed (protocol 67, server 166 + 3 ignored + 1 integration, raknet 7);
+- **Проверки на эту дату**: `cargo test --workspace` — 242 passed, 3 ignored,
+  0 failed (protocol 67, server 167 + 3 ignored + 1 integration, raknet 7);
   `cargo fmt --check` и `cargo clippy --workspace --all-targets` без ошибок.
 - Checkout теперь является git-репозиторием, поэтому замечание об отсутствии
   `.git` выше больше не актуально.

@@ -5,6 +5,11 @@ pub(super) struct PreparedLoadedWorld {
     populated: std::collections::HashSet<(i32, i32)>,
     modifications: super::ModIndex,
     block_entities: super::BlockEntityMap,
+    entity_records: HashMap<
+        (i32, i32),
+        Vec<u8>,
+        std::hash::BuildHasherDefault<super::FxHasher>,
+    >,
     bedrock_chunks: HashMap<(i32, i32), Arc<crate::worldgen::generator::GeneratedChunk>>,
     populated_bedrock_chunks: std::collections::HashSet<(i32, i32)>,
     /// Lazy-loading index (empty in preload mode).
@@ -120,6 +125,7 @@ fn prepare_loaded_world(
         populated: loaded.populated,
         modifications,
         block_entities,
+        entity_records: loaded.entity_records,
         bedrock_chunks,
         populated_bedrock_chunks,
         stored_index: loaded.stored_index,
@@ -168,6 +174,10 @@ impl World {
             loaded.metadata_installed = true;
             for (pos, items) in std::mem::take(&mut loaded.block_entities) {
                 self.block_entities.insert(pos, items);
+            }
+            for (coord, data) in std::mem::take(&mut loaded.entity_records) {
+                self.entity_records.insert(coord, data.clone());
+                self.pending_entity_loads.push((coord, data));
             }
         }
 
@@ -452,6 +462,7 @@ mod tests {
             populated: std::collections::HashSet::new(),
             modifications: super::ModIndex::new(),
             block_entities: super::BlockEntityMap::default(),
+            entity_records: HashMap::with_hasher(std::hash::BuildHasherDefault::default()),
             bedrock_chunks: chunks,
             populated_bedrock_chunks: std::collections::HashSet::new(),
             stored_index: HashMap::with_hasher(std::hash::BuildHasherDefault::default()),

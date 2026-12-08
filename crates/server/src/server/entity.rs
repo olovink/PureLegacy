@@ -311,6 +311,18 @@ impl EntityManager {
             .filter(|e| e.kind == EntityKind::MinecartChest)
     }
 
+    /// Chest minecart at (or very near) a position, for load/dedup.
+    pub fn minecart_at(&self, x: f32, y: f32, z: f32) -> Option<i64> {
+        self.minecarts()
+            .find(|e| {
+                let dx = e.x - x;
+                let dy = e.y - y;
+                let dz = e.z - z;
+                dx * dx + dy * dy + dz * dz < 1.0
+            })
+            .map(|e| e.unique_id)
+    }
+
     /// Replace a chest minecart's stored loot after a container transaction.
     pub fn set_minecart_loot(&mut self, unique_id: i64, loot: Vec<Item>) {
         if let Some(entity) = self.entities.get_mut(&unique_id) {
@@ -658,6 +670,7 @@ impl Server {
         let Some((entity, known)) = self.entities.remove(id) else {
             return;
         };
+        let chunk = entity.chunk();
         let remove = packets::remove_entity(entity.unique_id);
         for addr in known {
             self.send_mcpe_one(addr, remove.clone());
@@ -674,6 +687,34 @@ impl Server {
                 phase.cos() * 0.12,
             );
         }
+        self.persist_entities_at(chunk.0, chunk.1);
+    }
+
+    /// Persist the chunk record of one chest minecart.
+    pub(crate) fn persist_minecart(&mut self, unique_id: i64) {
+        let Some(chunk) = self.entities.minecart(unique_id).map(|e| e.chunk()) else {
+            return;
+        };
+        self.persist_entities_at(chunk.0, chunk.1);
+    }
+
+    /// Write the live chest minecarts of one chunk back to disk.
+    pub(crate) fn persist_entities_at(&mut self, cx: i32, cz: i32) {
+        let entities: Vec<(u8, f32, f32, f32, Vec<Item>)> = self
+            .entities
+            .minecarts()
+            .filter(|e| e.chunk() == (cx, cz))
+            .map(|e| {
+                (
+                    crate::world_storage::ENTITY_KIND_MINECART_CHEST,
+                    e.x,
+                    e.y,
+                    e.z,
+                    e.loot.clone().unwrap_or_default(),
+                )
+            })
+            .collect();
+        self.world.save_entity_record(cx, cz, &entities);
     }
 
     /// Open the chest-minecart container for `addr`.
@@ -754,13 +795,39 @@ impl Server {
     pub(crate) fn tick_entities(&mut self) {
         let _prof = crate::profiler::scope("server.tick_entities");
 
+        // Chunk entity records loaded from disk: spawn each stored minecart
+        // once (visibility streaming takes care of sending it to players).
+        for (_, data) in self.world.take_pending_entity_loads() {
+            let Some(stored) = crate::world_storage::decode_entities(&data) else {
+                continue;
+            };
+            for (kind, x, y, z, loot) in stored {
+                if kind != crate::world_storage::ENTITY_KIND_MINECART_CHEST {
+                    continue;
+                }
+                if self.entities.minecart_at(x, y, z).is_some() {
+                    continue;
+                }
+                self.entities.spawn_minecart_chest(loot, x, y, z);
+            }
+        }
+
         // Chest minecarts requested by population passes. Generation runs on
         // workers, so the world only queues the request; loot and entity ids
         // are created here on the game thread.
         for spawn in self.world.take_pending_minecart_spawns() {
+            // A stored minecart already occupies this spot after a reload.
+            if self.entities.minecart_at(spawn.x, spawn.y, spawn.z).is_some() {
+                continue;
+            }
             let loot = crate::server::loot::mineshaft_loot(spawn.loot_seed);
             self.entities
                 .spawn_minecart_chest(loot, spawn.x, spawn.y, spawn.z);
+            let chunk = (
+                (spawn.x.floor() as i32) >> 4,
+                (spawn.z.floor() as i32) >> 4,
+            );
+            self.persist_entities_at(chunk.0, chunk.1);
         }
 
         let active_chunks: HashSet<(i32, i32)> = self

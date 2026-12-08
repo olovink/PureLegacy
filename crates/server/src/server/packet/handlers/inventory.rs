@@ -67,6 +67,7 @@ impl Server {
             match owner {
                 crate::server::player::WindowOwner::Entity(entity_id) => {
                     self.entities.set_minecart_loot(entity_id, slots);
+                    self.persist_minecart(entity_id);
                 }
                 crate::server::player::WindowOwner::Block(pos) => {
                     if window_type == Some(crate::server::player::WORKBENCH_WINDOW_TYPE) {
@@ -235,6 +236,7 @@ impl Server {
             match owner {
                 crate::server::player::WindowOwner::Entity(entity_id) => {
                     self.entities.set_minecart_loot(entity_id, slots.clone());
+                    self.persist_minecart(entity_id);
                 }
                 crate::server::player::WindowOwner::Block(pos)
                     if window_type != crate::server::player::WORKBENCH_WINDOW_TYPE =>

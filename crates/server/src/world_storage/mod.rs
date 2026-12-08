@@ -91,7 +91,7 @@ pub(super) const DATA_2D_SIZE: usize = HEIGHTMAP_BYTES + BIOME_MAP_BYTES;
 pub(super) const NET_TRAILER_SIZE: usize = 2;
 
 pub const MAX_SAVE_BATCH: usize = 32;
-pub(super) const SAVE_QUEUE_BATCHES: usize = 8;
+pub(super) const SAVE_QUEUE_BATCHES: usize = 16;
 
 // Legacy custom format (kept for read + migration only).
 pub(super) const LEGACY_SEED_KEY: &[u8] = b"meta:seed";

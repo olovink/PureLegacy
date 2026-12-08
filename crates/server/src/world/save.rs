@@ -1,9 +1,15 @@
 use super::*;
 
-const MAX_DIRTY_CHUNKS_PER_FLUSH: usize = 4;
 const SAVE_RETRY_BACKOFF_TICKS: u8 = 10;
 const SHUTDOWN_RETRY_ATTEMPTS: u32 = 3;
 const MAX_SHUTDOWN_DRAIN_ITERATIONS: u32 = 10_000;
+
+/// Time budget for snapshotting dirty chunks per tick.
+const SAVE_SNAPSHOT_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
+/// Always make progress even on a slow machine.
+const SAVE_SNAPSHOT_MIN: usize = 4;
+/// Upper bound on chunks considered per tick (bounds the priority heap).
+const SAVE_SNAPSHOT_MAX: usize = 256;
 
 impl World {
     pub(super) fn mark_save_dirty(&mut self, cx: i32, cz: i32) {
@@ -146,8 +152,10 @@ impl World {
 
     /// Queue dirty chunks to the write-behind worker. Disk I/O never blocks the
     /// game tick; if the bounded queue is full the remainder stays dirty.
-
-    pub fn flush_save(&mut self) {
+    ///
+    /// `focus` holds player positions: chunks nearest to a player are saved
+    /// first, so fast flight does not leave the visible area unpersisted.
+    pub fn flush_save(&mut self, focus: &[(f32, f32)]) {
         let _prof = crate::profiler::scope("world.flush_save");
         self.poll_storage();
         if self.storage.is_none() {
@@ -164,65 +172,96 @@ impl World {
             return;
         }
 
-        // Bound the work done in a single tick. Snapshotting a chunk is a
-        // 32k-block lookup; draining thousands at once would spike the tick.
-        // Untaken entries stay dirty for the next tick (or shutdown drain).
-        let keys: Vec<(i32, i32)> = self
-            .save_dirty
-            .keys()
-            .take(MAX_DIRTY_CHUNKS_PER_FLUSH)
-            .copied()
-            .collect();
-        let dirty: Vec<((i32, i32), u64)> = keys
-            .into_iter()
-            .filter_map(|key| {
-                self.save_dirty
-                    .remove(&key)
-                    .map(|generation| (key, generation))
-            })
-            .collect();
-        let mut idx = 0usize;
-        while idx < dirty.len() {
-            let mut batch =
-                Vec::with_capacity(crate::world_storage::MAX_SAVE_BATCH.min(dirty.len() - idx));
-            while idx < dirty.len() && batch.len() < crate::world_storage::MAX_SAVE_BATCH {
-                let ((cx, cz), generation) = dirty[idx];
-                idx += 1;
-                match self.try_snapshot_chunk(cx, cz, generation) {
-                    Some(snap) => batch.push(snap),
-                    None => {
-                        // Async payload build queued; retry next tick without blocking.
-                        self.restore_save_dirty(cx, cz, generation);
-                    }
-                }
-            }
+        // Snapshotting is bounded by a time budget so a burst of newly
+        // generated chunks drains quickly without spiking the tick.
+        let candidates = self.nearest_dirty_chunks(focus, SAVE_SNAPSHOT_MAX);
+        let started = std::time::Instant::now();
+        let mut batch = Vec::with_capacity(crate::world_storage::MAX_SAVE_BATCH);
+        let mut processed = 0usize;
 
-            let keys: Vec<((i32, i32), u64)> = batch
-                .iter()
-                .map(|snap| ((snap.cx, snap.cz), snap.generation))
-                .collect();
-            let Some(storage) = self.storage.as_ref() else {
-                return;
+        for key in candidates {
+            if processed >= SAVE_SNAPSHOT_MIN && started.elapsed() >= SAVE_SNAPSHOT_BUDGET {
+                break;
+            }
+            let Some(generation) = self.save_dirty.remove(&key) else {
+                continue;
             };
-            match storage.try_save(batch) {
-                Ok(()) => {
-                    self.save_backoff_ticks = 0;
-                    for (coord, generation) in keys {
-                        self.save_inflight.insert(coord, generation);
-                    }
-                }
-                Err(unsent) => {
-                    self.save_backoff_ticks = SAVE_RETRY_BACKOFF_TICKS;
-                    for snap in unsent {
-                        self.restore_save_dirty(snap.cx, snap.cz, snap.generation);
-                    }
-                    for &((cx, cz), generation) in &dirty[idx..] {
-                        self.restore_save_dirty(cx, cz, generation);
-                    }
-                    return;
-                }
+            processed += 1;
+            match self.try_snapshot_chunk(key.0, key.1, generation) {
+                Some(snap) => batch.push(snap),
+                // Async payload build queued; retry next tick without blocking.
+                None => self.restore_save_dirty(key.0, key.1, generation),
+            }
+            if batch.len() >= crate::world_storage::MAX_SAVE_BATCH
+                && !self.send_save_batch(std::mem::take(&mut batch))
+            {
+                return;
             }
         }
+        if !batch.is_empty() {
+            self.send_save_batch(batch);
+        }
+    }
+
+    /// Queue one snapshot batch; on failure restore every chunk and back off.
+    fn send_save_batch(&mut self, batch: Vec<crate::world_storage::ChunkSnapshot>) -> bool {
+        let keys: Vec<((i32, i32), u64)> = batch
+            .iter()
+            .map(|snap| ((snap.cx, snap.cz), snap.generation))
+            .collect();
+        let Some(storage) = self.storage.as_ref() else {
+            return false;
+        };
+        match storage.try_save(batch) {
+            Ok(()) => {
+                self.save_backoff_ticks = 0;
+                for (coord, generation) in keys {
+                    self.save_inflight.insert(coord, generation);
+                }
+                true
+            }
+            Err(unsent) => {
+                self.save_backoff_ticks = SAVE_RETRY_BACKOFF_TICKS;
+                for snap in unsent {
+                    self.restore_save_dirty(snap.cx, snap.cz, snap.generation);
+                }
+                false
+            }
+        }
+    }
+
+    /// Up to `limit` dirty chunks, nearest to a player first.
+    pub(super) fn nearest_dirty_chunks(
+        &self,
+        focus: &[(f32, f32)],
+        limit: usize,
+    ) -> Vec<(i32, i32)> {
+        if focus.is_empty() || limit == 0 {
+            return self.save_dirty.keys().take(limit).copied().collect();
+        }
+        // Keep the `limit` smallest distances in a max-heap: O(n log limit).
+        let mut heap: std::collections::BinaryHeap<(i64, (i32, i32))> =
+            std::collections::BinaryHeap::with_capacity(limit + 1);
+        for &key in self.save_dirty.keys() {
+            let bx = key.0 as f32 * 16.0 + 8.0;
+            let bz = key.1 as f32 * 16.0 + 8.0;
+            let dist = focus
+                .iter()
+                .map(|&(x, z)| {
+                    let dx = x - bx;
+                    let dz = z - bz;
+                    (dx * dx + dz * dz) as i64
+                })
+                .min()
+                .unwrap_or(i64::MAX);
+            heap.push((dist, key));
+            if heap.len() > limit {
+                heap.pop();
+            }
+        }
+        let mut out = heap.into_vec();
+        out.sort_unstable_by_key(|(dist, _)| *dist);
+        out.into_iter().map(|(_, key)| key).collect()
     }
 
     pub fn shutdown_storage(&mut self) {

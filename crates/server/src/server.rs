@@ -292,8 +292,14 @@ impl Server {
         self.tick_furnaces();
         // Keep the bounded write-behind queue moving without ever blocking the
         // tick on disk I/O. Newly populated/streamed chunks are snapshotted
-        // from the already-built chunk cache.
-        self.world.flush_save();
+        // from the already-built chunk cache, nearest to a player first.
+        let save_focus: Vec<(f32, f32)> = self
+            .players
+            .values()
+            .filter(|p| p.is_spawned())
+            .map(|p| (p.x, p.z))
+            .collect();
+        self.world.flush_save(&save_focus);
         if self.tick % MOTD_REFRESH_INTERVAL_TICKS == 0 {
             self.rak.set_motd(self.motd());
         }

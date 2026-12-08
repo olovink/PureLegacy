@@ -60,6 +60,20 @@ fn snapshotting_for_save_never_populates_or_requeues_chunks() {
 }
 
 #[test]
+fn nearest_dirty_chunks_prioritizes_player_proximity() {
+    let mut world = World::new(1);
+    world.mark_save_dirty(0, 0);
+    world.mark_save_dirty(10, 10);
+    world.mark_save_dirty(-5, 0);
+
+    // Chunk (0, 0) is centred on (8, 8).
+    assert_eq!(world.nearest_dirty_chunks(&[(8.0, 8.0)], 1), vec![(0, 0)]);
+    let ordered = world.nearest_dirty_chunks(&[(8.0, 8.0)], 3);
+    assert_eq!(ordered.len(), 3);
+    assert_eq!(ordered[0], (0, 0));
+}
+
+#[test]
 fn population_result_is_applied_atomically_across_chunk_borders() {
     let mut world = World::new(1);
     for dz in -1..=1 {
@@ -172,7 +186,7 @@ fn stored_bedrock_chunks_load_as_authoritative_base_without_diff_scan() {
         world.wait_for_load();
         ensure_populated_sync(&mut world, 0, 0);
         world.set_block(0, 64, 0, 5, 0);
-        world.flush_save();
+        world.flush_save(&[]);
         world.shutdown_storage();
     }
     {
@@ -193,7 +207,7 @@ fn block_edits_persist_across_world_reopen() {
         world.wait_for_load();
         ensure_populated_sync(&mut world, 0, 0);
         world.set_block(1, 65, 1, 17, 0);
-        world.flush_save();
+        world.flush_save(&[]);
         world.shutdown_storage();
     }
     {
@@ -214,7 +228,7 @@ fn lazy_loading_keeps_lru_bounded_and_persists_edits() {
         world.wait_for_load();
         ensure_populated_sync(&mut world, 0, 0);
         world.set_block(1, 65, 1, 17, 0);
-        world.flush_save();
+        world.flush_save(&[]);
         world.shutdown_storage();
     }
     {
@@ -223,7 +237,7 @@ fn lazy_loading_keeps_lru_bounded_and_persists_edits() {
         assert_eq!(world.get_block(1, 65, 1).0, 17);
         // Flush any pending saves so eviction is not blocked by dirty chunks.
         for _ in 0..200 {
-            world.flush_save();
+            world.flush_save(&[]);
             world.take_dirty_chunks();
             if world.save_dirty.is_empty() && world.save_inflight.is_empty() {
                 break;

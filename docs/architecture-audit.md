@@ -51,7 +51,7 @@
 - Batch: 4 MiB распакованного тела и 4096 вложенных пакетов, с имеющимися unit tests на превышение лимита и число пакетов.
 - RakNet: кадр до 1400 байт; split message до 128 фрагментов; максимум 4 одновременных split assembly; ordered queue 1024; recovery и outgoing frame queue по 2048; таймаут сессии и split assembly 30 секунд.
 - Worldgen: generation jobs/results 256; population jobs/results 64; chunk-data job queue 256. Число workers ограничено 1..4 по `available_parallelism`.
-- World save: queue 8 batch messages, write batch до 32 chunks, shutdown блокирующе повторно отправляет dirty chunks.
+- World save: queue 16 batch messages, write batch до 32 chunks, снапшоты ограничены 3 мс на тик и приоритизируются по близости к игрокам, shutdown блокирующе повторно отправляет dirty chunks.
 
 Пределы выше — пределы структур очередей, не полная оценка RAM на сессию/чанк. Размер объектов и параллельных задач зависит от входных данных и workload.
 
@@ -106,8 +106,8 @@
   offline-режим остаётся совместимым с 1.1.5.
 - **Открыто**: наблюдаемость ошибок player save/flush (P2), политика
   malformed compressed batch (P2).
-- **Проверки на эту дату**: `cargo test --workspace` — 239 passed, 3 ignored,
-  0 failed (protocol 67, server 164 + 3 ignored + 1 integration, raknet 7);
+- **Проверки на эту дату**: `cargo test --workspace` — 240 passed, 3 ignored,
+  0 failed (protocol 67, server 165 + 3 ignored + 1 integration, raknet 7);
   `cargo fmt --check` и `cargo clippy --workspace --all-targets` без ошибок.
 - Checkout теперь является git-репозиторием, поэтому замечание об отсутствии
   `.git` выше больше не актуально.

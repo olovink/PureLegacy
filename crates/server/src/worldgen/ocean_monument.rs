@@ -26,8 +26,10 @@ const DIR_WEST: usize = 4;
 const DIR_EAST: usize = 5;
 
 const ROUGH: (u8, u8) = (PRISMARINE, 0);
-const BRICKS: (u8, u8) = (PRISMARINE, 1);
-const DARK: (u8, u8) = (PRISMARINE, 2);
+// Protocol 113 wire order differs from Java 1.12.2: Bedrock has
+// 1 = dark prismarine and 2 = prismarine bricks (Java is the opposite).
+const BRICKS: (u8, u8) = (PRISMARINE, 2);
+const DARK: (u8, u8) = (PRISMARINE, 1);
 const DOT_DECO: (u8, u8) = BRICKS;
 const LANTERN: (u8, u8) = (SEA_LANTERN, 0);
 const WATER_STATE: (u8, u8) = (WATER, 0);

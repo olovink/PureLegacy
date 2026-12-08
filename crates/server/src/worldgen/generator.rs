@@ -674,6 +674,12 @@ mod tests {
                         _ => {}
                     }
                 }
+                for (id, meta) in &chunk.blocks {
+                    assert!(
+                        crate::blocks::is_valid_state(*id, *meta),
+                        "invalid block state {id}:{meta} in chunk ({cx}, {cz})"
+                    );
+                }
             }
         }
 

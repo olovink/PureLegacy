@@ -1070,6 +1070,31 @@ mod snow_tests {
     }
 
     #[test]
+    fn populated_chunks_only_emit_valid_1_1_5_block_states() {
+        use crate::blocks::ids::{GRASS, STONE};
+        let mut w = MockWorld {
+            blocks: std::collections::HashMap::new(),
+            biome: Biome::PLAINS,
+        };
+        for x in -16..32 {
+            for z in -16..32 {
+                for y in 0..64 {
+                    w.set_block(x, y, z, STONE, 0);
+                }
+                w.set_block(x, 64, z, GRASS, 0);
+            }
+        }
+        let settings = ChunkGeneratorSettings::default();
+        populate_chunk(&mut w, 0, 0, 1234, true, &settings);
+        for (&(x, y, z), &(id, meta)) in &w.blocks {
+            assert!(
+                crate::blocks::is_valid_state(id, meta),
+                "invalid block state {id}:{meta} at ({x}, {y}, {z})"
+            );
+        }
+    }
+
+    #[test]
     fn snowy_biome_gets_snow_layers() {
         let mut w = MockWorld {
             blocks: std::collections::HashMap::new(),

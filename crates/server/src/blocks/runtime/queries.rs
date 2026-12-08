@@ -19,6 +19,30 @@ pub fn block_name(id: u8, meta: u8) -> &'static str {
     block_class(id).name_for_meta(meta)
 }
 
+/// Whether `(id, meta)` is a state the 1.1.5 registry can represent.
+///
+/// Blocks with named metadata variants must use one of them. Extra bits
+/// outside the mask are allowed only for blocks that use them as orientation
+/// (log axis, double-plant upper half).
+pub fn is_valid_state(id: u8, meta: u8) -> bool {
+    let class = block_class(id);
+    let names = class.meta_names();
+    if names.is_empty() {
+        return true;
+    }
+    let mask = class.meta_mask();
+    let base = meta & mask;
+    if base != 0 && !names.iter().any(|(m, _)| *m == base) {
+        return false;
+    }
+    let extra = meta & !mask;
+    extra == 0
+        || matches!(
+            class.name(),
+            "log" | "log2" | "leaves" | "leaves2" | "double_plant"
+        )
+}
+
 #[inline]
 pub fn hardness(id: u8) -> f32 {
     BLOCK_INFO[id as usize].hardness

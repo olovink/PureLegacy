@@ -2310,7 +2310,8 @@ pub fn gen_bonus_chest(
             let torches = [(bx + 1, bz), (bx - 1, bz), (bx, bz - 1), (bx, bz + 1)];
             for (tx, tz) in torches {
                 if world.is_air(tx, by, tz) && is_full_block(world.id(tx, by - 1, tz)) {
-                    world.set_block(tx, by, tz, TORCH, 5);
+                    // 1.1.5 (Bedrock) uses 0 for a standing torch; Java uses 5.
+                    world.set_block(tx, by, tz, TORCH, 0);
                 }
             }
             let _ = &mut x;
@@ -2400,6 +2401,33 @@ mod populator_facing_tests {
         fn biome(&self, _x: i32, _z: i32) -> Biome {
             Biome::OCEAN
         }
+    }
+
+    #[test]
+    fn bonus_chest_torches_are_standing_bedrock_torches() {
+        for seed in 0..20 {
+            let mut w = MockWorld::default();
+            // Solid floor so the chest/torch support checks succeed.
+            for x in -3..=3 {
+                for z in -3..=3 {
+                    for y in 0..=2 {
+                        w.set_block(x, y, z, STONE, 0);
+                    }
+                }
+            }
+            let mut rng = JavaRandom::new(seed);
+            if gen_bonus_chest(&mut w, &mut rng, 0, 3, 0) {
+                for &(id, meta) in w.blocks.values() {
+                    if id == TORCH {
+                        // Java standing torch is 5; 1.1.5 uses 0.
+                        assert!(meta != 5, "Java standing-torch meta leaked");
+                        assert!(meta <= 4, "unknown torch meta {meta}");
+                    }
+                }
+                return;
+            }
+        }
+        panic!("bonus chest never placed");
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub mod primer;
 pub mod scattered;
 pub mod settings;
 pub mod structures;
+pub mod village;
 
 pub use settings::ChunkGeneratorSettings;
 

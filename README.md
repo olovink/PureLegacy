@@ -63,6 +63,10 @@ cargo build --profile release-fast -p purelegacy-server
 (`lang` также принимается) в `server.properties`/`pure.yml`; неизвестные ключи
 сообщений падают обратно на английский.
 
+Шифрование трафика: `encryption=true` в `server.properties`/`pure.yml`
+(по умолчанию выключено). Используется ECDH P-384 + HKDF-SHA256 + AES-256-CFB8
+после `ServerToClientHandshake`.
+
 Полезные параметры логирования:
 - `--log-level debug`
 - `--no-log-color`

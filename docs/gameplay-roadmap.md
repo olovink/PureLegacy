@@ -24,6 +24,8 @@ protocol 113 (новые поля, палитры и Data3D не использ�
 
 - Login/resource-pack flow, StartGame/spawn, chunk streaming с prefetch,
   backpressure и dirty-resend.
+- Шифрование соединения при `encryption=true`: ECDH P-384 → HKDF-SHA256 →
+  AES-256-CFB8 (отдельный поток на каждое направление).
 - Movement (`MovePlayer`), teleport (`/tp`, `/spawn`) и respawn идут через
   единый authoritative-путь: clamp → chunk-view reorder → MovePlayer+Respawn.
 - Block break/place, tool durability, inventory/hotbar sync, held item.

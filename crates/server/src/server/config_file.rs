@@ -53,6 +53,8 @@ pub struct Config {
     pub xbox_auth: bool,
     /// Explicit trust mode. `xbox_auth=true` OR `auth_mode=RequireXboxIdentity` require strict identity shape.
     pub auth_mode: AuthTrustMode,
+    /// Enable Bedrock connection encryption (`ServerToClientHandshake`).
+    pub encryption: bool,
     pub whitelist: bool,
     pub profile: bool,
     /// LiteCore's `chunk-sending.per-tick`, bounded to keep tick work finite.
@@ -103,6 +105,7 @@ impl Default for Config {
             log_timestamp: true,
             xbox_auth: false,
             auth_mode: AuthTrustMode::Offline,
+            encryption: false,
             whitelist: false,
             profile: false,
             chunk_sending_per_tick: 32,
@@ -141,6 +144,7 @@ world:
 
 network:
   query: true
+  encryption: false
   compression-level: 6
 
 plugins:
@@ -157,6 +161,7 @@ max-players=20
 gamemode=1
 server-port=19132
 query=true
+encryption=false
 xbox-auth=false
 auth-mode=offline
 whitelist=false
@@ -311,7 +316,11 @@ pub fn apply_server_properties_text(config: &mut Config, text: &str) {
                     config.whitelist = b;
                 }
             }
-            // `encryption` removed from core; ignored for compatibility.
+            "encryption" | "enable-encryption" => {
+                if let Some(b) = parse_bool(value) {
+                    config.encryption = b;
+                }
+            }
             "rcon" | "rcon-enabled" | "enable-rcon" => {
                 if let Some(b) = parse_bool(value) {
                     config.rcon_enabled = b;
@@ -473,7 +482,11 @@ fn apply_pure_section_key(config: &mut Config, section: &str, key: &str, value: 
                     n.clamp(MIN_CHUNK_SPAWN_RADIUS, MAX_CHUNK_SPAWN_RADIUS);
             }
         }
-        // `network.encryption` removed; ignored for compatibility.
+        ("network", "encryption") | ("", "encryption") => {
+            if let Some(b) = parse_bool(value) {
+                config.encryption = b;
+            }
+        }
         ("network", "query") | ("", "query") => {
             if let Some(b) = parse_bool(value) {
                 config.query_enabled = b;

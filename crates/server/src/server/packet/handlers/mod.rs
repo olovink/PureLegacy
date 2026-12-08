@@ -34,8 +34,16 @@ impl Server {
                 "incoming game packet"
             );
         }
-        // Encryption removed from core: inbound packets are always raw.
-        let payload: &[u8] = payload;
+        // Decrypt when the connection has switched to encrypted transport.
+        let mut decrypted = Vec::new();
+        let payload: &[u8] = match self.players.get_mut(&addr).and_then(|p| p.cipher.as_mut()) {
+            Some(cipher) => {
+                decrypted.extend_from_slice(payload);
+                protocol::encryption::decrypt_batch(cipher, &mut decrypted);
+                &decrypted
+            }
+            None => payload,
+        };
         let pkts = if payload.first() == Some(&ids::BATCH) {
             match batch::decode(payload) {
                 Ok(p) => p,

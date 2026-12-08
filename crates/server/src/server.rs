@@ -402,18 +402,26 @@ impl Server {
         // 1) Drain completed bulk compression jobs (FIFO => per-player send
         //    order is preserved) and hand them to RakNet. A failed send puts
         //    the original packets back at the front of the player outbox.
-        while let Some(res) = self.net_compress.try_recv() {
+        while let Some(mut res) = self.net_compress.try_recv() {
+            let mut encoded = std::mem::take(&mut res.encoded);
+            if let Some(cipher) = self
+                .players
+                .get_mut(&res.addr)
+                .and_then(|p| p.cipher.as_mut())
+            {
+                protocol::encryption::encrypt_batch(cipher, &mut encoded);
+            }
             let ok = {
                 let _s = crate::profiler::scope("net.rak_send");
                 self.rak
-                    .send(&res.addr, &res.encoded, RELIABILITY_RELIABLE_ORDERED)
+                    .send(&res.addr, &encoded, RELIABILITY_RELIABLE_ORDERED)
             };
             let n = res.packets.len() as u64;
             if ok {
                 crate::profiler::counter("net.chunks_sent", n);
                 crate::profiler::counter("net.packets_sent", n);
                 crate::profiler::counter("net.bulk_packets_sent", n);
-                crate::profiler::counter("net.bytes_sent", res.encoded.len() as u64);
+                crate::profiler::counter("net.bytes_sent", encoded.len() as u64);
             } else {
                 crate::profiler::counter("net.frames_requeued", n);
                 if let Some(p) = self.players.get_mut(&res.addr) {
@@ -462,6 +470,13 @@ impl Server {
                     let encoded = {
                         let _e = crate::profiler::scope("net.batch_encode");
                         batch::encode(&critical)
+                    };
+                    let encoded = if let Some(cipher) = p.cipher.as_mut() {
+                        let mut data = encoded;
+                        protocol::encryption::encrypt_batch(cipher, &mut data);
+                        data
+                    } else {
+                        encoded
                     };
                     if tracing::enabled!(tracing::Level::DEBUG) {
                         let preview_len = encoded.len().min(256);

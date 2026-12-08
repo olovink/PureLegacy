@@ -37,7 +37,8 @@ pub struct LoginData {
     pub identity: Option<String>,
     /// Xbox User ID, if present in the chain.
     pub xuid: Option<String>,
-    /// Client identity public key from JWT header (base64 DER/SPKI), if present.
+    /// Client session public key (base64 SPKI DER) used for ECDH encryption:
+    /// the client data header `x5u`, falling back to the last chain identity.
     pub identity_public_key: Option<String>,
     pub client_random_id: i64,
     pub skin_id: String,
@@ -102,12 +103,23 @@ pub(crate) fn data_from_raw(raw: &RawLogin) -> Result<LoginData> {
     };
 
     for token in &raw.chain {
-        if out.identity_public_key.is_none() {
-            out.identity_public_key = decode_jwt_header_identity_public_key(token);
+        if let Some(header_key) = decode_jwt_header_identity_public_key(token) {
+            out.identity_public_key = Some(header_key);
         }
         if let Some(payload) = decode_jwt_payload(token) {
+            // The last link's identity key signs the client data, so it is the
+            // client's session key (used for ECDH encryption).
+            if let Some(key) = payload.get("identityPublicKey").and_then(Value::as_str) {
+                if !key.is_empty() {
+                    out.identity_public_key = Some(key.to_string());
+                }
+            }
             apply_identity_payload(&mut out, &payload);
         }
+    }
+    // The client data header carries the client's own key; prefer it.
+    if let Some(key) = decode_jwt_header_identity_public_key(&raw.client_data) {
+        out.identity_public_key = Some(key);
     }
 
     if let Some(client) = decode_jwt_payload(&raw.client_data) {

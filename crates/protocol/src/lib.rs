@@ -4,6 +4,7 @@
 //! PocketMine release targeting protocol 113.
 
 pub mod batch;
+pub mod encryption;
 pub mod ids;
 pub mod login;
 pub mod packets;

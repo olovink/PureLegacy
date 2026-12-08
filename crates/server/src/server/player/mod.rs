@@ -139,6 +139,10 @@ pub struct Player {
     // Login / presentation
     /// Bedrock login edition byte (protocol 113 Pocket uses 0).
     pub edition: u8,
+    /// Client identity public key from the login chain (base64 SPKI DER).
+    pub identity_public_key: Option<String>,
+    /// Active MCPE connection encryption, once the handshake completed.
+    pub cipher: Option<protocol::encryption::CipherPair>,
     /// Client-provided random identifier; never used for authentication.
     pub client_random_id: i64,
     pub skin_id: String,
@@ -286,6 +290,8 @@ impl Player {
             void_damage_ticks: 0,
             lava_damage_ticks: 0,
             edition: 0,
+            identity_public_key: None,
+            cipher: None,
             client_random_id: 0,
             skin_id: "Standard_Custom".to_string(),
             skin: Vec::new(),

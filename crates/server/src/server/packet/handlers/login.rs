@@ -138,6 +138,7 @@ impl Server {
         player.client_random_id = ld.client_random_id;
         player.skin_id = ld.skin_id.clone();
         player.skin = ld.skin.clone();
+        player.identity_public_key = ld.identity_public_key.clone();
         if let Some(saved) = self.world.load_player(&name) {
             player.apply_saved(saved);
             // Keep the persisted name/session identity, reset connection state.
@@ -208,7 +209,40 @@ impl Server {
         Ok(())
     }
 
+    /// Send `ServerToClientHandshake` and switch the connection to encrypted
+    /// transport. Must run before world state is sent.
+    fn begin_encryption(&mut self, addr: SocketAddr) {
+        if !self.config.encryption {
+            return;
+        }
+        let Some(client_key) = self
+            .players
+            .get(&addr)
+            .filter(|p| p.cipher.is_none())
+            .and_then(|p| p.identity_public_key.clone())
+        else {
+            return;
+        };
+        let context = protocol::encryption::ServerEncryption::generate();
+        let Some(cipher) = context.complete(&client_key) else {
+            warn!(%addr, "encryption enabled but the client identity key is unusable; continuing unencrypted");
+            return;
+        };
+        self.send_mcpe_one(
+            addr,
+            packets::server_to_client_handshake(context.public_key(), context.token().as_bytes()),
+        );
+        // The handshake itself must go out in the clear: flush it before the
+        // cipher is switched on for this connection.
+        self.flush_outboxes();
+        if let Some(p) = self.players.get_mut(&addr) {
+            p.cipher = Some(cipher);
+        }
+        debug!(%addr, "connection encryption enabled");
+    }
+
     pub(crate) fn complete_login(&mut self, addr: SocketAddr) -> Result<(), String> {
+        self.begin_encryption(addr);
         let Some(p) = self.players.get_mut(&addr) else {
             return Ok(());
         };

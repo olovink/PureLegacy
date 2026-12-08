@@ -61,6 +61,7 @@ struct Palette {
     gravel: (u8, u8),
     path: (u8, u8),
     stair_stone: (u8, u8),
+    stair_wood: (u8, u8),
 }
 
 fn palette_for(structure_type: i32) -> Palette {
@@ -73,6 +74,7 @@ fn palette_for(structure_type: i32) -> Palette {
             gravel: (SANDSTONE, 0),
             path: (SANDSTONE, 0),
             stair_stone: (SANDSTONE_STAIRS, 0),
+            stair_wood: (SANDSTONE_STAIRS, 0),
         },
         // Savanna
         2 => Palette {
@@ -82,6 +84,7 @@ fn palette_for(structure_type: i32) -> Palette {
             gravel: (GRAVEL, 0),
             path: (GRASS_PATH, 0),
             stair_stone: (STONE_STAIRS, 0),
+            stair_wood: (163, 0), // acacia stairs
         },
         // Taiga
         3 => Palette {
@@ -91,6 +94,7 @@ fn palette_for(structure_type: i32) -> Palette {
             gravel: (GRAVEL, 0),
             path: (GRASS_PATH, 0),
             stair_stone: (STONE_STAIRS, 0),
+            stair_wood: (SPRUCE_STAIRS, 0),
         },
         // Plains
         _ => Palette {
@@ -100,6 +104,7 @@ fn palette_for(structure_type: i32) -> Palette {
             gravel: (GRAVEL, 0),
             path: (GRASS_PATH, 0),
             stair_stone: (STONE_STAIRS, 0),
+            stair_wood: (53, 0), // oak stairs
         },
     }
 }
@@ -217,6 +222,10 @@ struct Piece {
     component_type: i32,
     /// House4Garden rolls a terrace flag.
     roof_accessible: bool,
+    /// WoodHut: tall variant.
+    tall: bool,
+    /// WoodHut: table position (0 = none).
+    table_pos: i32,
     /// Field crops (`Field1` uses four, `Field2` two).
     crops: [u8; 4],
 }
@@ -335,6 +344,8 @@ impl Village {
             facing: None,
             component_type: 0,
             roof_accessible: false,
+            tall: false,
+            table_pos: 0,
             crops: [0; 4],
         };
         let start_bbox = well.bbox;
@@ -402,6 +413,8 @@ impl Village {
             facing: Some(facing),
             component_type,
             roof_accessible: false,
+            tall: false,
+            table_pos: 0,
             crops: [0; 4],
         });
         self.pending_roads.push(index);
@@ -486,6 +499,8 @@ impl Village {
             facing: Some(facing),
             component_type,
             roof_accessible: false,
+            tall: false,
+            table_pos: 0,
             crops: [0; 4],
         });
         Some(index)
@@ -529,6 +544,8 @@ impl Village {
             facing: Some(facing),
             component_type,
             roof_accessible: false,
+            tall: false,
+            table_pos: 0,
             crops: [0; 4],
         };
         match house {
@@ -541,6 +558,10 @@ impl Village {
             HouseType::Field2 => {
                 piece.crops[0] = random_crop(random);
                 piece.crops[1] = random_crop(random);
+            }
+            HouseType::WoodHut => {
+                piece.tall = random.next_boolean();
+                piece.table_pos = random.next_int_bounded(3);
             }
             _ => {}
         }
@@ -775,8 +796,13 @@ fn build_piece(
         Kind::House(house) => match house {
             HouseType::House4Garden => build_house4_garden(world, clip, piece, palette),
             HouseType::Field2 => build_field2(world, clip, piece, palette, random),
+            HouseType::WoodHut => build_wood_hut(world, clip, piece, palette),
+            HouseType::Hall => build_hall(world, clip, piece, palette),
+            HouseType::House1 => build_house1(world, clip, piece, palette),
+            HouseType::House2 => build_house2(world, clip, piece, palette),
+            HouseType::House3 => build_house3(world, clip, piece, palette),
+            HouseType::Field1 => build_field1(world, clip, piece, palette, random),
             HouseType::Church => build_church(world, clip, piece, palette),
-            _ => build_generic_house(world, clip, piece, palette),
         },
     }
 }
@@ -880,10 +906,111 @@ fn build_torch(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, _pa
     base.set_block(world, clip, 1, 2, 0, (FENCE, 0));
     base.set_block(world, clip, 1, 3, 0, (WOOL, 0));
     // Wall torches around the post.
-    base.set_block(world, clip, 2, 3, 0, (TORCH, 2));
-    base.set_block(world, clip, 1, 3, 1, (TORCH, 4));
-    base.set_block(world, clip, 0, 3, 0, (TORCH, 1));
-    base.set_block(world, clip, 1, 3, -1, (TORCH, 3));
+    base.set_block(world, clip, 2, 3, 0, (TORCH, 1));
+    base.set_block(world, clip, 1, 3, 1, (TORCH, 3));
+    base.set_block(world, clip, 0, 3, 0, (TORCH, 2));
+    base.set_block(world, clip, 1, 3, -1, (TORCH, 4));
+}
+
+/// Java `BlockTorch.FACING` -> protocol-113 torch metadata.
+fn torch_meta(facing: Facing) -> u8 {
+    match facing {
+        Facing::East => 1,
+        Facing::West => 2,
+        Facing::South => 3,
+        Facing::North => 4,
+    }
+}
+
+/// `StructureVillagePieces.Hall`.
+fn build_hall(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 7) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let cobble = palette.cobble;
+    let stair_n = (palette.stair_wood.0, 3u8);
+    let stair_s = (palette.stair_wood.0, 2u8);
+    let stair_w = (palette.stair_wood.0, 1u8);
+    let planks = palette.planks;
+    let log = palette.log;
+    let fence = (FENCE, 0);
+
+    base.fill_with_blocks(world, clip, 1, 1, 1, 7, 4, 4, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 2, 1, 6, 8, 4, 10, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 2, 0, 6, 8, 0, 10, (DIRT, 0), (DIRT, 0), false);
+    base.set_block(world, clip, 6, 0, 6, cobble);
+    base.fill_with_blocks(world, clip, 2, 1, 6, 2, 1, 10, fence, fence, false);
+    base.fill_with_blocks(world, clip, 8, 1, 6, 8, 1, 10, fence, fence, false);
+    base.fill_with_blocks(world, clip, 3, 1, 10, 7, 1, 10, fence, fence, false);
+    base.fill_with_blocks(world, clip, 1, 0, 1, 7, 0, 4, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 0, 0, 0, 3, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 8, 0, 0, 8, 3, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 0, 0, 7, 1, 0, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 0, 5, 7, 1, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 2, 0, 7, 3, 0, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 2, 5, 7, 3, 5, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 4, 1, 8, 4, 1, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 4, 4, 8, 4, 4, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 5, 2, 8, 5, 3, planks, planks, false);
+    base.set_block(world, clip, 0, 4, 2, planks);
+    base.set_block(world, clip, 0, 4, 3, planks);
+    base.set_block(world, clip, 8, 4, 2, planks);
+    base.set_block(world, clip, 8, 4, 3, planks);
+    for i in -1..=2 {
+        for j in 0..=8 {
+            base.set_block(world, clip, j, 4 + i, i, stair_n);
+            base.set_block(world, clip, j, 4 + i, 5 - i, stair_s);
+        }
+    }
+    base.set_block(world, clip, 0, 2, 1, log);
+    base.set_block(world, clip, 0, 2, 4, log);
+    base.set_block(world, clip, 8, 2, 1, log);
+    base.set_block(world, clip, 8, 2, 4, log);
+    base.set_block(world, clip, 0, 2, 2, (GLASS_PANE, 0));
+    base.set_block(world, clip, 0, 2, 3, (GLASS_PANE, 0));
+    base.set_block(world, clip, 8, 2, 2, (GLASS_PANE, 0));
+    base.set_block(world, clip, 8, 2, 3, (GLASS_PANE, 0));
+    base.set_block(world, clip, 2, 2, 5, (GLASS_PANE, 0));
+    base.set_block(world, clip, 3, 2, 5, (GLASS_PANE, 0));
+    base.set_block(world, clip, 5, 2, 0, (GLASS_PANE, 0));
+    base.set_block(world, clip, 6, 2, 5, (GLASS_PANE, 0));
+    base.set_block(world, clip, 2, 1, 3, fence);
+    base.set_block(world, clip, 2, 2, 3, (WOODEN_PRESSURE_PLATE, 0));
+    base.set_block(world, clip, 1, 1, 4, planks);
+    base.set_block(world, clip, 2, 1, 4, stair_n);
+    base.set_block(world, clip, 1, 1, 3, stair_w);
+    base.fill_with_blocks(
+        world,
+        clip,
+        5,
+        0,
+        1,
+        7,
+        0,
+        3,
+        (BLOCK_ID_DOUBLE_STONE_SLAB, 0),
+        (BLOCK_ID_DOUBLE_STONE_SLAB, 0),
+        false,
+    );
+    base.set_block(world, clip, 6, 1, 1, (BLOCK_ID_DOUBLE_STONE_SLAB, 0));
+    base.set_block(world, clip, 6, 1, 2, (BLOCK_ID_DOUBLE_STONE_SLAB, 0));
+    base.set_block(world, clip, 2, 1, 0, (AIR, 0));
+    base.set_block(world, clip, 2, 2, 0, (AIR, 0));
+    base.set_block(world, clip, 2, 3, 1, (TORCH, torch_meta(Facing::North)));
+    place_door(&base, world, clip, 2, 1, 0, Facing::North);
+    base.set_block(world, clip, 6, 1, 5, (AIR, 0));
+    base.set_block(world, clip, 6, 2, 5, (AIR, 0));
+    base.set_block(world, clip, 6, 3, 4, (TORCH, torch_meta(Facing::South)));
+    place_door(&base, world, clip, 6, 1, 5, Facing::South);
+
+    for k in 0..5 {
+        for l in 0..9 {
+            clear_upwards(&base, world, clip, l, 7, k);
+            replace_air_and_liquid_downwards(&base, world, clip, l, -1, k, cobble);
+        }
+    }
 }
 
 /// `StructureVillagePieces.House4Garden`.
@@ -1053,6 +1180,551 @@ fn crop_max_age(crop: u8) -> i32 {
     }
 }
 
+/// Bedrock wooden door (bottom meta = direction, top = `0x08`).
+fn place_door(
+    base: &PieceBase,
+    world: &mut impl GenWorld,
+    clip: &BoundingBox,
+    x: i32,
+    y: i32,
+    z: i32,
+    facing: Facing,
+) {
+    let meta = match facing {
+        Facing::East => 0u8,
+        Facing::South => 1,
+        Facing::West => 2,
+        Facing::North => 3,
+    };
+    base.set_block(world, clip, x, y, z, (WOODEN_DOOR, meta));
+    base.set_block(world, clip, x, y + 1, z, (WOODEN_DOOR, 8));
+}
+
+/// `StructureVillagePieces.WoodHut`.
+fn build_wood_hut(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 6) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let cobble = palette.cobble;
+    let planks = palette.planks;
+    let stairs = palette.stair_stone;
+    let log = palette.log;
+
+    base.fill_with_blocks(world, clip, 1, 1, 1, 3, 5, 4, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 0, 0, 0, 3, 0, 4, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 0, 1, 2, 0, 3, (DIRT, 0), (DIRT, 0), false);
+    if piece.tall {
+        base.fill_with_blocks(world, clip, 1, 4, 1, 2, 4, 3, log, log, false);
+    } else {
+        base.fill_with_blocks(world, clip, 1, 5, 1, 2, 5, 3, log, log, false);
+    }
+    for &(x, y, z) in &[
+        (1, 4, 0),
+        (2, 4, 0),
+        (1, 4, 4),
+        (2, 4, 4),
+        (0, 4, 1),
+        (0, 4, 2),
+        (0, 4, 3),
+        (3, 4, 1),
+        (3, 4, 2),
+        (3, 4, 3),
+    ] {
+        base.set_block(world, clip, x, y, z, log);
+    }
+    base.fill_with_blocks(world, clip, 0, 1, 0, 0, 3, 0, log, log, false);
+    base.fill_with_blocks(world, clip, 3, 1, 0, 3, 3, 0, log, log, false);
+    base.fill_with_blocks(world, clip, 0, 1, 4, 0, 3, 4, log, log, false);
+    base.fill_with_blocks(world, clip, 3, 1, 4, 3, 3, 4, log, log, false);
+    base.fill_with_blocks(world, clip, 0, 1, 1, 0, 3, 3, planks, planks, false);
+    base.fill_with_blocks(world, clip, 3, 1, 1, 3, 3, 3, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 1, 0, 2, 3, 0, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 1, 4, 2, 3, 4, planks, planks, false);
+    base.set_block(world, clip, 0, 2, 2, (GLASS_PANE, 0));
+    base.set_block(world, clip, 3, 2, 2, (GLASS_PANE, 0));
+
+    if piece.table_pos > 0 {
+        base.set_block(world, clip, piece.table_pos, 1, 3, (FENCE, 0));
+        base.set_block(
+            world,
+            clip,
+            piece.table_pos,
+            2,
+            3,
+            (WOODEN_PRESSURE_PLATE, 0),
+        );
+    }
+
+    base.set_block(world, clip, 1, 1, 0, (AIR, 0));
+    base.set_block(world, clip, 1, 2, 0, (AIR, 0));
+    place_door(&base, world, clip, 1, 1, 0, Facing::North);
+
+    if world.id(
+        base.x_with_offset(1, -1),
+        base.y_with_offset(0),
+        base.z_with_offset(1, -1),
+    ) == AIR
+        && world.id(
+            base.x_with_offset(1, -1),
+            base.y_with_offset(-1),
+            base.z_with_offset(1, -1),
+        ) != AIR
+    {
+        base.set_block(world, clip, 1, 0, -1, stairs);
+        if world.id(
+            base.x_with_offset(1, -1),
+            base.y_with_offset(-1),
+            base.z_with_offset(1, -1),
+        ) == GRASS_PATH
+        {
+            base.set_block(world, clip, 1, -1, -1, (GRASS, 0));
+        }
+    }
+
+    for i in 0..5 {
+        for j in 0..4 {
+            clear_upwards(&base, world, clip, j, 6, i);
+            replace_air_and_liquid_downwards(&base, world, clip, j, -1, i, cobble);
+        }
+    }
+}
+
+/// `StructureVillagePieces.House1` (library).
+fn build_house1(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 9) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let cobble = palette.cobble;
+    let stair_n = (palette.stair_wood.0, 3u8);
+    let stair_s = (palette.stair_wood.0, 2u8);
+    let stair_e = (palette.stair_wood.0, 0u8);
+    let planks = palette.planks;
+    let stair_stone_n = (palette.stair_stone.0, 3u8);
+    let fence = (FENCE, 0);
+
+    base.fill_with_blocks(world, clip, 1, 1, 1, 7, 5, 4, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 0, 0, 0, 8, 0, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 5, 0, 8, 5, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 6, 1, 8, 6, 4, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 7, 2, 8, 7, 3, cobble, cobble, false);
+    for i in -1..=2 {
+        for j in 0..=8 {
+            base.set_block(world, clip, j, 6 + i, i, stair_n);
+            base.set_block(world, clip, j, 6 + i, 5 - i, stair_s);
+        }
+    }
+    base.fill_with_blocks(world, clip, 0, 1, 0, 0, 1, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 1, 5, 8, 1, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 8, 1, 0, 8, 1, 4, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 2, 1, 0, 7, 1, 0, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 2, 0, 0, 4, 0, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 2, 5, 0, 4, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 8, 2, 5, 8, 4, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 8, 2, 0, 8, 4, 0, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 2, 1, 0, 4, 4, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 2, 5, 7, 4, 5, planks, planks, false);
+    base.fill_with_blocks(world, clip, 8, 2, 1, 8, 4, 4, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 2, 0, 7, 4, 0, planks, planks, false);
+    for &(x, y, z) in &[
+        (4, 2, 0),
+        (5, 2, 0),
+        (6, 2, 0),
+        (4, 3, 0),
+        (5, 3, 0),
+        (6, 3, 0),
+        (0, 2, 2),
+        (0, 2, 3),
+        (0, 3, 2),
+        (0, 3, 3),
+        (8, 2, 2),
+        (8, 2, 3),
+        (8, 3, 2),
+        (8, 3, 3),
+        (2, 2, 5),
+        (3, 2, 5),
+        (5, 2, 5),
+        (6, 2, 5),
+    ] {
+        base.set_block(world, clip, x, y, z, (GLASS_PANE, 0));
+    }
+    base.fill_with_blocks(world, clip, 1, 4, 1, 7, 4, 1, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 4, 4, 7, 4, 4, planks, planks, false);
+    base.fill_with_blocks(
+        world,
+        clip,
+        1,
+        3,
+        4,
+        7,
+        3,
+        4,
+        (BOOKSHELF, 0),
+        (BOOKSHELF, 0),
+        false,
+    );
+    base.set_block(world, clip, 7, 1, 4, planks);
+    base.set_block(world, clip, 7, 1, 3, stair_e);
+    for x in 3..=6 {
+        base.set_block(world, clip, x, 1, 4, stair_n);
+    }
+    base.set_block(world, clip, 6, 1, 3, fence);
+    base.set_block(world, clip, 6, 2, 3, (WOODEN_PRESSURE_PLATE, 0));
+    base.set_block(world, clip, 4, 1, 3, fence);
+    base.set_block(world, clip, 4, 2, 3, (WOODEN_PRESSURE_PLATE, 0));
+    base.set_block(world, clip, 7, 1, 1, (CRAFTING_TABLE, 0));
+    base.set_block(world, clip, 1, 1, 0, (AIR, 0));
+    base.set_block(world, clip, 1, 2, 0, (AIR, 0));
+    place_door(&base, world, clip, 1, 1, 0, Facing::North);
+
+    if world.id(
+        base.x_with_offset(1, -1),
+        base.y_with_offset(0),
+        base.z_with_offset(1, -1),
+    ) == AIR
+        && world.id(
+            base.x_with_offset(1, -1),
+            base.y_with_offset(-1),
+            base.z_with_offset(1, -1),
+        ) != AIR
+    {
+        base.set_block(world, clip, 1, 0, -1, stair_stone_n);
+        if world.id(
+            base.x_with_offset(1, -1),
+            base.y_with_offset(-1),
+            base.z_with_offset(1, -1),
+        ) == GRASS_PATH
+        {
+            base.set_block(world, clip, 1, -1, -1, (GRASS, 0));
+        }
+    }
+
+    for l in 0..6 {
+        for k in 0..9 {
+            clear_upwards(&base, world, clip, k, 9, l);
+            replace_air_and_liquid_downwards(&base, world, clip, k, -1, l, cobble);
+        }
+    }
+}
+
+/// `StructureVillagePieces.House2` (blacksmith).
+fn build_house2(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 6) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let cobble = palette.cobble;
+    let stair_n = (palette.stair_wood.0, 3u8);
+    let stair_w = (palette.stair_wood.0, 1u8);
+    let planks = palette.planks;
+    let stair_stone_n = (palette.stair_stone.0, 3u8);
+    let log = palette.log;
+    let fence = (FENCE, 0);
+    let slab = (STONE_SLAB, 0);
+
+    base.fill_with_blocks(world, clip, 0, 1, 0, 9, 4, 6, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 0, 0, 0, 9, 0, 6, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 4, 0, 9, 4, 6, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 0, 5, 0, 9, 5, 6, slab, slab, false);
+    base.fill_with_blocks(world, clip, 1, 5, 1, 8, 5, 5, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 1, 1, 0, 2, 3, 0, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 1, 0, 0, 4, 0, log, log, false);
+    base.fill_with_blocks(world, clip, 3, 1, 0, 3, 4, 0, log, log, false);
+    base.fill_with_blocks(world, clip, 0, 1, 6, 0, 4, 6, log, log, false);
+    base.set_block(world, clip, 3, 3, 1, planks);
+    base.fill_with_blocks(world, clip, 3, 1, 2, 3, 3, 2, planks, planks, false);
+    base.fill_with_blocks(world, clip, 4, 1, 3, 5, 3, 3, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 1, 1, 0, 3, 5, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 1, 6, 5, 3, 6, planks, planks, false);
+    base.fill_with_blocks(world, clip, 5, 1, 0, 5, 3, 0, fence, fence, false);
+    base.fill_with_blocks(world, clip, 9, 1, 0, 9, 3, 0, fence, fence, false);
+    base.fill_with_blocks(world, clip, 6, 1, 4, 9, 4, 6, cobble, cobble, false);
+    base.set_block(world, clip, 7, 1, 5, (LAVA, 0));
+    base.set_block(world, clip, 8, 1, 5, (LAVA, 0));
+    base.set_block(world, clip, 9, 2, 5, (IRON_BARS, 0));
+    base.set_block(world, clip, 9, 2, 4, (IRON_BARS, 0));
+    base.fill_with_blocks(world, clip, 7, 2, 4, 8, 2, 5, (AIR, 0), (AIR, 0), false);
+    base.set_block(world, clip, 6, 1, 3, cobble);
+    base.set_block(world, clip, 6, 2, 3, (FURNACE, 0));
+    base.set_block(world, clip, 6, 3, 3, (FURNACE, 0));
+    base.set_block(world, clip, 8, 1, 1, (BLOCK_ID_DOUBLE_STONE_SLAB, 0));
+    base.set_block(world, clip, 0, 2, 2, (GLASS_PANE, 0));
+    base.set_block(world, clip, 0, 2, 4, (GLASS_PANE, 0));
+    base.set_block(world, clip, 2, 2, 6, (GLASS_PANE, 0));
+    base.set_block(world, clip, 4, 2, 6, (GLASS_PANE, 0));
+    base.set_block(world, clip, 2, 1, 4, fence);
+    base.set_block(world, clip, 2, 2, 4, (WOODEN_PRESSURE_PLATE, 0));
+    base.set_block(world, clip, 1, 1, 5, planks);
+    base.set_block(world, clip, 2, 1, 5, stair_n);
+    base.set_block(world, clip, 1, 1, 4, stair_w);
+    base.set_block(world, clip, 5, 1, 5, (CHEST, 0));
+
+    for i in 6..=8 {
+        if world.id(
+            base.x_with_offset(i, -1),
+            base.y_with_offset(0),
+            base.z_with_offset(i, -1),
+        ) == AIR
+            && world.id(
+                base.x_with_offset(i, -1),
+                base.y_with_offset(-1),
+                base.z_with_offset(i, -1),
+            ) != AIR
+        {
+            base.set_block(world, clip, i, 0, -1, stair_stone_n);
+            if world.id(
+                base.x_with_offset(i, -1),
+                base.y_with_offset(-1),
+                base.z_with_offset(i, -1),
+            ) == GRASS_PATH
+            {
+                base.set_block(world, clip, i, -1, -1, (GRASS, 0));
+            }
+        }
+    }
+
+    for k in 0..7 {
+        for j in 0..10 {
+            clear_upwards(&base, world, clip, j, 6, k);
+            replace_air_and_liquid_downwards(&base, world, clip, j, -1, k, cobble);
+        }
+    }
+}
+
+/// `StructureVillagePieces.House3`.
+fn build_house3(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 7) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let cobble = palette.cobble;
+    let stair_n = (palette.stair_wood.0, 3u8);
+    let stair_s = (palette.stair_wood.0, 2u8);
+    let stair_e = (palette.stair_wood.0, 0u8);
+    let stair_w = (palette.stair_wood.0, 1u8);
+    let planks = palette.planks;
+    let log = palette.log;
+
+    base.fill_with_blocks(world, clip, 1, 1, 1, 7, 4, 4, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 2, 1, 6, 8, 4, 10, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(world, clip, 2, 0, 5, 8, 0, 10, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 0, 1, 7, 0, 4, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 0, 0, 0, 3, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 8, 0, 0, 8, 3, 10, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 0, 0, 7, 2, 0, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 0, 5, 2, 1, 5, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 2, 0, 6, 2, 3, 10, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 3, 0, 10, 7, 3, 10, cobble, cobble, false);
+    base.fill_with_blocks(world, clip, 1, 2, 0, 7, 3, 0, planks, planks, false);
+    base.fill_with_blocks(world, clip, 1, 2, 5, 2, 3, 5, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 4, 1, 8, 4, 1, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 4, 4, 3, 4, 4, planks, planks, false);
+    base.fill_with_blocks(world, clip, 0, 5, 2, 8, 5, 3, planks, planks, false);
+    base.set_block(world, clip, 0, 4, 2, planks);
+    base.set_block(world, clip, 0, 4, 3, planks);
+    base.set_block(world, clip, 8, 4, 2, planks);
+    base.set_block(world, clip, 8, 4, 3, planks);
+    base.set_block(world, clip, 8, 4, 4, planks);
+    for i in -1..=2 {
+        for j in 0..=8 {
+            base.set_block(world, clip, j, 4 + i, i, stair_n);
+            if (i > -1 || j <= 1) && (i > 0 || j <= 3) && (i > 1 || j <= 4 || j >= 6) {
+                base.set_block(world, clip, j, 4 + i, 5 - i, stair_s);
+            }
+        }
+    }
+    base.fill_with_blocks(world, clip, 3, 4, 5, 3, 4, 10, planks, planks, false);
+    base.fill_with_blocks(world, clip, 7, 4, 2, 7, 4, 10, planks, planks, false);
+    base.fill_with_blocks(world, clip, 4, 5, 4, 4, 5, 10, planks, planks, false);
+    base.fill_with_blocks(world, clip, 6, 5, 4, 6, 5, 10, planks, planks, false);
+    base.fill_with_blocks(world, clip, 5, 6, 3, 5, 6, 10, planks, planks, false);
+    for k in (1..=4).rev() {
+        base.set_block(world, clip, k, 2 + k, 7 - k, planks);
+        for k1 in (8 - k)..=10 {
+            base.set_block(world, clip, k, 2 + k, k1, stair_e);
+        }
+    }
+    base.set_block(world, clip, 6, 6, 3, planks);
+    base.set_block(world, clip, 7, 5, 4, planks);
+    base.set_block(world, clip, 6, 6, 4, stair_w);
+    for l in 6..=8 {
+        for l1 in 5..=10 {
+            base.set_block(world, clip, l, 12 - l, l1, stair_w);
+        }
+    }
+    base.set_block(world, clip, 0, 2, 1, log);
+    base.set_block(world, clip, 0, 2, 4, log);
+    base.set_block(world, clip, 0, 2, 2, (GLASS_PANE, 0));
+    base.set_block(world, clip, 0, 2, 3, (GLASS_PANE, 0));
+    base.set_block(world, clip, 4, 2, 0, log);
+    base.set_block(world, clip, 5, 2, 0, (GLASS_PANE, 0));
+    base.set_block(world, clip, 6, 2, 0, log);
+    base.set_block(world, clip, 8, 2, 1, log);
+    base.set_block(world, clip, 8, 2, 2, (GLASS_PANE, 0));
+    base.set_block(world, clip, 8, 2, 3, (GLASS_PANE, 0));
+    base.set_block(world, clip, 8, 2, 4, log);
+    base.set_block(world, clip, 8, 2, 5, planks);
+    base.set_block(world, clip, 8, 2, 6, log);
+    base.set_block(world, clip, 8, 2, 7, (GLASS_PANE, 0));
+    base.set_block(world, clip, 8, 2, 8, (GLASS_PANE, 0));
+    base.set_block(world, clip, 8, 2, 9, log);
+    base.set_block(world, clip, 2, 2, 6, log);
+    base.set_block(world, clip, 2, 2, 7, (GLASS_PANE, 0));
+    base.set_block(world, clip, 2, 2, 8, (GLASS_PANE, 0));
+    base.set_block(world, clip, 2, 2, 9, log);
+    base.set_block(world, clip, 4, 4, 10, log);
+    base.set_block(world, clip, 5, 4, 10, (GLASS_PANE, 0));
+    base.set_block(world, clip, 6, 4, 10, log);
+    base.set_block(world, clip, 5, 5, 10, planks);
+    base.set_block(world, clip, 2, 1, 0, (AIR, 0));
+    base.set_block(world, clip, 2, 2, 0, (AIR, 0));
+    base.set_block(world, clip, 2, 3, 1, (TORCH, torch_meta(Facing::North)));
+    place_door(&base, world, clip, 2, 1, 0, Facing::North);
+    base.fill_with_blocks(world, clip, 1, 0, -1, 3, 2, -1, (AIR, 0), (AIR, 0), false);
+
+    if world.id(
+        base.x_with_offset(2, -1),
+        base.y_with_offset(0),
+        base.z_with_offset(2, -1),
+    ) == AIR
+        && world.id(
+            base.x_with_offset(2, -1),
+            base.y_with_offset(-1),
+            base.z_with_offset(2, -1),
+        ) != AIR
+    {
+        base.set_block(world, clip, 2, 0, -1, stair_n);
+        if world.id(
+            base.x_with_offset(2, -1),
+            base.y_with_offset(-1),
+            base.z_with_offset(2, -1),
+        ) == GRASS_PATH
+        {
+            base.set_block(world, clip, 2, -1, -1, (GRASS, 0));
+        }
+    }
+
+    for i1 in 0..5 {
+        for i2 in 0..9 {
+            clear_upwards(&base, world, clip, i2, 7, i1);
+            replace_air_and_liquid_downwards(&base, world, clip, i2, -1, i1, cobble);
+        }
+    }
+    for j1 in 5..11 {
+        for j2 in 2..9 {
+            clear_upwards(&base, world, clip, j2, 7, j1);
+            replace_air_and_liquid_downwards(&base, world, clip, j2, -1, j1, cobble);
+        }
+    }
+}
+
+/// `StructureVillagePieces.Field1` (large irrigated farm).
+fn build_field1(
+    world: &mut impl GenWorld,
+    clip: &BoundingBox,
+    piece: &Piece,
+    palette: Palette,
+    random: &mut JavaRandom,
+) {
+    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 4) else {
+        return;
+    };
+    let facing = piece.facing.unwrap_or(Facing::North);
+    let base = PieceBase::from_bbox(Some(facing), b, 0);
+    let log = palette.log;
+
+    base.fill_with_blocks(world, clip, 0, 1, 0, 12, 4, 8, (AIR, 0), (AIR, 0), false);
+    base.fill_with_blocks(
+        world,
+        clip,
+        1,
+        0,
+        1,
+        2,
+        0,
+        7,
+        (FARMLAND, 0),
+        (FARMLAND, 0),
+        false,
+    );
+    base.fill_with_blocks(
+        world,
+        clip,
+        4,
+        0,
+        1,
+        5,
+        0,
+        7,
+        (FARMLAND, 0),
+        (FARMLAND, 0),
+        false,
+    );
+    base.fill_with_blocks(
+        world,
+        clip,
+        7,
+        0,
+        1,
+        8,
+        0,
+        7,
+        (FARMLAND, 0),
+        (FARMLAND, 0),
+        false,
+    );
+    base.fill_with_blocks(
+        world,
+        clip,
+        10,
+        0,
+        1,
+        11,
+        0,
+        7,
+        (FARMLAND, 0),
+        (FARMLAND, 0),
+        false,
+    );
+    base.fill_with_blocks(world, clip, 0, 0, 0, 0, 0, 8, log, log, false);
+    base.fill_with_blocks(world, clip, 6, 0, 0, 6, 0, 8, log, log, false);
+    base.fill_with_blocks(world, clip, 12, 0, 0, 12, 0, 8, log, log, false);
+    base.fill_with_blocks(world, clip, 1, 0, 0, 11, 0, 0, log, log, false);
+    base.fill_with_blocks(world, clip, 1, 0, 8, 11, 0, 8, log, log, false);
+    base.fill_with_blocks(world, clip, 3, 0, 1, 3, 0, 7, (WATER, 0), (WATER, 0), false);
+    base.fill_with_blocks(world, clip, 9, 0, 1, 9, 0, 7, (WATER, 0), (WATER, 0), false);
+
+    for i in 1..=7 {
+        for (x, crop) in [
+            (1, piece.crops[0]),
+            (2, piece.crops[0]),
+            (4, piece.crops[1]),
+            (5, piece.crops[1]),
+            (7, piece.crops[2]),
+            (8, piece.crops[2]),
+            (10, piece.crops[3]),
+            (11, piece.crops[3]),
+        ] {
+            let max = crop_max_age(crop);
+            let lo = max / 3;
+            let age = get_int(random, lo, max) as u8;
+            base.set_block(world, clip, x, 1, i, (crop, age));
+        }
+    }
+
+    for j2 in 0..9 {
+        for k2 in 0..13 {
+            clear_upwards(&base, world, clip, k2, 4, j2);
+            replace_air_and_liquid_downwards(&base, world, clip, k2, -1, j2, (DIRT, 0));
+        }
+    }
+}
+
 /// `StructureVillagePieces.Church` (core shapes; detail blocks simplified).
 fn build_church(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
     let Some(b) = prepare_bbox(world, clip, &piece.bbox, 12) else {
@@ -1061,9 +1733,9 @@ fn build_church(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, pa
     let facing = piece.facing.unwrap_or(Facing::North);
     let base = PieceBase::from_bbox(Some(facing), b, 0);
     let cobble = palette.cobble;
-    let stair_n = (palette.stair_stone.0, 2u8);
-    let stair_w = (palette.stair_stone.0, 3u8);
-    let stair_e = (palette.stair_stone.0, 1u8);
+    let stair_n = (palette.stair_stone.0, 3u8);
+    let stair_w = (palette.stair_stone.0, 1u8);
+    let stair_e = (palette.stair_stone.0, 0u8);
 
     base.fill_with_blocks(world, clip, 1, 1, 1, 3, 3, 7, (AIR, 0), (AIR, 0), false);
     base.fill_with_blocks(world, clip, 1, 5, 1, 3, 9, 3, (AIR, 0), (AIR, 0), false);
@@ -1121,98 +1793,6 @@ fn build_church(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, pa
         for j in 0..5 {
             clear_upwards(&base, world, clip, j, 12, k);
             replace_air_and_liquid_downwards(&base, world, clip, j, -1, k, cobble);
-        }
-    }
-}
-
-/// Generic house for the piece types not ported exactly yet: fills its own
-/// vanilla bounding box with a framed house.
-fn build_generic_house(
-    world: &mut impl GenWorld,
-    clip: &BoundingBox,
-    piece: &Piece,
-    palette: Palette,
-) {
-    let house = match piece.kind {
-        Kind::House(h) => h,
-        _ => return,
-    };
-    let (_, size_y, _) = house.size();
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, size_y) else {
-        return;
-    };
-    let facing = piece.facing.unwrap_or(Facing::North);
-    let base = PieceBase::from_bbox(Some(facing), b, 0);
-    let w = x_size(&b);
-    let d = z_size(&b);
-    let wall_height = (size_y - 2).clamp(3, 8);
-
-    // Clear interior and set the floor.
-    for x in 1..w - 1 {
-        for z in 1..d - 1 {
-            for y in 1..=wall_height {
-                base.set_block(world, clip, x, y, z, (AIR, 0));
-            }
-            base.set_block(world, clip, x, 0, z, palette.planks);
-        }
-    }
-    // Walls.
-    for x in 0..w {
-        for z in 0..d {
-            let edge = x == 0 || x == w - 1 || z == 0 || z == d - 1;
-            if !edge {
-                continue;
-            }
-            let corner = (x == 0 || x == w - 1) && (z == 0 || z == d - 1);
-            for y in 0..=wall_height {
-                let state = if y == 0 {
-                    palette.cobble
-                } else if corner {
-                    palette.log
-                } else if y == 2 && (x + z) % 3 == 0 {
-                    (GLASS_PANE, 0)
-                } else {
-                    palette.planks
-                };
-                base.set_block(world, clip, x, y, z, state);
-            }
-        }
-    }
-    // Gabled roof.
-    let across = w.min(d);
-    for layer in 0..=(across / 2).max(1) {
-        let ry = wall_height + 1 + layer;
-        let xa = layer;
-        let xb = w - 1 - layer;
-        let za = layer;
-        let zb = d - 1 - layer;
-        if xa > xb || za > zb {
-            break;
-        }
-        for x in xa..=xb {
-            base.set_block(world, clip, x, ry, za, palette.planks);
-            base.set_block(world, clip, x, ry, zb, palette.planks);
-        }
-        for z in za..=zb {
-            base.set_block(world, clip, xa, ry, z, palette.planks);
-            base.set_block(world, clip, xb, ry, z, palette.planks);
-        }
-    }
-    // Door on the road side and interior torches.
-    let (dx, dz) = match facing {
-        Facing::North => (w / 2, d - 1),
-        Facing::South => (w / 2, 0),
-        Facing::West => (0, d / 2),
-        Facing::East => (w - 1, d / 2),
-    };
-    base.set_block(world, clip, dx, 1, dz, (WOODEN_DOOR, 0));
-    base.set_block(world, clip, dx, 2, dz, (WOODEN_DOOR, 8));
-    base.set_block(world, clip, 1, 1, 1, (TORCH, 0));
-
-    for x in 0..w {
-        for z in 0..d {
-            clear_upwards(&base, world, clip, x, wall_height + 1, z);
-            replace_air_and_liquid_downwards(&base, world, clip, x, -1, z, palette.cobble);
         }
     }
 }
@@ -1358,6 +1938,52 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(key(&v1), key(&v2));
+    }
+
+    #[test]
+    fn every_house_type_builds_inside_its_piece() {
+        for house in [
+            HouseType::House4Garden,
+            HouseType::Church,
+            HouseType::House1,
+            HouseType::WoodHut,
+            HouseType::Hall,
+            HouseType::Field1,
+            HouseType::Field2,
+            HouseType::House2,
+            HouseType::House3,
+        ] {
+            let mut world = MockWorld::flat(64);
+            let mut random = JavaRandom::new(1);
+            let (sx, sy, sz) = house.size();
+            let bbox = component_bbox(8, 64, 8, 0, 0, 0, sx, sy, sz, Facing::North);
+            let piece = Piece {
+                kind: Kind::House(house),
+                bbox,
+                facing: Some(Facing::North),
+                component_type: 1,
+                roof_accessible: true,
+                tall: true,
+                table_pos: 1,
+                crops: [WHEAT; 4],
+            };
+            let clip = BoundingBox::new(-64, 1, -64, 64, 255, 64);
+            build_piece(&mut world, &clip, &piece, palette_for(0), &mut random);
+            assert!(!world.blocks.is_empty(), "{house:?} wrote nothing");
+            for &(x, y, z) in world.blocks.keys() {
+                assert!(
+                    (bbox.min_x - 2..=bbox.max_x + 2).contains(&x),
+                    "{house:?} x {x} outside {:?}",
+                    bbox
+                );
+                assert!(
+                    (bbox.min_z - 2..=bbox.max_z + 2).contains(&z),
+                    "{house:?} z {z} outside {:?}",
+                    bbox
+                );
+                assert!((0..256).contains(&y), "{house:?} y {y}");
+            }
+        }
     }
 
     #[test]

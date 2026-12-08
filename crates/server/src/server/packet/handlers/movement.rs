@@ -166,11 +166,16 @@ impl Server {
             );
         }
 
-        // Relay movement to every other player. Clients simulate local movement;
-        // the server keeps the same position for chunk streaming and commands.
-        self.broadcast(&[pkt], Some(addr));
+        // Relay movement only to players whose client has the mover's chunk:
+        // far players drop the packet anyway and the fan-out is O(players).
+        let chunk = self
+            .players
+            .get(&addr)
+            .map(|p| p.chunk_pos())
+            .unwrap_or((0, 0));
+        self.broadcast_chunk(&[pkt], chunk, Some(addr));
         if let Some(metadata) = metadata {
-            self.broadcast(&[metadata], None);
+            self.broadcast_chunk(&[metadata], chunk, None);
         }
 
         // Chunk streaming is handled once by the game tick after this packet.

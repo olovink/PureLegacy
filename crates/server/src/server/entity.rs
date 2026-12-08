@@ -238,6 +238,9 @@ pub struct EntityManager {
     by_chunk: HashMap<(i32, i32), Vec<i64>>,
     /// Entities currently streamed to each player.
     known: HashMap<SocketAddr, HashSet<i64>>,
+    /// Bumped whenever the entity set or chunk index changes, so per-player
+    /// visibility diffs can be skipped when nothing changed.
+    epoch: u64,
 }
 
 impl EntityManager {
@@ -247,6 +250,7 @@ impl EntityManager {
             entities: HashMap::new(),
             by_chunk: HashMap::new(),
             known: HashMap::new(),
+            epoch: 0,
         }
     }
 
@@ -380,6 +384,12 @@ impl EntityManager {
             .or_default()
             .push(entity.unique_id);
         self.entities.insert(entity.unique_id, entity);
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    /// Bumped whenever the entity set or chunk index changes.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     fn unindex(&mut self, id: i64, chunk: (i32, i32)) {
@@ -397,6 +407,7 @@ impl EntityManager {
         }
         self.unindex(id, old);
         self.by_chunk.entry(new).or_default().push(id);
+        self.epoch = self.epoch.wrapping_add(1);
     }
 
     #[inline]
@@ -418,6 +429,7 @@ impl EntityManager {
     /// streamed, so the caller can send the matching `RemoveEntity` packets.
     pub fn remove(&mut self, id: i64) -> Option<(Entity, Vec<SocketAddr>)> {
         let entity = self.entities.remove(&id)?;
+        self.epoch = self.epoch.wrapping_add(1);
         self.unindex(id, entity.chunk());
         let mut known = Vec::new();
         for (addr, set) in self.known.iter_mut() {
@@ -900,13 +912,26 @@ impl Server {
         if self.entities.is_empty() {
             return;
         }
+        let entity_epoch = self.entities.epoch();
         let Some(player) = self.players.get(&addr) else {
             return;
         };
         if !player.is_spawned() {
             return;
         }
+        // Skip the visibility diff when neither the entity set nor the chunk
+        // view changed since the last sync.
+        if player.synced_entity_epoch == entity_epoch
+            && player.synced_chunk_gen == player.chunk_view_gen
+        {
+            return;
+        }
+        let chunk_gen = player.chunk_view_gen;
         let packets_out = self.entities.sync_visibility(addr, &player.sent_chunks);
+        if let Some(p) = self.players.get_mut(&addr) {
+            p.synced_entity_epoch = entity_epoch;
+            p.synced_chunk_gen = chunk_gen;
+        }
         if !packets_out.is_empty() {
             self.send_mcpe(addr, &packets_out);
         }
@@ -1002,6 +1027,17 @@ mod tests {
         let (uid2, rid2) = alloc.allocate();
         assert_eq!(uid2, 2);
         assert_eq!(rid2, 2);
+    }
+
+    #[test]
+    fn entity_set_changes_bump_the_epoch() {
+        let mut manager = EntityManager::new();
+        let start = manager.epoch();
+        let id = manager.spawn_item(Item::new(1, 0, 1), 0.5, 64.0, 0.5, 0.0, 0.0, 0.0);
+        let spawned = manager.epoch();
+        assert!(spawned > start);
+        let _ = manager.remove(id);
+        assert!(manager.epoch() > spawned);
     }
 
     #[test]

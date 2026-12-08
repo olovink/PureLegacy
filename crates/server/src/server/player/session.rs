@@ -13,6 +13,7 @@ impl Player {
         self.outbox_pressure = 0;
         self.chunk_queue.clear();
         self.sent_chunks.clear();
+        self.chunk_view_gen = self.chunk_view_gen.wrapping_add(1);
         self.reset_movement_state();
     }
 

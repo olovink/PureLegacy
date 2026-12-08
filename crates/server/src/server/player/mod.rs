@@ -135,6 +135,13 @@ pub struct Player {
     pub radius: i32,
     pub chunk_queue: VecDeque<(i32, i32)>,
     pub sent_chunks: FxHashSet<(i32, i32)>,
+    /// Bumped whenever `sent_chunks` changes, so entity sync can be skipped
+    /// when the view is unchanged.
+    pub chunk_view_gen: u64,
+    /// Entity manager epoch at the last visibility sync.
+    pub synced_entity_epoch: u64,
+    /// Chunk view generation at the last visibility sync.
+    pub synced_chunk_gen: u64,
 
     // Login / presentation
     /// Bedrock login edition byte (protocol 113 Pocket uses 0).
@@ -301,6 +308,9 @@ impl Player {
             radius: DEFAULT_RADIUS,
             chunk_queue: VecDeque::new(),
             sent_chunks: FxHashSet::default(),
+            chunk_view_gen: 0,
+            synced_entity_epoch: 0,
+            synced_chunk_gen: 0,
             spawned: false,
             completed_login: false,
             outbox: Vec::new(),
@@ -339,6 +349,7 @@ impl Player {
             .into_iter()
             .filter(|chunk| !self.sent_chunks.contains(chunk))
             .collect();
+        self.chunk_view_gen = self.chunk_view_gen.wrapping_add(1);
     }
 
     /// On movement, replace pending work with the current view's nearest

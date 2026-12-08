@@ -9,6 +9,16 @@ use crate::server::Server;
 const MAX_SKIN_ID_LENGTH: usize = 128;
 const MAX_SKIN_BYTES: usize = 1024 * 1024;
 
+/// Per-player slice of the chunk streaming budget. Every player gets at least
+/// [`MIN_PLAYER_SLICE`] so one slow connection cannot starve the rest, and at
+/// most [`MAX_PLAYER_SLICE`] so one player cannot hog the tick.
+const MIN_PLAYER_SLICE: std::time::Duration = std::time::Duration::from_micros(100);
+const MAX_PLAYER_SLICE: std::time::Duration = std::time::Duration::from_millis(4);
+
+fn chunk_time_slice(total: std::time::Duration, players: usize) -> std::time::Duration {
+    (total / players.max(1) as u32).clamp(MIN_PLAYER_SLICE, MAX_PLAYER_SLICE)
+}
+
 impl Server {
     pub(super) fn handle_login(&mut self, addr: SocketAddr, body: &[u8]) -> Result<(), String> {
         if self.players.contains_key(&addr) {
@@ -526,7 +536,21 @@ impl Server {
         let mut addrs = std::mem::take(&mut self.scratch_addrs);
         addrs.clear();
         addrs.extend(self.players.keys().copied());
+
+        // Fair share: one slow player must not starve everybody else.
+        let active_players = addrs
+            .iter()
+            .filter(|addr| {
+                self.players
+                    .get(addr)
+                    .is_some_and(|p| p.is_logged_in() && !p.chunk_queue.is_empty())
+            })
+            .count()
+            .max(1);
+        let player_budget = chunk_time_slice(chunk_time_budget, active_players);
+
         for addr in addrs.iter().copied() {
+            let player_started = std::time::Instant::now();
             let mut to_send = Vec::new();
             if let Some(p) = self.players.get_mut(&addr) {
                 if p.is_logged_in() {
@@ -542,11 +566,6 @@ impl Server {
                 if should_spawn {
                     self.spawn_player(addr);
                 }
-                continue;
-            }
-
-            if stream_started.elapsed() >= chunk_time_budget {
-                self.requeue_chunks_front(addr, &to_send);
                 continue;
             }
 
@@ -599,7 +618,12 @@ impl Server {
             // Lazily allocate only when we actually need to defer chunks.
             let mut deferred: Vec<(i32, i32)> = Vec::new();
             while idx < to_send.len() {
-                if stream_started.elapsed() >= chunk_time_budget {
+                // Always make progress on the first chunk, then respect the
+                // player's fair slice and the global tick budget.
+                if idx > 0
+                    && (player_started.elapsed() >= player_budget
+                        || stream_started.elapsed() >= chunk_time_budget)
+                {
                     deferred.extend_from_slice(&to_send[idx..]);
                     break;
                 }
@@ -634,7 +658,10 @@ impl Server {
             // budgeted pass left room, keep sending ready chunks without
             // triggering expensive generation/population work.
             let mut extra_slots = available_chunk_slots.saturating_sub(sent_bulk);
-            while extra_slots > 0 && stream_started.elapsed() < chunk_time_budget {
+            while extra_slots > 0
+                && player_started.elapsed() < player_budget
+                && stream_started.elapsed() < chunk_time_budget
+            {
                 let want = extra_slots.min(32);
                 let mut extra = Vec::new();
                 if let Some(p) = self.players.get_mut(&addr) {
@@ -648,7 +675,10 @@ impl Server {
                 let mut extra_deferred: Vec<(i32, i32)> = Vec::new();
                 let mut progress = false;
                 for (cx, cz) in extra {
-                    if extra_slots == 0 || stream_started.elapsed() >= chunk_time_budget {
+                    if extra_slots == 0
+                        || player_started.elapsed() >= player_budget
+                        || stream_started.elapsed() >= chunk_time_budget
+                    {
                         extra_deferred.push((cx, cz));
                         continue;
                     }
@@ -728,5 +758,35 @@ impl Server {
         if let Some(p) = self.players.get_mut(&addr) {
             p.requeue_chunks_back(chunks);
         }
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn chunk_slice_is_fair_and_bounded() {
+        assert_eq!(
+            chunk_time_slice(Duration::from_millis(12), 0),
+            Duration::from_millis(4)
+        );
+        assert_eq!(
+            chunk_time_slice(Duration::from_millis(12), 1),
+            Duration::from_millis(4)
+        );
+        assert_eq!(
+            chunk_time_slice(Duration::from_millis(12), 6),
+            Duration::from_millis(2)
+        );
+        assert_eq!(
+            chunk_time_slice(Duration::from_millis(12), 100),
+            Duration::from_micros(120)
+        );
+        assert_eq!(
+            chunk_time_slice(Duration::from_millis(12), 1000),
+            Duration::from_micros(100)
+        );
     }
 }

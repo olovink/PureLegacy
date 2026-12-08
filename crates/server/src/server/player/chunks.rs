@@ -22,11 +22,19 @@ impl Player {
     }
 
     pub fn mark_chunk_sent(&mut self, cx: i32, cz: i32) -> bool {
-        self.sent_chunks.insert((cx, cz))
+        let inserted = self.sent_chunks.insert((cx, cz));
+        if inserted {
+            self.chunk_view_gen = self.chunk_view_gen.wrapping_add(1);
+        }
+        inserted
     }
 
     pub fn unmark_chunk_sent(&mut self, cx: i32, cz: i32) -> bool {
-        self.sent_chunks.remove(&(cx, cz))
+        let removed = self.sent_chunks.remove(&(cx, cz));
+        if removed {
+            self.chunk_view_gen = self.chunk_view_gen.wrapping_add(1);
+        }
+        removed
     }
 
     pub fn next_chunks(&mut self, n: usize) -> Vec<(i32, i32)> {

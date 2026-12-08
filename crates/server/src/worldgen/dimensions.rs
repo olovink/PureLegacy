@@ -248,14 +248,15 @@ impl ChunkGenerator for HellGenerator {
                 }
             }
         }
-        let mut blocks = vec![(0, 0); 256 * 128];
+        let wh = crate::world::WORLD_HEIGHT as usize;
+        let mut blocks = vec![(0, 0); 256 * wh];
         let mut heights = vec![0; 256];
         for z in 0..16 {
             for x in 0..16 {
                 let col = z * 16 + x;
                 for y in 0..128 {
                     let id = raw[(y * 16 + z) * 16 + x];
-                    blocks[col * 128 + y] = (id, 0);
+                    blocks[col * wh + y] = (id, 0);
                     if id != 0 && id != LAVA {
                         heights[col] = y as i32 + 1;
                     }
@@ -436,14 +437,15 @@ impl ChunkGenerator for EndGenerator {
                 }
             }
         }
-        let mut blocks = vec![(0, 0); 256 * 128];
+        let wh = crate::world::WORLD_HEIGHT as usize;
+        let mut blocks = vec![(0, 0); 256 * wh];
         let mut heights = vec![0; 256];
         for z in 0..16 {
             for x in 0..16 {
                 let column = z * 16 + x;
                 for y in 0..128 {
                     let id = raw[(y * 16 + z) * 16 + x];
-                    blocks[column * 128 + y] = (id, 0);
+                    blocks[column * wh + y] = (id, 0);
                     if id != 0 {
                         heights[column] = y as i32 + 1;
                     }

@@ -440,7 +440,7 @@ mod tests {
         let mut world = World::new(1);
         world.world_loaded = false;
         let chunk = Arc::new(crate::worldgen::generator::GeneratedChunk {
-            blocks: vec![(0, 0); 256 * 128],
+            blocks: vec![(0, 0); 256 * crate::world::WORLD_HEIGHT as usize],
             biomes: vec![0; 256],
             heights: vec![0; 256],
         });

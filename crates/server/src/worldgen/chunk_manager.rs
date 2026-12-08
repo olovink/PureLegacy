@@ -109,7 +109,7 @@ impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
             writes: FxHashMap::default(),
             touched: FxHashSet::default(),
             minecart_spawns: Vec::new(),
-            write_bits: vec![0u8; 48 * 48 * 128 / 8].into_boxed_slice(),
+            write_bits: vec![0u8; 48 * 48 * MAX_GEN_HEIGHT as usize / 8].into_boxed_slice(),
             sea_level: SEA_LEVEL,
             biome_source: None,
         }
@@ -132,10 +132,11 @@ impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
     fn write_bit_idx(&self, x: i32, y: i32, z: i32) -> Option<usize> {
         let lx = x - (self.center_x * 16 - 16);
         let lz = z - (self.center_z * 16 - 16);
-        if !(0..48).contains(&lx) || !(0..48).contains(&lz) || !(0..128).contains(&y) {
+        let wh = MAX_GEN_HEIGHT as usize;
+        if !(0..48).contains(&lx) || !(0..48).contains(&lz) || !(0..wh as i32).contains(&y) {
             return None;
         }
-        Some(((lz as usize * 48 + lx as usize) * 128) + y as usize)
+        Some(((lz as usize * 48 + lx as usize) * wh) + y as usize)
     }
 
     #[inline(always)]

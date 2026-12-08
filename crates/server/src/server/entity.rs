@@ -817,16 +817,17 @@ impl Server {
         // are created here on the game thread.
         for spawn in self.world.take_pending_minecart_spawns() {
             // A stored minecart already occupies this spot after a reload.
-            if self.entities.minecart_at(spawn.x, spawn.y, spawn.z).is_some() {
+            if self
+                .entities
+                .minecart_at(spawn.x, spawn.y, spawn.z)
+                .is_some()
+            {
                 continue;
             }
             let loot = crate::server::loot::mineshaft_loot(spawn.loot_seed);
             self.entities
                 .spawn_minecart_chest(loot, spawn.x, spawn.y, spawn.z);
-            let chunk = (
-                (spawn.x.floor() as i32) >> 4,
-                (spawn.z.floor() as i32) >> 4,
-            );
+            let chunk = ((spawn.x.floor() as i32) >> 4, (spawn.z.floor() as i32) >> 4);
             self.persist_entities_at(chunk.0, chunk.1);
         }
 

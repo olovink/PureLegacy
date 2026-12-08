@@ -181,9 +181,7 @@ impl Bounds {
 }
 
 fn ground(world: &impl GenWorld, x: i32, z: i32) -> i32 {
-    world
-        .column_height(x, z)
-        .clamp(1, world.world_height() - 1)
+    world.column_height(x, z).clamp(1, world.world_height() - 1)
 }
 
 /// Ground height range of an area, `None` when it is too steep or wet.
@@ -225,8 +223,16 @@ fn try_add(pieces: &mut Vec<Piece>, piece: Piece, bounds: &Bounds) -> bool {
 /// A road rectangle from the well edge outwards.
 fn road_piece(start_x: i32, start_z: i32, dir: (i32, i32), length: i32) -> Piece {
     let (dx, dz) = dir;
-    let min_x = if dx == 0 { start_x - 1 } else { start_x.min(start_x + dx * length) };
-    let min_z = if dz == 0 { start_z - 1 } else { start_z.min(start_z + dz * length) };
+    let min_x = if dx == 0 {
+        start_x - 1
+    } else {
+        start_x.min(start_x + dx * length)
+    };
+    let min_z = if dz == 0 {
+        start_z - 1
+    } else {
+        start_z.min(start_z + dz * length)
+    };
     let width = if dx == 0 { 3 } else { length + 1 };
     let depth = if dz == 0 { 3 } else { length + 1 };
     Piece {
@@ -271,7 +277,11 @@ fn building_piece(kind: Kind, door_x: i32, door_z: i32, facing: u8, y: i32) -> P
 
 fn random_kind(random: &mut JavaRandom) -> Kind {
     match random.next_int_bounded(10) {
-        0 | 1 => Kind::Farm(if random.next_boolean() { WHEAT } else { CARROTS }),
+        0 | 1 => Kind::Farm(if random.next_boolean() {
+            WHEAT
+        } else {
+            CARROTS
+        }),
         2 => Kind::Library,
         3 => Kind::Butcher,
         4 => Kind::Smith,
@@ -333,9 +343,7 @@ fn plan(
                 (x + dx * (3 + d), z + side * 2, if side > 0 { 0 } else { 2 })
             };
             let kind = random_kind(random);
-            let Some((lo, hi)) =
-                buildable_area_after(world, kind, door_x, door_z, facing)
-            else {
+            let Some((lo, hi)) = buildable_area_after(world, kind, door_x, door_z, facing) else {
                 d += 3;
                 continue;
             };
@@ -359,8 +367,11 @@ fn plan(
             let kind = random_kind(random);
             if let Some((lo, hi)) = buildable_area_after(world, kind, door_x, door_z, facing) {
                 let y = ((lo + hi) / 2).clamp(lo, hi);
-                if try_add(&mut pieces, building_piece(kind, door_x, door_z, facing, y), &bounds)
-                {
+                if try_add(
+                    &mut pieces,
+                    building_piece(kind, door_x, door_z, facing, y),
+                    &bounds,
+                ) {
                     buildings += 1;
                 }
             }
@@ -401,16 +412,18 @@ fn buildable_area_after(
     let (width, depth) = kind.size();
     let piece = building_piece(kind, door_x, door_z, facing, 0);
     debug_assert_eq!((piece.width, piece.depth), (width, depth));
-    buildable_area(world, piece.min_x, piece.min_z, width, depth, MAX_BUILDING_SLOPE)
+    buildable_area(
+        world,
+        piece.min_x,
+        piece.min_z,
+        width,
+        depth,
+        MAX_BUILDING_SLOPE,
+    )
 }
 
 /// Generate the village whose start chunk is `(chunk_x, chunk_z)`.
-pub fn generate_village(
-    world: &mut impl GenWorld,
-    seed: i64,
-    chunk_x: i32,
-    chunk_z: i32,
-) -> bool {
+pub fn generate_village(world: &mut impl GenWorld, seed: i64, chunk_x: i32, chunk_z: i32) -> bool {
     let biome = world.biome(chunk_x * 16 + 8, chunk_z * 16 + 8);
     // `MapGenVillage.VILLAGE_SPAWN_BIOMES`: plains, desert, taiga, savanna.
     if !matches!(biome.id(), 1 | 2 | 5 | 35) {
@@ -436,12 +449,7 @@ pub fn generate_village(
     true
 }
 
-fn build(
-    world: &mut impl GenWorld,
-    piece: &Piece,
-    palette: Palette,
-    random: &mut JavaRandom,
-) {
+fn build(world: &mut impl GenWorld, piece: &Piece, palette: Palette, random: &mut JavaRandom) {
     match piece.kind {
         Kind::Well => build_well(world, piece, palette),
         Kind::Road => build_road(world, piece),
@@ -506,12 +514,7 @@ fn build_lamp(world: &mut impl GenWorld, piece: &Piece) {
     world.set_block(x, y + 3, z, TORCH, 0);
 }
 
-fn build_farm(
-    world: &mut impl GenWorld,
-    piece: &Piece,
-    palette: Palette,
-    crop: u8,
-) {
+fn build_farm(world: &mut impl GenWorld, piece: &Piece, palette: Palette, crop: u8) {
     let y = piece.y;
     for x in piece.min_x..=piece.max_x() {
         for z in piece.min_z..=piece.max_z() {

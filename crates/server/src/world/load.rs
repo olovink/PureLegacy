@@ -5,11 +5,7 @@ pub(super) struct PreparedLoadedWorld {
     populated: std::collections::HashSet<(i32, i32)>,
     modifications: super::ModIndex,
     block_entities: super::BlockEntityMap,
-    entity_records: HashMap<
-        (i32, i32),
-        Vec<u8>,
-        std::hash::BuildHasherDefault<super::FxHasher>,
-    >,
+    entity_records: HashMap<(i32, i32), Vec<u8>, std::hash::BuildHasherDefault<super::FxHasher>>,
     bedrock_chunks: HashMap<(i32, i32), Arc<crate::worldgen::generator::GeneratedChunk>>,
     populated_bedrock_chunks: std::collections::HashSet<(i32, i32)>,
     /// Lazy-loading index (empty in preload mode).

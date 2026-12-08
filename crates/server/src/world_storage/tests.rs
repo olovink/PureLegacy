@@ -59,7 +59,10 @@ pub(super) fn block_entities_roundtrip_through_the_database() {
     let encoded_entities = encode_entities(&entities);
     let mut batch = WriteBatch::default();
     batch.put(&block_entity_key(pos), &encoded);
-    batch.put(&entity_key(entity_chunk.0, entity_chunk.1), &encoded_entities);
+    batch.put(
+        &entity_key(entity_chunk.0, entity_chunk.1),
+        &encoded_entities,
+    );
     // An empty payload means "removed" and must not be loaded.
     batch.put(&block_entity_key((0, 0, 0)), &[]);
     batch.put(&entity_key(0, 0), &[]);

@@ -10,12 +10,7 @@
 use super::block_access::GenWorld;
 
 /// Generate a village district around one vanilla-style village start.
-pub fn generate_village(
-    world: &mut impl GenWorld,
-    seed: i64,
-    chunk_x: i32,
-    chunk_z: i32,
-) -> bool {
+pub fn generate_village(world: &mut impl GenWorld, seed: i64, chunk_x: i32, chunk_z: i32) -> bool {
     super::village::generate_village(world, seed, chunk_x, chunk_z)
 }
 

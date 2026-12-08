@@ -31,12 +31,16 @@ const MINESHAFT_POOL: &[(u32, i32, i16, u8, u8)] = &[
 pub fn mineshaft_loot(seed: i64) -> Vec<Item> {
     let mut rand = JavaRandom::new(seed);
     let rolls = 3 + rand.next_int_bounded(6);
-    let total_weight: u32 = MINESHAFT_POOL.iter().map(|entry| entry.0).sum();
+    roll_pool(&mut rand, MINESHAFT_POOL, rolls)
+}
 
-    let mut out = Vec::with_capacity(rolls as usize);
-    for _ in 0..rolls {
+/// Roll `rolls` weighted entries from `pool`.
+fn roll_pool(rand: &mut JavaRandom, pool: &[(u32, i32, i16, u8, u8)], rolls: i32) -> Vec<Item> {
+    let total_weight: u32 = pool.iter().map(|entry| entry.0).sum();
+    let mut out = Vec::with_capacity(rolls.max(0) as usize);
+    for _ in 0..rolls.max(0) {
         let mut pick = rand.next_int_bounded(total_weight as i32) as u32;
-        for &(weight, id, damage, min, max) in MINESHAFT_POOL {
+        for &(weight, id, damage, min, max) in pool {
             if pick < weight {
                 let count = if min == max {
                     min
@@ -50,6 +54,53 @@ pub fn mineshaft_loot(seed: i64) -> Vec<Item> {
         }
     }
     out
+}
+
+/// `(weight, item id, damage, min count, max count)`.
+const BLACKSMITH_POOL: &[(u32, i32, i16, u8, u8)] = &[
+    (3, 264, 0, 1, 3),  // diamond
+    (10, 265, 0, 1, 5), // iron ingot
+    (5, 266, 0, 1, 3),  // gold ingot
+    (15, 297, 0, 1, 3), // bread
+    (15, 260, 0, 1, 3), // apple
+    (5, 257, 0, 1, 1),  // iron pickaxe
+    (5, 267, 0, 1, 1),  // iron sword
+    (10, 49, 0, 3, 7),  // obsidian
+    (10, 6, 0, 3, 7),   // sapling
+    (3, 329, 0, 1, 1),  // saddle
+    (3, 322, 0, 1, 1),  // golden apple
+];
+
+/// Village blacksmith chest: 3..=5 weighted rolls.
+pub fn village_blacksmith_loot(seed: i64) -> Vec<Item> {
+    let mut rand = JavaRandom::new(seed);
+    let rolls = 3 + rand.next_int_bounded(3);
+    roll_pool(&mut rand, BLACKSMITH_POOL, rolls)
+}
+
+/// Generic village house chest.
+pub fn village_house_loot(seed: i64) -> Vec<Item> {
+    let mut rand = JavaRandom::new(seed);
+    let rolls = 1 + rand.next_int_bounded(3);
+    roll_pool(&mut rand, BLACKSMITH_POOL, rolls)
+}
+
+/// Starting bonus chest: basic tools and supplies.
+pub fn spawn_bonus_chest_loot(seed: i64) -> Vec<Item> {
+    let mut rand = JavaRandom::new(seed);
+    let pool: &[(u32, i32, i16, u8, u8)] = &[
+        (1, 270, 0, 1, 1), // wooden pickaxe
+        (1, 271, 0, 1, 1), // wooden axe
+        (1, 274, 0, 1, 1), // stone pickaxe
+        (1, 275, 0, 1, 1), // stone axe
+        (1, 272, 0, 1, 1), // stone sword
+        (5, 280, 0, 1, 3), // sticks
+        (5, 5, 0, 1, 4),   // planks
+        (2, 297, 0, 1, 2), // bread
+        (2, 260, 0, 1, 2), // apple
+    ];
+    let rolls = 4 + rand.next_int_bounded(4);
+    roll_pool(&mut rand, pool, rolls)
 }
 
 #[cfg(test)]
@@ -67,5 +118,21 @@ mod tests {
             assert!(item.count > 0, "loot stacks must be non-empty");
         }
         assert_ne!(mineshaft_loot(1), mineshaft_loot(2));
+    }
+
+    #[test]
+    fn village_loot_tables_are_deterministic_and_bounded() {
+        let tables: [(fn(i64) -> Vec<Item>, usize); 3] = [
+            (village_blacksmith_loot, 5),
+            (village_house_loot, 3),
+            (spawn_bonus_chest_loot, 7),
+        ];
+        for (table, max) in tables {
+            let loot = table(99);
+            assert_eq!(loot, table(99));
+            assert!(!loot.is_empty());
+            assert!(loot.len() <= max, "{} entries", loot.len());
+            assert!(loot.iter().all(|item| item.id > 0 && item.count > 0));
+        }
     }
 }

@@ -175,6 +175,8 @@ impl World {
             }
         }
         self.pending_minecart_spawns.extend(changes.minecart_spawns);
+        self.pending_container_spawns
+            .extend(changes.container_spawns);
 
         // Population always finalises the centre, even when this pass happened
         // to emit no blocks, because the chunk's persisted state changes.
@@ -208,6 +210,13 @@ impl World {
         &mut self,
     ) -> Vec<crate::worldgen::block_access::MinecartSpawn> {
         std::mem::take(&mut self.pending_minecart_spawns)
+    }
+
+    /// Drain filled containers produced by population passes.
+    pub fn take_pending_container_spawns(
+        &mut self,
+    ) -> Vec<crate::worldgen::block_access::ContainerSpawn> {
+        std::mem::take(&mut self.pending_container_spawns)
     }
 
     pub(super) fn population_result_is_current(&self, ticket: &PopulationTicket) -> bool {

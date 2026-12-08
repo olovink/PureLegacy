@@ -799,7 +799,7 @@ fn build_piece(
             HouseType::WoodHut => build_wood_hut(world, clip, piece, palette),
             HouseType::Hall => build_hall(world, clip, piece, palette),
             HouseType::House1 => build_house1(world, clip, piece, palette),
-            HouseType::House2 => build_house2(world, clip, piece, palette),
+            HouseType::House2 => build_house2(world, clip, piece, palette, random),
             HouseType::House3 => build_house3(world, clip, piece, palette),
             HouseType::Field1 => build_field1(world, clip, piece, palette, random),
             HouseType::Church => build_church(world, clip, piece, palette),
@@ -1098,7 +1098,7 @@ fn build_house4_garden(
         }
     }
     // Torch on the inner wall.
-    base.set_block(world, clip, 2, 3, 1, (TORCH, 3));
+    base.set_block(world, clip, 2, 3, 1, (TORCH, torch_meta(Facing::North)));
 }
 
 /// `StructureVillagePieces.Field2`.
@@ -1411,7 +1411,13 @@ fn build_house1(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, pa
 }
 
 /// `StructureVillagePieces.House2` (blacksmith).
-fn build_house2(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
+fn build_house2(
+    world: &mut impl GenWorld,
+    clip: &BoundingBox,
+    piece: &Piece,
+    palette: Palette,
+    random: &mut JavaRandom,
+) {
     let Some(b) = prepare_bbox(world, clip, &piece.bbox, 6) else {
         return;
     };
@@ -1461,7 +1467,18 @@ fn build_house2(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, pa
     base.set_block(world, clip, 1, 1, 5, planks);
     base.set_block(world, clip, 2, 1, 5, stair_n);
     base.set_block(world, clip, 1, 1, 4, stair_w);
-    base.set_block(world, clip, 5, 1, 5, (CHEST, 0));
+    // Blacksmith chest with village loot (filled on the game thread).
+    let (chest_x, chest_y, chest_z) = base.world_pos(5, 1, 5);
+    if clip.is_inside(chest_x, chest_y, chest_z) {
+        base.set_block(world, clip, 5, 1, 5, (CHEST, 0));
+        world.spawn_container(crate::worldgen::block_access::ContainerSpawn {
+            x: chest_x,
+            y: chest_y,
+            z: chest_z,
+            loot: crate::worldgen::block_access::StructureLoot::VillageBlacksmith,
+            seed: random.next_long(),
+        });
+    }
 
     for i in 6..=8 {
         if world.id(
@@ -1782,8 +1799,12 @@ fn build_church(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, pa
         base.set_block(world, clip, x, y, z, (GLASS_PANE, 0));
     }
     for i in 1..=9 {
-        base.set_block(world, clip, 3, i, 3, (LADDER, 1));
+        base.set_block(world, clip, 3, i, 3, (LADDER, 4));
     }
+    base.set_block(world, clip, 2, 4, 7, (TORCH, torch_meta(Facing::South)));
+    base.set_block(world, clip, 1, 4, 6, (TORCH, torch_meta(Facing::East)));
+    base.set_block(world, clip, 3, 4, 6, (TORCH, torch_meta(Facing::West)));
+    base.set_block(world, clip, 2, 4, 5, (TORCH, torch_meta(Facing::North)));
     base.set_block(world, clip, 2, 1, 0, (AIR, 0));
     base.set_block(world, clip, 2, 2, 0, (AIR, 0));
     base.set_block(world, clip, 2, 1, 0, (WOODEN_DOOR, 0));

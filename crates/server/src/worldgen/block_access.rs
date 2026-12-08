@@ -5,12 +5,37 @@ use super::java_random::JavaRandom;
 use super::noise112::NoiseGeneratorPerlin;
 use crate::blocks::ids::*;
 
+/// Loot table a generated container uses. Rolls happen on the game thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructureLoot {
+    /// Village blacksmith chest.
+    VillageBlacksmith,
+    /// Village house chest.
+    VillageHouse,
+    /// Starting bonus chest.
+    SpawnBonusChest,
+}
+
+/// A container the generator placed and the game thread must materialize.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContainerSpawn {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub loot: StructureLoot,
+    pub seed: i64,
+}
+
 pub trait GenWorld {
     fn sea_level(&self) -> i32;
     fn world_height(&self) -> i32;
     fn block(&self, x: i32, y: i32, z: i32) -> (u8, u8);
     fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8, meta: u8);
     fn biome(&self, x: i32, z: i32) -> Biome;
+
+    /// Queue a chest with generated loot for the game thread. World
+    /// generation runs on a worker and cannot touch block entities directly.
+    fn spawn_container(&mut self, _spawn: ContainerSpawn) {}
 
     /// Queue a chest minecart for the game thread. World generation runs on a
     /// worker and cannot touch entities directly; the population result carries

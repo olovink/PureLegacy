@@ -29,7 +29,7 @@ type FxHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 type FxHashSet<K> = HashSet<K, BuildHasherDefault<FxHasher>>;
 
 use super::biome::Biome;
-use super::block_access::{GenWorld, MinecartSpawn};
+use super::block_access::{ContainerSpawn, GenWorld, MinecartSpawn};
 use super::generator::{GeneratedChunk, MAX_GEN_HEIGHT, SEA_LEVEL};
 
 /// Read-only view of the sparse modification overlay.
@@ -65,6 +65,8 @@ pub struct PopulationChanges {
     pub touched: FxHashSet<(i32, i32)>,
     /// Entities (chest minecarts) the pass wants spawned in the live world.
     pub minecart_spawns: Vec<MinecartSpawn>,
+    /// Containers (chests with loot) the pass filled.
+    pub container_spawns: Vec<ContainerSpawn>,
 }
 
 /// Isolated 3x3 chunk workspace used by one population pass.
@@ -83,6 +85,7 @@ pub struct PopulationWorkspace<'a, V: ModificationView> {
     writes: FxHashMap<(i32, i32, i32), PopulationWrite>,
     touched: FxHashSet<(i32, i32)>,
     minecart_spawns: Vec<MinecartSpawn>,
+    container_spawns: Vec<ContainerSpawn>,
     /// Bitset for 48x48x128 3x3 area: fast negative lookup for writes.
     write_bits: Box<[u8]>,
     /// `worldObj.getSeaLevel()` (`ChunkGeneratorSettings.seaLevel`).
@@ -109,6 +112,7 @@ impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
             writes: FxHashMap::default(),
             touched: FxHashSet::default(),
             minecart_spawns: Vec::new(),
+            container_spawns: Vec::new(),
             write_bits: vec![0u8; 48 * 48 * MAX_GEN_HEIGHT as usize / 8].into_boxed_slice(),
             sea_level: SEA_LEVEL,
             biome_source: None,
@@ -180,6 +184,7 @@ impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
             writes: self.writes,
             touched: self.touched,
             minecart_spawns: self.minecart_spawns,
+            container_spawns: self.container_spawns,
         }
     }
 }
@@ -243,6 +248,12 @@ impl<V: ModificationView> GenWorld for PopulationWorkspace<'_, V> {
         let chunk = (spawn.x.floor() as i32 >> 4, spawn.z.floor() as i32 >> 4);
         if self.chunk_at(chunk.0, chunk.1).is_some() {
             self.minecart_spawns.push(spawn);
+        }
+    }
+
+    fn spawn_container(&mut self, spawn: ContainerSpawn) {
+        if self.chunk_at(spawn.x >> 4, spawn.z >> 4).is_some() {
+            self.container_spawns.push(spawn);
         }
     }
 

@@ -831,6 +831,25 @@ impl Server {
             self.persist_entities_at(chunk.0, chunk.1);
         }
 
+        // Containers filled by structures (village chests, bonus chest).
+        for spawn in self.world.take_pending_container_spawns() {
+            use crate::worldgen::block_access::StructureLoot;
+            let loot = match spawn.loot {
+                StructureLoot::VillageBlacksmith => {
+                    crate::server::loot::village_blacksmith_loot(spawn.seed)
+                }
+                StructureLoot::VillageHouse => crate::server::loot::village_house_loot(spawn.seed),
+                StructureLoot::SpawnBonusChest => {
+                    crate::server::loot::spawn_bonus_chest_loot(spawn.seed)
+                }
+            };
+            let pos = (spawn.x, spawn.y, spawn.z);
+            // Never overwrite a container that already has contents.
+            if self.world.block_entity(pos).is_none() {
+                self.world.set_block_entity(pos, loot);
+            }
+        }
+
         let active_chunks: HashSet<(i32, i32)> = self
             .players
             .values()

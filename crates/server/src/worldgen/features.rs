@@ -2307,6 +2307,13 @@ pub fn gen_bonus_chest(
         let bz = z + random.next_int_bounded(4) - random.next_int_bounded(4);
         if world.is_air(bx, by, bz) && is_full_block(world.id(bx, by - 1, bz)) {
             world.set_block(bx, by, bz, CHEST, 0);
+            world.spawn_container(crate::worldgen::block_access::ContainerSpawn {
+                x: bx,
+                y: by,
+                z: bz,
+                loot: crate::worldgen::block_access::StructureLoot::SpawnBonusChest,
+                seed: random.next_long(),
+            });
             let torches = [(bx + 1, bz), (bx - 1, bz), (bx, bz - 1), (bx, bz + 1)];
             for (tx, tz) in torches {
                 if world.is_air(tx, by, tz) && is_full_block(world.id(tx, by - 1, tz)) {

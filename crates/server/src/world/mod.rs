@@ -216,6 +216,8 @@ pub struct World {
     /// Chest minecarts requested by population passes. Drained by the game
     /// thread, which owns the entity manager.
     pending_minecart_spawns: Vec<crate::worldgen::block_access::MinecartSpawn>,
+    /// Filled containers requested by population passes.
+    pending_container_spawns: Vec<crate::worldgen::block_access::ContainerSpawn>,
     /// Chunks that need to be persisted, with the contents generation.
     save_dirty: HashMap<(i32, i32), u64>,
     /// Chunks currently being written by the storage worker.
@@ -276,6 +278,7 @@ impl World {
             load_total: 0,
             dirty_chunks: std::collections::HashSet::new(),
             pending_minecart_spawns: Vec::new(),
+            pending_container_spawns: Vec::new(),
             save_dirty: HashMap::new(),
             save_inflight: HashMap::new(),
             save_snapshots: HashMap::new(),
@@ -349,6 +352,7 @@ impl World {
                     load_total: 0,
                     dirty_chunks: std::collections::HashSet::new(),
                     pending_minecart_spawns: Vec::new(),
+                    pending_container_spawns: Vec::new(),
                     save_dirty: HashMap::new(),
                     save_inflight: HashMap::new(),
                     save_snapshots: HashMap::new(),

@@ -27,6 +27,7 @@ fn crafted_changes(writes: Vec<((i32, i32, i32), (u8, u8))>) -> PopulationChange
         writes: Default::default(),
         touched: Default::default(),
         minecart_spawns: Default::default(),
+        container_spawns: Default::default(),
     };
     for (k, v) in writes {
         out.touched.insert((k.0 >> 4, k.2 >> 4));

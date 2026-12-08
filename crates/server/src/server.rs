@@ -119,6 +119,8 @@ pub struct Server {
     pub(crate) tick: i64,
     pub(crate) started_at: Instant,
     pub(crate) outbox_dropped: u64,
+    /// A player command requested a clean shutdown (`/stop`).
+    pub(crate) stop_requested: bool,
     // PERF: reusable scratch buffer for `stream_chunks` to avoid allocating the
     // player-address list every tick. Not part of any public API.
     pub(crate) scratch_addrs: Vec<SocketAddr>,
@@ -180,6 +182,7 @@ impl Server {
             tick: 0,
             started_at: Instant::now(),
             outbox_dropped: 0,
+            stop_requested: false,
             scratch_addrs: Vec::new(),
             furnaces: HashMap::new(),
             active_furnaces: std::collections::HashSet::new(),
@@ -224,6 +227,11 @@ impl Server {
         let _prof = crate::profiler::scope("server.rak_tick");
         self.rak.tick();
     }
+    /// A player command requested a clean shutdown (`/stop`).
+    pub fn stop_requested(&self) -> bool {
+        self.stop_requested
+    }
+
     pub fn motd(&self) -> String {
         format!(
             "MCPE;{};{};1.1.0.55;{};{};{};{};Creative;",

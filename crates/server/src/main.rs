@@ -113,6 +113,7 @@ async fn main() {
                     server.handle_datagram(&buf[..len], addr);
                     for ev in server.rak_drain_events() { server.handle_rak_event(ev); }
                     for (to,data) in server.rak_flush_out() { let _ = socket.send_to(&data,to).await; }
+                    if server.stop_requested() { break; }
                 }
             }
             Some(line) = console_rx.recv() => {
@@ -135,6 +136,7 @@ async fn main() {
                 for ev in server.rak_drain_events() { server.handle_rak_event(ev); }
                 server.tick();
                 for (to,data) in server.rak_flush_out() { let _ = socket.send_to(&data,to).await; }
+                if server.stop_requested() { break; }
             }
             _ = tokio::signal::ctrl_c() => { break; }
         }

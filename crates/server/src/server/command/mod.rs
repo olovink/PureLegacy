@@ -528,8 +528,8 @@ fn spec_to_def(c: &CommandSpec, language: crate::server::i18n::Language) -> Comm
 }
 
 /// Execute command for a player. Keeps backward-compatible API.
-pub fn execute(server: &mut Server, addr: SocketAddr, cmd: ParsedCommand) {
-    let _ = dispatch(server, CommandOrigin::Player(addr), &cmd.name, &cmd.args);
+pub fn execute(server: &mut Server, addr: SocketAddr, cmd: ParsedCommand) -> bool {
+    dispatch(server, CommandOrigin::Player(addr), &cmd.name, &cmd.args)
 }
 
 /// Parse command string (without leading /).

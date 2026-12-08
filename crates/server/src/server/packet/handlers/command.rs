@@ -64,7 +64,10 @@ impl Server {
             .unwrap_or("?");
         tracing::info!("{} issued server command: /{}", name, cmd);
         let parsed = crate::server::command::parse(cmd);
-        crate::server::command::execute(self, addr, parsed);
+        if crate::server::command::execute(self, addr, parsed) {
+            // `/stop` from a player: main breaks its loop on this flag.
+            self.stop_requested = true;
+        }
     }
 
     pub(super) fn handle_command_step(

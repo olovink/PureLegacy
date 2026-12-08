@@ -111,6 +111,8 @@ enum Kind {
     Butcher,
     Smith,
     Church,
+    Tower,
+    Pen,
     Farm(u8),
 }
 
@@ -124,15 +126,10 @@ impl Kind {
             Self::Library => (7, 6),
             Self::Smith => (6, 6),
             Self::Church => (6, 9),
+            Self::Tower => (4, 4),
+            Self::Pen => (6, 5),
             Self::Farm(_) => (7, 5),
         }
-    }
-
-    fn is_building(self) -> bool {
-        matches!(
-            self,
-            Self::Home | Self::Library | Self::Butcher | Self::Smith | Self::Church | Self::Farm(_)
-        )
     }
 }
 
@@ -281,7 +278,7 @@ fn building_piece(kind: Kind, door_x: i32, door_z: i32, facing: u8, y: i32) -> P
 }
 
 fn random_kind(random: &mut JavaRandom) -> Kind {
-    match random.next_int_bounded(10) {
+    match random.next_int_bounded(12) {
         0 | 1 => Kind::Farm(if random.next_boolean() {
             WHEAT
         } else {
@@ -291,6 +288,8 @@ fn random_kind(random: &mut JavaRandom) -> Kind {
         3 => Kind::Butcher,
         4 => Kind::Smith,
         5 => Kind::Church,
+        6 => Kind::Tower,
+        7 => Kind::Pen,
         _ => Kind::Home,
     }
 }
@@ -341,25 +340,33 @@ fn plan(
             continue;
         }
 
-        // Buildings along the road, alternating sides.
+        // Buildings along the road, on one or both sides.
         let slots = length.max(1);
         let mut d = 2;
         while d < slots && buildings < MAX_BUILDINGS {
-            let side = if random.next_boolean() { 1 } else { -1 };
-            let (door_x, door_z, facing) = if dx == 0 {
-                (x + side * 2, z + dz * (3 + d), if side > 0 { 3 } else { 1 })
-            } else {
-                (x + dx * (3 + d), z + side * 2, if side > 0 { 0 } else { 2 })
-            };
-            let kind = random_kind(random);
-            let Some((lo, hi)) = buildable_area_after(world, kind, door_x, door_z, facing) else {
-                d += 3;
-                continue;
-            };
-            let y = ((lo + hi) / 2).clamp(lo, hi);
-            let piece = building_piece(kind, door_x, door_z, facing, y);
-            if try_add(&mut pieces, piece, &bounds) {
-                buildings += 1;
+            let first = if random.next_boolean() { 1 } else { -1 };
+            for side in [first, -first] {
+                if buildings >= MAX_BUILDINGS {
+                    break;
+                }
+                if side == -first && random.next_int_bounded(2) == 0 {
+                    continue;
+                }
+                let (door_x, door_z, facing) = if dx == 0 {
+                    (x + side * 2, z + dz * (3 + d), if side > 0 { 3 } else { 1 })
+                } else {
+                    (x + dx * (3 + d), z + side * 2, if side > 0 { 0 } else { 2 })
+                };
+                let kind = random_kind(random);
+                let Some((lo, hi)) = buildable_area_after(world, kind, door_x, door_z, facing)
+                else {
+                    continue;
+                };
+                let y = ((lo + hi) / 2).clamp(lo, hi);
+                let piece = building_piece(kind, door_x, door_z, facing, y);
+                if try_add(&mut pieces, piece, &bounds) {
+                    buildings += 1;
+                }
             }
             d += 3 + random.next_int_bounded(3);
         }
@@ -497,6 +504,7 @@ fn build(world: &mut impl GenWorld, piece: &Piece, palette: Palette, random: &mu
         Kind::Road => build_road(world, piece, palette),
         Kind::Lamp => build_lamp(world, piece),
         Kind::Farm(crop) => build_farm(world, piece, palette, crop),
+        Kind::Pen => build_pen(world, piece, palette),
         _ => build_house(world, piece, palette, random),
     }
 }
@@ -565,6 +573,32 @@ fn build_lamp(world: &mut impl GenWorld, piece: &Piece) {
     world.set_block(x, y + 3, z, TORCH, 0);
 }
 
+/// Fenced animal pen with a water trough and hay.
+fn build_pen(world: &mut impl GenWorld, piece: &Piece, palette: Palette) {
+    let y = piece.y;
+    for x in piece.min_x..=piece.max_x() {
+        for z in piece.min_z..=piece.max_z() {
+            clear_column(world, x, z, y + 1, y + 4);
+            world.set_block(x, y, z, palette.foundation.0, 0);
+            let edge_x = x == piece.min_x || x == piece.max_x();
+            let edge_z = z == piece.min_z || z == piece.max_z();
+            if edge_x || edge_z {
+                if (x, z) == (piece.door_x, piece.door_z) {
+                    world.set_block(x, y + 1, z, FENCE_GATE, piece.facing);
+                } else {
+                    world.set_block(x, y + 1, z, FENCE, palette.log.1);
+                }
+                continue;
+            }
+            if x == piece.min_x + 1 && z == piece.min_z + 1 {
+                world.set_block(x, y, z, WATER, 0);
+            } else if x == piece.max_x() - 1 && z == piece.max_z() - 1 {
+                world.set_block(x, y + 1, z, HAY_BLOCK, 0);
+            }
+        }
+    }
+}
+
 fn build_farm(world: &mut impl GenWorld, piece: &Piece, palette: Palette, crop: u8) {
     let y = piece.y;
     for x in piece.min_x..=piece.max_x() {
@@ -597,7 +631,11 @@ fn build_house(
     let (x0, z0) = (piece.min_x, piece.min_z);
     let (x1, z1) = (piece.max_x(), piece.max_z());
     let y = piece.y;
-    let wall_height = if piece.kind == Kind::Church { 6 } else { 3 };
+    let wall_height = match piece.kind {
+        Kind::Church => 6,
+        Kind::Tower => 8,
+        _ => 3,
+    };
 
     // Foundation down to the terrain and clearance above.
     for x in x0..=x1 {
@@ -725,6 +763,7 @@ fn build_house(
             world.set_block(x1 - 1, y + 1, z1 - 1, TORCH, 0);
         }
         _ => {
+            world.set_block(x0 + 1, y + 1, z0 + 1, TORCH, 0);
             let _ = random;
         }
     }
@@ -779,6 +818,20 @@ mod tests {
             .flat_map(|x| (-64..64).map(move |z| (x, z)))
             .find(|&(x, z)| start_random(seed, x, z).is_some())
             .expect("seed must have a village start")
+    }
+
+    #[test]
+    fn random_kind_includes_special_buildings() {
+        let mut random = JavaRandom::new(7);
+        let (mut tower, mut pen) = (false, false);
+        for _ in 0..500 {
+            match random_kind(&mut random) {
+                Kind::Tower => tower = true,
+                Kind::Pen => pen = true,
+                _ => {}
+            }
+        }
+        assert!(tower && pen, "tower={tower} pen={pen}");
     }
 
     #[test]

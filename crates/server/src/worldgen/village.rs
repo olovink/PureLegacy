@@ -538,26 +538,31 @@ fn build_road(world: &mut impl GenWorld, piece: &Piece, palette: Palette) {
 
 fn build_well(world: &mut impl GenWorld, piece: &Piece, palette: Palette) {
     let (x, z, y) = (piece.door_x, piece.door_z, piece.y);
+    // Stone ring around a water shaft that extends into the ground, like the
+    // vanilla Well piece (walls one block thick, water inside).
     for dx in -2i32..=2 {
         for dz in -2i32..=2 {
             let border = dx.abs() == 2 || dz.abs() == 2;
-            clear_column(world, x + dx, z + dz, y + 1, y + 5);
-            world.set_block(
-                x + dx,
-                y,
-                z + dz,
-                if border { palette.foundation.0 } else { WATER },
-                0,
-            );
+            for dy in -3..=1 {
+                world.set_block(
+                    x + dx,
+                    y + dy,
+                    z + dz,
+                    if border { palette.foundation.0 } else { WATER },
+                    0,
+                );
+            }
+            clear_column(world, x + dx, z + dz, y + 2, y + 5);
         }
     }
+    // Corner posts carry the roof.
     for (dx, dz) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
-        for dy in 1..=3 {
+        for dy in 2..=3 {
             world.set_block(x + dx, y + dy, z + dz, FENCE, palette.log.1);
         }
     }
-    for dx in -1i32..=1 {
-        for dz in -1i32..=1 {
+    for dx in -2i32..=2 {
+        for dz in -2i32..=2 {
             world.set_block(x + dx, y + 4, z + dz, palette.roof.0, palette.roof.1);
         }
     }

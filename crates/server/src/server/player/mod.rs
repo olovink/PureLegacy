@@ -143,6 +143,8 @@ pub struct Player {
     pub identity_public_key: Option<String>,
     /// Active MCPE connection encryption, once the handshake completed.
     pub cipher: Option<protocol::encryption::CipherPair>,
+    /// Waiting for `ClientToServerHandshake` before the login flow continues.
+    pub awaiting_encryption_ack: bool,
     /// Client-provided random identifier; never used for authentication.
     pub client_random_id: i64,
     pub skin_id: String,
@@ -292,6 +294,7 @@ impl Player {
             edition: 0,
             identity_public_key: None,
             cipher: None,
+            awaiting_encryption_ack: false,
             client_random_id: 0,
             skin_id: "Standard_Custom".to_string(),
             skin: Vec::new(),

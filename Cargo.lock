@@ -873,7 +873,6 @@ dependencies = [
  "cfb8",
  "cipher",
  "flate2",
- "hkdf",
  "p384",
  "rand_core",
  "serde_json",

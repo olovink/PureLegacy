@@ -165,7 +165,11 @@ impl Server {
             name, addr, entity_id, ld.edition, ld.client_random_id
         );
 
-        // Encryption removed from core; login is always unencrypted.
+        // Encryption handshake comes before the resource-pack phase and
+        // continues once the client acknowledges it.
+        if self.start_encryption_handshake(addr) {
+            return Ok(());
+        }
         self.send_mcpe(
             addr,
             &[packets::play_status(0), packets::resource_packs_info()],
@@ -210,10 +214,11 @@ impl Server {
     }
 
     /// Send `ServerToClientHandshake` and switch the connection to encrypted
-    /// transport. Must run before world state is sent.
-    fn begin_encryption(&mut self, addr: SocketAddr) {
+    /// transport. Protocol 113 sends the raw 16-byte salt as `serverToken`.
+    /// Returns true when the login flow must wait for `ClientToServerHandshake`.
+    fn start_encryption_handshake(&mut self, addr: SocketAddr) -> bool {
         if !self.config.encryption {
-            return;
+            return false;
         }
         let Some(client_key) = self
             .players
@@ -221,28 +226,30 @@ impl Server {
             .filter(|p| p.cipher.is_none())
             .and_then(|p| p.identity_public_key.clone())
         else {
-            return;
+            return false;
         };
         let context = protocol::encryption::ServerEncryption::generate();
-        let Some(cipher) = context.complete(&client_key) else {
+        let salt = protocol::encryption::random_salt();
+        let Some(cipher) = context.complete(&client_key, &salt) else {
             warn!(%addr, "encryption enabled but the client identity key is unusable; continuing unencrypted");
-            return;
+            return false;
         };
         self.send_mcpe_one(
             addr,
-            packets::server_to_client_handshake(context.public_key(), context.token().as_bytes()),
+            packets::server_to_client_handshake(context.public_key(), &salt),
         );
         // The handshake itself must go out in the clear: flush it before the
         // cipher is switched on for this connection.
         self.flush_outboxes();
         if let Some(p) = self.players.get_mut(&addr) {
             p.cipher = Some(cipher);
+            p.awaiting_encryption_ack = true;
         }
-        debug!(%addr, "connection encryption enabled");
+        debug!(%addr, "encryption handshake sent");
+        true
     }
 
     pub(crate) fn complete_login(&mut self, addr: SocketAddr) -> Result<(), String> {
-        self.begin_encryption(addr);
         let Some(p) = self.players.get_mut(&addr) else {
             return Ok(());
         };
@@ -454,10 +461,21 @@ impl Server {
 
     pub(super) fn handle_client_to_server_handshake(
         &mut self,
-        _addr: SocketAddr,
+        addr: SocketAddr,
     ) -> Result<(), String> {
-        // Encryption removed from core; `ClientToServerHandshake` is accepted
-        // for compatibility and is a no-op. `handle_login` already advanced login.
+        let awaiting = self
+            .players
+            .get_mut(&addr)
+            .map(|p| std::mem::take(&mut p.awaiting_encryption_ack))
+            .unwrap_or(false);
+        if awaiting {
+            debug!(%addr, "encryption handshake acknowledged");
+            // The client is now on the encrypted transport; continue login.
+            self.send_mcpe(
+                addr,
+                &[packets::play_status(0), packets::resource_packs_info()],
+            );
+        }
         Ok(())
     }
 

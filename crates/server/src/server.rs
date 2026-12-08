@@ -445,7 +445,7 @@ impl Server {
                     outbox.extend(res.packets);
                     outbox.append(&mut p.outbox);
                     p.outbox = outbox;
-                    p.outbox_bytes = p.outbox.iter().map(|pkt| pkt.len()).sum();
+                    p.recount_outbox();
                     if Self::trim_outbox(p, &mut self.outbox_dropped)
                         && !overflow_disconnect.contains(&res.addr)
                     {
@@ -465,8 +465,7 @@ impl Server {
                 if p.outbox.is_empty() {
                     continue;
                 }
-                let pkts = std::mem::take(&mut p.outbox);
-                p.outbox_bytes = 0;
+                let pkts = p.take_outbox();
                 // Keep gameplay/control packets (including block break level
                 // events) ahead of the chunk stream so bulk traffic cannot
                 // starve short visual updates when the RakNet queue is full.
@@ -542,8 +541,8 @@ impl Server {
                 }
                 if !requeue.is_empty() {
                     // Preserve original ordering: requeued (unsent/remaining) first.
-                    p.outbox_bytes = requeue.iter().map(|packet| packet.len()).sum();
                     p.outbox = requeue;
+                    p.recount_outbox();
                     if Self::trim_outbox(p, dropped) {
                         overflow_disconnect.push(*addr);
                     }
@@ -602,7 +601,7 @@ impl Server {
             remaining -= 1;
         }
         player.outbox = retained;
-        player.outbox_bytes = bytes;
+        player.recount_outbox();
 
         // Phase 2: hard pressure - drop oldest chunk packets, but unmark them so
         // they can be resent. Requeue at back to avoid hot-loop thrashing.
@@ -632,7 +631,7 @@ impl Server {
             remaining -= 1;
         }
         player.outbox = retained;
-        player.outbox_bytes = bytes;
+        player.recount_outbox();
 
         let still_over = player.outbox.len() > MAX_OUTBOX_PACKETS || bytes > MAX_OUTBOX_BYTES;
         if dropped_any > 0 || still_over {
@@ -677,10 +676,7 @@ impl Server {
             return;
         }
         let overflow = if let Some(p) = self.players.get_mut(&addr) {
-            p.outbox_bytes = p
-                .outbox_bytes
-                .saturating_add(pkts.iter().map(|pkt| pkt.len()).sum::<usize>());
-            p.outbox.extend(pkts.iter().cloned());
+            p.outbox_extend(pkts);
             Self::trim_outbox(p, &mut self.outbox_dropped)
         } else {
             false
@@ -695,8 +691,7 @@ impl Server {
         // avoids cloning a large Vec before converting it to the shared outbox
         // representation.
         let overflow = if let Some(p) = self.players.get_mut(&addr) {
-            p.outbox_bytes = p.outbox_bytes.saturating_add(pkt.len());
-            p.outbox.push(Arc::<[u8]>::from(pkt));
+            p.outbox_push(Arc::<[u8]>::from(pkt));
             Self::trim_outbox(p, &mut self.outbox_dropped)
         } else {
             let batch = batch::encode(&[pkt]);
@@ -744,14 +739,12 @@ impl Server {
         if shared.is_empty() {
             return;
         }
-        let shared_bytes = shared.iter().map(|packet| packet.len()).sum::<usize>();
         let mut overflow_disconnect: Vec<SocketAddr> = Vec::new();
         {
             let dropped = &mut self.outbox_dropped;
             for (a, p) in self.players.iter_mut() {
                 if Some(*a) != except && p.spawned {
-                    p.outbox_bytes = p.outbox_bytes.saturating_add(shared_bytes);
-                    p.outbox.extend(shared.iter().cloned());
+                    p.outbox_extend(shared);
                     if Self::trim_outbox(p, dropped) {
                         overflow_disconnect.push(*a);
                     }
@@ -777,14 +770,12 @@ impl Server {
         if shared.is_empty() {
             return;
         }
-        let shared_bytes = shared.iter().map(|packet| packet.len()).sum::<usize>();
         let mut overflow_disconnect = Vec::new();
         {
             let dropped = &mut self.outbox_dropped;
             for (addr, player) in self.players.iter_mut() {
                 if Some(*addr) != except && player.spawned && player.sent_chunks.contains(&chunk) {
-                    player.outbox_bytes = player.outbox_bytes.saturating_add(shared_bytes);
-                    player.outbox.extend(shared.iter().cloned());
+                    player.outbox_extend(shared);
                     if Self::trim_outbox(player, dropped) {
                         overflow_disconnect.push(*addr);
                     }
@@ -911,5 +902,25 @@ mod outbox_tests {
         let packets = vec![vec![1u8; 8]; 12];
         let sent = send_bulk_prefix(&packets, 8, |_| true);
         assert_eq!(sent, 8);
+    }
+
+    #[test]
+    fn outbox_counters_track_contents() {
+        let mut p = Player::new("Tester".into(), [0u8; 16], 1, 1, 0.0, 64.0, 0.0, 0);
+        let chunk: Arc<[u8]> = Arc::from(vec![ids::FULL_CHUNK_DATA, 1, 2].into_boxed_slice());
+        let text: Arc<[u8]> = Arc::from(vec![ids::TEXT, 3].into_boxed_slice());
+        p.outbox_extend(&[chunk.clone(), text.clone()]);
+        assert_eq!(p.outbox.len(), 2);
+        assert_eq!(p.outbox_chunks, 1);
+        assert_eq!(p.outbox_bytes, chunk.len() + text.len());
+
+        let taken = p.take_outbox();
+        assert_eq!(taken.len(), 2);
+        assert_eq!(p.outbox_chunks, 0);
+        assert_eq!(p.outbox_bytes, 0);
+
+        p.outbox = taken;
+        p.recount_outbox();
+        assert_eq!(p.outbox_chunks, 1);
     }
 }

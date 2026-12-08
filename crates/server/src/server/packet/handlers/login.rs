@@ -518,7 +518,9 @@ impl Server {
             .players
             .values()
             .any(|p| p.is_logged_in() && !p.spawned);
-        let chunk_time_budget = if has_joining_player {
+        let chunk_time_budget = if has_joining_player && self.players.len() <= 4 {
+            // A login burst may use a bigger slice on a quiet server, but must
+            // not eat the tick once several players are connected.
             std::time::Duration::from_millis(35)
         } else {
             std::time::Duration::from_millis(12)
@@ -593,18 +595,7 @@ impl Server {
             let bulk_pending = self
                 .players
                 .get(&addr)
-                .map(|p| {
-                    let mut n = 0usize;
-                    for pkt in &p.outbox {
-                        if pkt.first().copied() == Some(ids::FULL_CHUNK_DATA) {
-                            n += 1;
-                            if n >= MAX_BULK_OUTBOX {
-                                break;
-                            }
-                        }
-                    }
-                    n
-                })
+                .map(|p| p.outbox_chunks.min(MAX_BULK_OUTBOX))
                 .unwrap_or(0);
             if bulk_pending >= MAX_BULK_OUTBOX {
                 // Outbox is full of chunks: requeue everything, keep order.

@@ -10,6 +10,7 @@ impl Player {
         self.completed_login = false;
         self.outbox.clear();
         self.outbox_bytes = 0;
+        self.outbox_chunks = 0;
         self.outbox_pressure = 0;
         self.chunk_queue.clear();
         self.sent_chunks.clear();

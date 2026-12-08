@@ -165,6 +165,8 @@ pub struct Player {
     pub outbox: Vec<Arc<[u8]>>,
     /// Cached queued bytes so packet insertion does not rescan the whole outbox.
     pub outbox_bytes: usize,
+    /// Cached number of `FULL_CHUNK_DATA` packets in the outbox (backpressure).
+    pub outbox_chunks: usize,
     /// Consecutive outbox-overflow trims; used to disconnect stalled clients.
     pub outbox_pressure: u8,
 }
@@ -315,6 +317,7 @@ impl Player {
             completed_login: false,
             outbox: Vec::new(),
             outbox_bytes: 0,
+            outbox_chunks: 0,
             outbox_pressure: 0,
         }
     }
@@ -323,6 +326,39 @@ impl Player {
 
     pub fn eye_y(&self) -> f32 {
         self.y + types::PLAYER_EYE_HEIGHT
+    }
+
+    /// Append packets to the outbox, keeping cached counters in sync.
+    pub fn outbox_extend(&mut self, packets: &[Arc<[u8]>]) {
+        for packet in packets {
+            if packet.first() == Some(&protocol::ids::FULL_CHUNK_DATA) {
+                self.outbox_chunks += 1;
+            }
+            self.outbox_bytes = self.outbox_bytes.saturating_add(packet.len());
+        }
+        self.outbox.extend(packets.iter().cloned());
+    }
+
+    /// Push one packet into the outbox, keeping cached counters in sync.
+    pub fn outbox_push(&mut self, packet: Arc<[u8]>) {
+        self.outbox_extend(std::slice::from_ref(&packet));
+    }
+
+    /// Take the outbox, resetting cached counters.
+    pub fn take_outbox(&mut self) -> Vec<Arc<[u8]>> {
+        self.outbox_bytes = 0;
+        self.outbox_chunks = 0;
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Recompute cached outbox counters after a bulk edit.
+    pub fn recount_outbox(&mut self) {
+        self.outbox_bytes = self.outbox.iter().map(|pkt| pkt.len()).sum();
+        self.outbox_chunks = self
+            .outbox
+            .iter()
+            .filter(|pkt| pkt.first() == Some(&protocol::ids::FULL_CHUNK_DATA))
+            .count();
     }
 
     /// Clear transient movement state after a teleport/respawn.

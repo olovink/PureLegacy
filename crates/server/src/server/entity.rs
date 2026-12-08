@@ -862,12 +862,17 @@ impl Server {
             }
         }
 
-        let active_chunks: HashSet<(i32, i32)> = self
-            .players
-            .values()
-            .filter(|p| p.is_spawned())
-            .flat_map(|p| p.sent_chunks.iter().copied())
-            .collect();
+        // Rebuild the active chunk set only when there are item entities to
+        // simulate: it is a union over every player's sent chunks.
+        let active_chunks: HashSet<(i32, i32)> = if self.entities.items().next().is_some() {
+            self.players
+                .values()
+                .filter(|p| p.is_spawned())
+                .flat_map(|p| p.sent_chunks.iter().copied())
+                .collect()
+        } else {
+            HashSet::new()
+        };
 
         let tick = self.entities.tick(&mut self.world, &active_chunks);
         for id in tick.despawned {

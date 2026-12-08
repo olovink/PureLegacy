@@ -61,6 +61,7 @@ struct Palette {
     foundation: (u8, u8),
     log: (u8, u8),
     floor: (u8, u8),
+    path: (u8, u8),
 }
 
 fn palette_for(biome: super::biome::Biome) -> Palette {
@@ -71,6 +72,7 @@ fn palette_for(biome: super::biome::Biome) -> Palette {
             foundation: (SANDSTONE, 0),
             log: (LOG, WOOD_OAK),
             floor: (SANDSTONE, 0),
+            path: (SANDSTONE, 0),
         },
         5 => Palette {
             wall: (PLANKS, WOOD_SPRUCE),
@@ -78,6 +80,7 @@ fn palette_for(biome: super::biome::Biome) -> Palette {
             foundation: (COBBLESTONE, 0),
             log: (LOG, WOOD_SPRUCE),
             floor: (PLANKS, WOOD_SPRUCE),
+            path: (GRASS_PATH, 0),
         },
         35 => Palette {
             wall: (PLANKS, WOOD_ACACIA),
@@ -85,6 +88,7 @@ fn palette_for(biome: super::biome::Biome) -> Palette {
             foundation: (LOG2, WOOD_ACACIA),
             log: (LOG2, WOOD_ACACIA),
             floor: (PLANKS, WOOD_ACACIA),
+            path: (GRASS_PATH, 0),
         },
         _ => Palette {
             wall: (PLANKS, WOOD_OAK),
@@ -92,6 +96,7 @@ fn palette_for(biome: super::biome::Biome) -> Palette {
             foundation: (COBBLESTONE, 0),
             log: (LOG, WOOD_OAK),
             floor: (PLANKS, WOOD_OAK),
+            path: (GRASS_PATH, 0),
         },
     }
 }
@@ -299,6 +304,10 @@ fn plan(
 ) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let well_y = ground(world, x, z);
+    // A well on a cliff or in water would look broken; skip the village.
+    if buildable_area(world, x - 2, z - 2, 5, 5, 4).is_none() {
+        return Vec::new();
+    }
     pieces.push(Piece {
         kind: Kind::Well,
         min_x: x - 2,
@@ -378,6 +387,36 @@ fn plan(
         }
     }
 
+    // Side branches make the layout less cross-like.
+    for dir in [(0i32, -1i32), (1, 0), (0, 1), (-1, 0)] {
+        if random.next_int_bounded(2) == 0 {
+            continue;
+        }
+        let (dx, dz) = dir;
+        let along = 2 + random.next_int_bounded(6);
+        let branch_len = 3 + random.next_int_bounded(4);
+        let side = if random.next_boolean() { 1 } else { -1 };
+        let (bx, bz) = (
+            x + dx * (3 + along) + if dx == 0 { side * 2 } else { 0 },
+            z + dz * (3 + along) + if dz == 0 { side * 2 } else { 0 },
+        );
+        let (bdx, bdz) = if dx == 0 { (side, 0) } else { (0, side) };
+        let branch = road_piece(bx, bz, (bdx, bdz), branch_len);
+        if buildable_area(
+            world,
+            branch.min_x,
+            branch.min_z,
+            branch.width,
+            branch.depth,
+            MAX_ROAD_SLOPE,
+        )
+        .is_none()
+        {
+            continue;
+        }
+        try_add(&mut pieces, branch, &bounds);
+    }
+
     // A few lamp posts along the main cross.
     for (dx, dz) in [(1i32, 1i32), (-1, 1), (1, -1), (-1, -1)] {
         if random.next_int_bounded(3) != 0 {
@@ -443,6 +482,9 @@ pub fn generate_village(world: &mut impl GenWorld, seed: i64, chunk_x: i32, chun
     };
 
     let pieces = plan(world, &mut random, x, z, bounds);
+    if pieces.is_empty() {
+        return false;
+    }
     for piece in &pieces {
         build(world, piece, palette, &mut random);
     }
@@ -452,7 +494,7 @@ pub fn generate_village(world: &mut impl GenWorld, seed: i64, chunk_x: i32, chun
 fn build(world: &mut impl GenWorld, piece: &Piece, palette: Palette, random: &mut JavaRandom) {
     match piece.kind {
         Kind::Well => build_well(world, piece, palette),
-        Kind::Road => build_road(world, piece),
+        Kind::Road => build_road(world, piece, palette),
         Kind::Lamp => build_lamp(world, piece),
         Kind::Farm(crop) => build_farm(world, piece, palette, crop),
         _ => build_house(world, piece, palette, random),
@@ -465,14 +507,23 @@ fn clear_column(world: &mut impl GenWorld, x: i32, z: i32, from: i32, to: i32) {
     }
 }
 
-fn build_road(world: &mut impl GenWorld, piece: &Piece) {
+fn build_road(world: &mut impl GenWorld, piece: &Piece, palette: Palette) {
+    let along_x = piece.width > piece.depth;
     for x in piece.min_x..=piece.max_x() {
         for z in piece.min_z..=piece.max_z() {
             let g = ground(world, x, z);
-            // Bridge one-block drops so the road stays walkable.
-            world.set_block(x, g, z, GRASS_PATH, 0);
+            // Ramp towards higher neighbours so the road stays walkable.
+            let (n1, n2) = if along_x {
+                (ground(world, x - 1, z), ground(world, x + 1, z))
+            } else {
+                (ground(world, x, z - 1), ground(world, x, z + 1))
+            };
+            let top = g.max(n1).max(n2).min(g + 2);
+            for y in g..=top {
+                world.set_block(x, y, z, palette.path.0, palette.path.1);
+            }
             world.set_block(x, g - 1, z, DIRT, 0);
-            clear_column(world, x, z, g + 1, g + 3);
+            clear_column(world, x, z, top + 1, top + 4);
         }
     }
 }
@@ -587,20 +638,31 @@ fn build_house(
         }
     }
 
-    // Gabled roof: a filled stepped pyramid.
-    let layers = (piece.width.min(piece.depth) / 2).max(1);
+    // Gabled roof along the longer axis.
+    let along_x = piece.width >= piece.depth;
+    let across = if along_x { piece.depth } else { piece.width };
+    let layers = (across / 2).max(1);
     for layer in 0..=layers {
         let ry = y + wall_height + 1 + layer;
-        let min_x = x0 + layer;
-        let max_x = x1 - layer;
-        let min_z = z0 + layer;
-        let max_z = z1 - layer;
-        if min_x > max_x || min_z > max_z {
-            break;
-        }
-        for x in min_x..=max_x {
-            for z in min_z..=max_z {
-                world.set_block(x, ry, z, palette.roof.0, palette.roof.1);
+        if along_x {
+            let za = z0 + layer;
+            let zb = z1 - layer;
+            if za > zb {
+                break;
+            }
+            for x in x0..=x1 {
+                world.set_block(x, ry, za, palette.roof.0, palette.roof.1);
+                world.set_block(x, ry, zb, palette.roof.0, palette.roof.1);
+            }
+        } else {
+            let xa = x0 + layer;
+            let xb = x1 - layer;
+            if xa > xb {
+                break;
+            }
+            for z in z0..=z1 {
+                world.set_block(xa, ry, z, palette.roof.0, palette.roof.1);
+                world.set_block(xb, ry, z, palette.roof.0, palette.roof.1);
             }
         }
     }
@@ -609,7 +671,8 @@ fn build_house(
     let (door_x, door_z) = (piece.door_x, piece.door_z);
     let door_meta = piece.facing;
     world.set_block(door_x, y + 1, door_z, WOODEN_DOOR, door_meta);
-    world.set_block(door_x, y + 2, door_z, WOODEN_DOOR, door_meta | 8);
+    // The upper half carries the hinge/top flag only (Bedrock wire format).
+    world.set_block(door_x, y + 2, door_z, WOODEN_DOOR, 8);
     // Threshold outside the door.
     let (ox, oz) = match piece.facing {
         0 => (0, -1),

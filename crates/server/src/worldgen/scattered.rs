@@ -642,17 +642,38 @@ fn log(meta: u8) -> (u8, u8) {
 /// directional Bedrock states used by scattered features.
 fn rotate_state(state: (u8, u8), mode: Facing) -> (u8, u8) {
     let (id, meta) = state;
+    if is_stairs(id) {
+        let facing = transform_facing(stairs_facing(meta), mode);
+        return stairs(id, facing, meta & 4 != 0);
+    }
     match id {
-        SANDSTONE_STAIRS | STONE_STAIRS | SPRUCE_STAIRS => {
-            let facing = transform_facing(stairs_facing(meta), mode);
-            stairs(id, facing, meta & 4 != 0)
-        }
         CHEST | DISPENSER => {
             let facing = transform_facing(container_facing(meta), mode);
             (id, container_meta(facing))
         }
         _ => state,
     }
+}
+
+/// Every legacy stair id (they share Bedrock's 0..3 + upside-down metadata).
+fn is_stairs(id: u8) -> bool {
+    matches!(
+        id,
+        OAK_STAIRS
+            | STONE_STAIRS
+            | BRICK_STAIRS
+            | STONE_BRICK_STAIRS
+            | NETHER_BRICK_STAIRS
+            | SANDSTONE_STAIRS
+            | SPRUCE_STAIRS
+            | BIRCH_STAIRS
+            | JUNGLE_STAIRS
+            | QUARTZ_STAIRS
+            | ACACIA_STAIRS
+            | DARK_OAK_STAIRS
+            | RED_SANDSTONE_STAIRS
+            | PURPUR_STAIRS
+    )
 }
 
 /// Mirror then rotation, matching `StructureComponent.setCoordBaseMode`.
@@ -1941,6 +1962,30 @@ mod tests {
             .values()
             .filter(|(block, _)| *block == id)
             .count()
+    }
+
+    #[test]
+    fn stairs_rotate_with_the_piece_facing() {
+        // Java `setCoordBaseMode`: SOUTH mirrors (no rotation), WEST mirrors +
+        // rotates 90° clockwise, EAST rotates only.
+        for (mode, expected) in [
+            (Facing::North, 3u8),
+            (Facing::South, 3),
+            (Facing::West, 0),
+            (Facing::East, 0),
+        ] {
+            let bbox = BoundingBox::new(0, 0, 0, 4, 4, 4);
+            let base = PieceBase::from_bbox(Some(mode), bbox, 0);
+            let mut world = MockWorld::new(Biome::PLAINS);
+            let clip = BoundingBox::new(-16, 0, -16, 16, 32, 16);
+            base.set_block(&mut world, &clip, 1, 1, 1, (OAK_STAIRS, 3));
+            let (x, y, z) = base.world_pos(1, 1, 1);
+            assert_eq!(
+                world.block(x, y, z),
+                (OAK_STAIRS, expected),
+                "mode {mode:?}"
+            );
+        }
     }
 
     #[test]

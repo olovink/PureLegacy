@@ -1061,7 +1061,7 @@ fn build_house4_garden(
             base.z_with_offset(2, -1),
         ) != AIR
     {
-        base.set_block(world, clip, 2, 0, -1, stairs);
+        base.set_block(world, clip, 2, 0, -1, (stairs.0, 3));
         if world.id(
             base.x_with_offset(2, -1),
             base.y_with_offset(-1),
@@ -1272,7 +1272,7 @@ fn build_wood_hut(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, 
             base.z_with_offset(1, -1),
         ) != AIR
     {
-        base.set_block(world, clip, 1, 0, -1, stairs);
+        base.set_block(world, clip, 1, 0, -1, (stairs.0, 3));
         if world.id(
             base.x_with_offset(1, -1),
             base.y_with_offset(-1),

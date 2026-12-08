@@ -258,9 +258,10 @@ pub(super) fn encoded_chunk_writes_bedrock_records_and_drops_stale_keys() {
         populated: true,
         generation: 9,
         data: Arc::from(fake_chunk_payload(2).into_boxed_slice()),
+        changed_subchunks: None,
     };
     let mut batch = WriteBatch::default();
-    let bytes = encode_chunk(&snapshot, &mut batch).expect("encode chunk");
+    let bytes = encode_chunk(&mut db, &snapshot, &mut batch).expect("encode chunk");
     assert!(bytes > 0);
     db.write(batch, false).unwrap();
 
@@ -365,6 +366,17 @@ pub(super) fn parse_chunk_payload_rejects_garbage() {
 
 #[test]
 pub(super) fn encode_chunk_roundtrips_through_parse() {
+    let dir = std::env::temp_dir().join(format!(
+        "purelegacy-encchunk-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut db = DB::open(&dir, Options::default()).expect("open temp db");
+
     let payload = fake_chunk_payload(2);
     let mut batch = WriteBatch::default();
     let snap = ChunkSnapshot {
@@ -373,11 +385,53 @@ pub(super) fn encode_chunk_roundtrips_through_parse() {
         populated: true,
         generation: 42,
         data: payload.clone().into(),
+        changed_subchunks: None,
     };
-    let bytes = encode_chunk(&snap, &mut batch).expect("encode");
+    let bytes = encode_chunk(&mut db, &snap, &mut batch).expect("encode");
     assert!(bytes > 0);
     let parsed = parse_chunk_payload(&payload).expect("parse");
     assert_eq!(parsed.subchunks.len(), 2);
+}
+
+#[test]
+pub(super) fn selective_save_keeps_unchanged_subchunks() {
+    let dir = std::env::temp_dir().join(format!(
+        "purelegacy-selective-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut db = DB::open(&dir, Options::default()).expect("open temp db");
+
+    let first = fake_chunk_payload(2);
+    let mut second = first.clone();
+    // Change a byte inside subchunk 1 (ids area).
+    second[1 + NET_SUBCHUNK_SIZE + 1] ^= 0x55;
+
+    for (payload, changed) in [(&first, None), (&second, Some(vec![0i8]))] {
+        let snap = ChunkSnapshot {
+            cx: 3,
+            cz: 4,
+            populated: true,
+            generation: 1,
+            data: Arc::from(payload.clone().into_boxed_slice()),
+            changed_subchunks: changed,
+        };
+        let mut batch = WriteBatch::default();
+        encode_chunk(&mut db, &snap, &mut batch).expect("encode");
+        db.write(batch, false).unwrap();
+    }
+
+    let stored0 = db.get(&subchunk_key(3, 4, 0)).expect("subchunk 0 stored");
+    let stored1 = db.get(&subchunk_key(3, 4, 1)).expect("subchunk 1 stored");
+    let parsed_first = parse_chunk_payload(&first).unwrap();
+    let parsed_second = parse_chunk_payload(&second).unwrap();
+    // Changed layer is the new one, untouched layer keeps the old bytes.
+    assert_eq!(stored0, &parsed_second.subchunks[0][..DISK_SUBCHUNK_SIZE]);
+    assert_eq!(stored1, &parsed_first.subchunks[1][..DISK_SUBCHUNK_SIZE]);
 }
 
 #[test]

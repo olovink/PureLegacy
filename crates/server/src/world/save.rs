@@ -39,6 +39,30 @@ impl World {
         }
     }
 
+    /// Subchunk layers a change to this chunk can touch: every layer with a
+    /// modification plus its vertical neighbours (light propagation).
+    fn changed_subchunks(&self, cx: i32, cz: i32) -> Option<Vec<i8>> {
+        let bucket = self.modifications.get(&(cx, cz))?;
+        if bucket.is_empty() {
+            return None;
+        }
+        let mut layers = [false; crate::world::MAX_SUBCHUNKS];
+        for &(_, y, _) in bucket.keys() {
+            let sub = y >> 4;
+            for dy in -1..=1 {
+                let s = sub + dy;
+                if (0..crate::world::MAX_SUBCHUNKS as i32).contains(&s) {
+                    layers[s as usize] = true;
+                }
+            }
+        }
+        Some(
+            (0..layers.len() as i8)
+                .filter(|&i| layers[i as usize])
+                .collect(),
+        )
+    }
+
     pub(super) fn try_snapshot_chunk(
         &mut self,
         cx: i32,
@@ -46,6 +70,7 @@ impl World {
         generation: u64,
     ) -> Option<crate::world_storage::ChunkSnapshot> {
         let _prof = crate::profiler::scope("world.snapshot_chunk");
+        let changed_subchunks = self.changed_subchunks(cx, cz);
         if let Some((snap_gen, snap_data)) = self.save_snapshots.get(&(cx, cz)) {
             if *snap_gen == generation {
                 return Some(crate::world_storage::ChunkSnapshot {
@@ -54,6 +79,7 @@ impl World {
                     populated: self.pipeline.is_populated(cx, cz),
                     generation,
                     data: Arc::clone(snap_data),
+                    changed_subchunks,
                 });
             }
         }
@@ -76,6 +102,7 @@ impl World {
                 populated: self.pipeline.is_populated(cx, cz),
                 generation,
                 data,
+                changed_subchunks,
             });
         }
 
@@ -111,6 +138,7 @@ impl World {
             populated: self.pipeline.is_populated(cx, cz),
             generation,
             data,
+            changed_subchunks: self.changed_subchunks(cx, cz),
         }
     }
 

@@ -449,7 +449,7 @@ pub(super) fn flush_pending(
 
     let _prof_encode = crate::profiler::scope("storage.encode_chunk_batch");
     for snap in &chunks {
-        match encode_chunk(snap, &mut batch) {
+        match encode_chunk(db, snap, &mut batch) {
             Ok(n) => {
                 bytes += n;
                 results.push(SaveResult {

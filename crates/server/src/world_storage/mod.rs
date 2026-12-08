@@ -209,6 +209,9 @@ pub struct ChunkSnapshot {
     pub generation: u64,
     /// Serialized network chunk payload (same layout as `World::chunk_data`).
     pub data: Arc<[u8]>,
+    /// Subchunk Y layers touched by this change set. `None` writes every layer
+    /// (new chunk, shutdown, hand-crafted snapshots).
+    pub changed_subchunks: Option<Vec<i8>>,
 }
 
 #[derive(Clone, Copy, Debug)]

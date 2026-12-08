@@ -28,7 +28,15 @@ pub(super) fn parse_chunk_payload(data: &[u8]) -> Option<ParsedChunk<'_>> {
 }
 
 /// Write one chunk as Bedrock records into `batch`.
-pub(super) fn encode_chunk(snap: &ChunkSnapshot, batch: &mut WriteBatch) -> Result<u64, String> {
+///
+/// When `snap.changed_subchunks` is set, only those subchunk layers are
+/// rewritten (layers already absent from the database are still written);
+/// unchanged stored layers are left untouched.
+pub(super) fn encode_chunk(
+    db: &mut DB,
+    snap: &ChunkSnapshot,
+    batch: &mut WriteBatch,
+) -> Result<u64, String> {
     let parsed = parse_chunk_payload(snap.data.as_ref())
         .ok_or_else(|| "invalid or truncated chunk payload".to_string())?;
     let (cx, cz) = (snap.cx, snap.cz);
@@ -54,13 +62,32 @@ pub(super) fn encode_chunk(snap: &ChunkSnapshot, batch: &mut WriteBatch) -> Resu
     for (i, sub) in parsed.subchunks.iter().enumerate() {
         debug_assert_eq!(sub[0], SUBCHUNK_CLASSIC_VERSION);
         let key = subchunk_key(cx, cz, i as i8);
+        let changed = snap
+            .changed_subchunks
+            .as_ref()
+            .map_or(true, |set| set.contains(&(i as i8)));
+        // Keep stored layers that this change set did not touch.
+        if !changed && db.get(&key).is_some() {
+            continue;
+        }
         batch.put(&key, &sub[..DISK_SUBCHUNK_SIZE]);
         bytes += DISK_SUBCHUNK_SIZE as u64;
     }
     // Remove subchunks that no longer exist (e.g. the highest blocks were
     // removed) so stale keys cannot resurrect terrain on the next load.
-    for i in parsed.subchunks.len()..MAX_SUBCHUNKS {
-        batch.delete(&subchunk_key(cx, cz, i as i8));
+    match &snap.changed_subchunks {
+        None => {
+            for i in parsed.subchunks.len()..MAX_SUBCHUNKS {
+                batch.delete(&subchunk_key(cx, cz, i as i8));
+            }
+        }
+        Some(set) => {
+            for &y in set {
+                if (y as usize) >= parsed.subchunks.len() {
+                    batch.delete(&subchunk_key(cx, cz, y));
+                }
+            }
+        }
     }
 
     // Migration: once a chunk is rewritten in Bedrock form its legacy record

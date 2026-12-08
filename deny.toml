@@ -17,6 +17,9 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
+    # Boost Software License: permissive, OSI/FSF-approved (clipboard-win,
+    # error-code via rustyline).
+    "BSL-1.0",
     "Zlib",
     "Unicode-3.0",
     "Unicode-DFS-2016",

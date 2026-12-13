@@ -20,6 +20,12 @@ impl Player {
         self.order_chunks_around(cx, cz);
     }
 
+    /// Prioritise the view around an arbitrary center without moving the
+    /// player (used while a teleport waits for its destination chunk).
+    pub fn reorder_chunks_at(&mut self, cx: i32, cz: i32) {
+        self.order_chunks_around(cx, cz);
+    }
+
     pub fn set_view_radius(&mut self, radius: i32) {
         self.radius = radius.clamp(1, MAX_RADIUS);
         self.reorder_chunks();

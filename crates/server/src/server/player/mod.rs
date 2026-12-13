@@ -110,6 +110,8 @@ pub struct Player {
     /// Client preference toggling automatic jumping; default on (PocketMine parity).
     /// Reported in `AdventureSettings`, not a server-authoritative ability.
     pub auto_jump: bool,
+    /// Teleport waiting for its destination chunk to reach the client.
+    pub pending_teleport: Option<movement::PendingTeleport>,
     /// Last `ShowCredits` status sent by the client.
     pub credits_status: i32,
     /// Per-player title animation timings, set by `/title <player> times`.
@@ -289,6 +291,7 @@ impl Player {
             using_item: false,
             flying: gamemode == 3, // spectators are always flying (PocketMine parity)
             auto_jump: true,
+            pending_teleport: None,
             credits_status: 0,
             title_fade_in: 10,
             title_stay: 70,
@@ -855,6 +858,43 @@ mod tests {
             .chunk_queue
             .iter()
             .all(|&(x, z)| chunk_in_view(3, 0, x, z, p.radius)));
+    }
+
+    #[test]
+    fn pending_teleport_keeps_the_view_on_its_destination() {
+        let mut p = player();
+        p.spawned = true;
+        p.radius = 2;
+        p.pending_teleport = Some(movement::PendingTeleport {
+            x: 48.0,
+            y: 64.0,
+            z: 0.0,
+            yaw: 0.0,
+            pitch: 0.0,
+            chunk: (3, 0),
+            requested_at: std::time::Instant::now(),
+        });
+        p.reorder_chunks_at(3, 0);
+        assert_eq!(p.chunk_queue.front(), Some(&(3, 0)));
+
+        // A movement packet crossing a chunk boundary must not pull the
+        // queue back to the old area while the teleport is pending.
+        let world = crate::world::World::new(1);
+        let input = protocol::packets::MovePlayerInput {
+            entity_runtime_id: p.runtime_id,
+            position: (40.0, p.eye_y(), 0.0),
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            mode: 0,
+            on_ground: true,
+            riding_runtime_id: 0,
+            teleport_int1: 0,
+            teleport_int2: 0,
+        };
+        p.apply_move_player(&input, &world);
+        assert_eq!(p.chunk_queue.front(), Some(&(3, 0)));
     }
 
     #[test]

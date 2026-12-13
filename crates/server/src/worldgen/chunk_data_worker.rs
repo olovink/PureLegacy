@@ -90,7 +90,11 @@ fn flood_light(light: &mut [u8], columns: &[(u8, u8)], seeds: &[(usize, u8)], ta
     let mut queue = VecDeque::with_capacity(seeds.len().max(256));
     for &(idx, level) in seeds {
         let level = level.min(15);
-        if level > light[idx] {
+        // Direct column light is already written into `light` before flooding,
+        // so `level == light[idx]` must still seed the queue: otherwise the
+        // flood fill never runs for sky light and everything below an overhang
+        // (caves, under trees) stays black.
+        if level > 1 && level >= light[idx] {
             light[idx] = level;
             queue.push_back(idx);
         }
@@ -733,6 +737,39 @@ mod tests {
         assert_eq!(nibble(&payload, block, 5, 7, 5), 14);
         // Light does not reach the far corner of the chunk.
         assert_eq!(nibble(&payload, block, 15, 15, 15), 0);
+    }
+
+    #[test]
+    fn sky_light_spreads_under_an_overhang() {
+        // Stone roof at y=64 everywhere except one open column at (0, 0).
+        let mut blocks = Vec::new();
+        for x in 0..16 {
+            for z in 0..16 {
+                if x == 0 && z == 0 {
+                    continue;
+                }
+                blocks.push((x, 64, z, 1));
+            }
+        }
+        let chunk = chunk_with(&blocks);
+        let payload = build_chunk_payload(0, 0, &chunk, &[]);
+        assert!(payload[0] as usize >= 5);
+
+        // Air under the roof lives in subchunk 3 (y=48..63).
+        let sub = 1 + 3 * 10241;
+        let sky = sub + 1 + 4096 + 2048;
+        // Right next to the open column the roof shadow is only one step deep.
+        assert!(
+            nibble(&payload, sky, 1, 15, 0) >= 14,
+            "air under the roof next to open sky is black: {}",
+            nibble(&payload, sky, 1, 15, 0)
+        );
+        // Light decays with distance but must not snap to zero.
+        let far = nibble(&payload, sky, 6, 15, 0);
+        assert!(
+            (8..=10).contains(&far),
+            "unexpected sky light {far} six blocks under the roof"
+        );
     }
 
     #[test]

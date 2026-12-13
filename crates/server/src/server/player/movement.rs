@@ -4,6 +4,22 @@ use protocol::types;
 
 use super::Player;
 
+/// A teleport held back until the destination chunk has been streamed.
+///
+/// Sending `MovePlayer` before the client has the chunk leaves the player
+/// hanging in unloaded terrain, so the packet is queued only afterwards.
+#[derive(Clone, Copy, Debug)]
+pub struct PendingTeleport {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Chunk that must be sent before the move packet.
+    pub chunk: (i32, i32),
+    pub requested_at: std::time::Instant,
+}
+
 impl Player {
     pub fn teleport(&mut self, x: f32, y: f32, z: f32, yaw: f32, pitch: f32) {
         self.x = x;
@@ -149,9 +165,11 @@ impl Player {
         self.apply_move(i.position, (i.pitch, i.yaw, i.body_yaw), i.on_ground);
         out.metadata_changed = self.riding_runtime_id != old_riding;
 
-        // chunk streaming happens in `packet::handlers`.
+        // chunk streaming happens in `packet::handlers`. While a teleport is
+        // pending the view is deliberately ordered around its destination, so
+        // ordinary movement must not pull it back.
         let new_chunk = self.chunk_pos();
-        if new_chunk != out.old_chunk {
+        if self.pending_teleport.is_none() && new_chunk != out.old_chunk {
             self.on_chunk_changed(out.old_chunk.0, out.old_chunk.1);
         }
         out

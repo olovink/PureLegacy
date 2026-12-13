@@ -559,6 +559,9 @@ impl Server {
                 }
             }
             if to_send.is_empty() {
+                // Any destination chunk was queued on an earlier tick, so the
+                // held teleport may now be released.
+                self.resolve_pending_teleport(addr);
                 let should_spawn = self
                     .players
                     .get(&addr)
@@ -694,6 +697,10 @@ impl Server {
                     break;
                 }
             }
+
+            // Release a held teleport after this tick's chunk packets, so the
+            // move packet is ordered behind the destination chunk data.
+            self.resolve_pending_teleport(addr);
 
             let should_spawn = self
                 .players

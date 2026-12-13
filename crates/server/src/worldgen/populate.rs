@@ -661,6 +661,24 @@ pub fn decorate_biome(
     }
 }
 
+/// True when a trunk already stands in the 3x3 columns around `(x, y, z)`.
+fn tree_trunk_blocked(world: &impl GenWorld, x: i32, y: i32, z: i32) -> bool {
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            if dx == 0 && dz == 0 {
+                continue;
+            }
+            for dy in -1..=3 {
+                let id = world.id(x + dx, y + dy, z + dz);
+                if id == LOG || id == LOG2 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn gen_decorations(
     world: &mut impl GenWorld,
     random: &mut JavaRandom,
@@ -705,6 +723,11 @@ fn gen_decorations(
         let z = random.next_int_bounded(16) + 8;
         let (_, y, _) = get_height_pos(world, i + x, j + z);
         let kind = gen_big_tree_chance(biome, random);
+        // Adjacent trunks merge into one blob; keep one block of air
+        // between neighbouring trees.
+        if tree_trunk_blocked(world, i + x, y, j + z) {
+            continue;
+        }
         let _ = gen_tree(world, random, i + x, y, j + z, kind);
     }
 

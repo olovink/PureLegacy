@@ -1,9 +1,14 @@
 use protocol::packets;
 use std::net::SocketAddr;
 
+use crate::server::player::movement::PendingTeleport;
 use crate::server::Server;
 
 const TELEPORT_MOVE_MODE: u8 = 2;
+
+/// Upper bound on how long a teleport waits for its destination chunk. After
+/// this the move is sent anyway; chunk streaming keeps running in background.
+const PENDING_TELEPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 impl Server {
     pub(crate) fn teleport_player(
@@ -15,37 +20,91 @@ impl Server {
         yaw: f32,
         pitch: f32,
     ) {
+        let Some(player) = self.players.get(&addr) else {
+            return;
+        };
+        let max = crate::world::MAX_BLOCK_COORD as f32;
+        let (x, y, z) = if x.is_finite() && y.is_finite() && z.is_finite() {
+            (x.clamp(-max, max), y.clamp(-max, max), z.clamp(-max, max))
+        } else {
+            (player.x, player.y, player.z)
+        };
+        let bx = x as i32;
+        let bz = z as i32;
+        let destination = (bx >> 4, bz >> 4);
+
         // Prepare the destination chunks before moving the client, otherwise it
         // can end up stuck inside an unstreamed chunk after /tp.
-        if x.is_finite() && z.is_finite() {
-            let bx = x.clamp(
-                -crate::world::MAX_BLOCK_COORD as f32,
-                crate::world::MAX_BLOCK_COORD as f32,
-            ) as i32;
-            let bz = z.clamp(
-                -crate::world::MAX_BLOCK_COORD as f32,
-                crate::world::MAX_BLOCK_COORD as f32,
-            ) as i32;
-            self.world.prepare_area(bx, bz, 1);
+        self.world.prepare_area(bx, bz, 1);
+
+        let Some(p) = self.players.get_mut(&addr) else {
+            return;
+        };
+        if !p.sent_chunks.contains(&destination) {
+            // The client has no terrain at the destination yet. Order its
+            // view around the target and hold the move packet until the
+            // streamer has actually queued the destination chunk: `MovePlayer`
+            // must never overtake chunk data.
+            p.pending_teleport = Some(PendingTeleport {
+                x,
+                y,
+                z,
+                yaw,
+                pitch,
+                chunk: destination,
+                requested_at: std::time::Instant::now(),
+            });
+            p.reorder_chunks_at(destination.0, destination.1);
+            return;
         }
-        let (pkt, respawn_pkt, spawned) = {
+        let old = p.chunk_pos();
+        p.teleport(x, y, z, yaw, pitch);
+        p.reset_movement_state();
+        if p.chunk_pos() != old {
+            p.on_chunk_changed(old.0, old.1);
+        }
+        let pkt: std::sync::Arc<[u8]> = packets::move_player_with_head_yaw(
+            p.runtime_id,
+            (p.x, p.eye_y(), p.z),
+            p.pitch,
+            p.yaw,
+            p.head_yaw,
+            TELEPORT_MOVE_MODE,
+            false,
+        )
+        .into();
+        let respawn_pkt: std::sync::Arc<[u8]> = packets::respawn(p.x, p.eye_y(), p.z).into();
+        let spawned = p.is_spawned();
+        p.outbox_extend(&[pkt.clone(), respawn_pkt]);
+        if spawned {
+            self.broadcast_shared(&[pkt], Some(addr));
+        }
+        // Chunk streaming is handled once by the game tick after this packet.
+    }
+
+    /// Finish a held-back teleport once the destination chunk is queued for
+    /// the client (or the wait timed out). Called from `stream_chunks`.
+    pub(crate) fn resolve_pending_teleport(&mut self, addr: SocketAddr) {
+        let (pkt, spawned) = {
             let Some(p) = self.players.get_mut(&addr) else {
                 return;
             };
-            let max = crate::world::MAX_BLOCK_COORD as f32;
-            let (x, y, z) = if x.is_finite() && y.is_finite() && z.is_finite() {
-                (x.clamp(-max, max), y.clamp(-max, max), z.clamp(-max, max))
-            } else {
-                (p.x, p.y, p.z)
+            let Some(tp) = p.pending_teleport else {
+                return;
             };
+            if !p.sent_chunks.contains(&tp.chunk)
+                && tp.requested_at.elapsed() < PENDING_TELEPORT_TIMEOUT
+            {
+                return;
+            }
+            p.pending_teleport = None;
             let old = p.chunk_pos();
-            p.teleport(x, y, z, yaw, pitch);
+            p.teleport(tp.x, tp.y, tp.z, tp.yaw, tp.pitch);
             p.reset_movement_state();
-            let crossed = p.chunk_pos() != old;
-            if crossed {
+            if p.chunk_pos() != old {
                 p.on_chunk_changed(old.0, old.1);
             }
-            let pkt = packets::move_player_with_head_yaw(
+            let pkt: std::sync::Arc<[u8]> = packets::move_player_with_head_yaw(
                 p.runtime_id,
                 (p.x, p.eye_y(), p.z),
                 p.pitch,
@@ -53,17 +112,17 @@ impl Server {
                 p.head_yaw,
                 TELEPORT_MOVE_MODE,
                 false,
-            );
-            let respawn_pkt = packets::respawn(p.x, p.eye_y(), p.z);
-            (pkt, respawn_pkt, p.is_spawned())
+            )
+            .into();
+            let respawn_pkt: std::sync::Arc<[u8]> = packets::respawn(p.x, p.eye_y(), p.z).into();
+            // The destination chunk packet is already in the outbox, so the
+            // move packet is delivered after it.
+            p.outbox_extend(&[pkt.clone(), respawn_pkt]);
+            (pkt, p.is_spawned())
         };
-        let pkt: std::sync::Arc<[u8]> = pkt.into();
-        let respawn_pkt: std::sync::Arc<[u8]> = respawn_pkt.into();
-        self.send_mcpe_shared(addr, &[pkt.clone(), respawn_pkt]);
         if spawned {
             self.broadcast_shared(&[pkt], Some(addr));
         }
-        // Chunk streaming is handled once by the game tick after this packet.
     }
 
     /// 1.1.5 parity for entering spectator.

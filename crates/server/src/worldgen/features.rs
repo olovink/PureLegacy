@@ -744,12 +744,12 @@ pub fn gen_tree(
         TreeKind::Swamp => gen_swamp(world, random, x, y, z),
         TreeKind::Canopy => gen_canopy(world, random, x, y, z),
         TreeKind::Acacia => gen_acacia(world, random, x, y, z),
-        TreeKind::Jungle => gen_oak(world, random, x, y, z, 3, 3),
+        TreeKind::Jungle => gen_oak(world, random, x, y, z, (LOG, 3), (LEAVES, 3)),
         TreeKind::MegaJungle => {
             gen_mega_jungle(world, random, (x, y, z), (10, 20), ((LOG, 3), (LEAVES, 3)))
         }
         TreeKind::DarkOak => gen_dark_oak(world, random, x, y, z),
-        TreeKind::Oak => gen_oak(world, random, x, y, z, WOOD_OAK, LEAF_OAK),
+        TreeKind::Oak => gen_oak(world, random, x, y, z, (LOG, WOOD_OAK), (LEAVES, LEAF_OAK)),
     }
 }
 
@@ -793,8 +793,8 @@ pub fn gen_oak(
     x: i32,
     y: i32,
     z: i32,
-    wood: u8,
-    leaf: u8,
+    wood: (u8, u8),
+    leaf: (u8, u8),
 ) -> bool {
     let height = random.next_int_bounded(3) + 4;
     if !can_oak_grow(world, x, y, z, height) {
@@ -807,18 +807,8 @@ pub fn gen_oak(
         return false;
     }
     set_dirt_at(world, x, y - 1, z);
-    let log_id = if wood == WOOD_ACACIA || wood == WOOD_DARK_OAK {
-        LOG2
-    } else {
-        LOG
-    };
-    let leaf_id = if leaf == LEAF_ACACIA || leaf == LEAF_DARK_OAK {
-        LEAVES2
-    } else {
-        LEAVES
-    };
-    let trunk = log(log_id, wood);
-    let leaves = (leaf_id, leaf);
+    let trunk = log(wood.0, wood.1);
+    let leaves = (leaf.0, leaf.1);
     for i3 in (y + height - 3)..=(y + height) {
         let i4 = i3 - (y + height);
         let j1 = 1 - i4 / 2;
@@ -978,7 +968,9 @@ fn gen_taiga1(world: &mut impl GenWorld, random: &mut JavaRandom, x: i32, y: i32
     let trunk = log(LOG, WOOD_SPRUCE);
     let leaves = (LEAVES, LEAF_SPRUCE);
     let mut k2 = 0;
-    for l2 in (y + i..=y + j).rev() {
+    // `y + i` down to `y + j`: the upper bound is `i`, so a reversed
+    // `i..=j` range would be empty and leave a bare trunk.
+    for l2 in (y + j..=y + i).rev() {
         for j3 in (x - k2)..=(x + k2) {
             let k3 = j3 - x;
             for i2 in (z - k2)..=(z + k2) {
@@ -1732,16 +1724,10 @@ fn limb(world: &mut impl GenWorld, from: (i32, i32, i32), to: (i32, i32, i32), b
         let bx = floor(x1 as f64 + 0.5 + j as f64 * fx as f64);
         let by = floor(y1 as f64 + 0.5 + j as f64 * fy as f64);
         let bz = floor(z1 as f64 + 0.5 + j as f64 * fz as f64);
-        let axis = if dx.abs().max(dz.abs()) > 0 {
-            if dx.abs() >= dz.abs() {
-                4
-            } else {
-                8
-            }
-        } else {
-            0
-        };
-        world.set_block(bx, by, bz, id, (variant & 3) | axis);
+        // The 1.1.5 reference server places every tree log with species-only
+        // metadata (axis Y). Setting horizontal axis bits on branch logs makes
+        // them render crosswise to the branch.
+        world.set_block(bx, by, bz, id, variant & 0x3);
     }
 }
 
@@ -2574,6 +2560,89 @@ mod populator_facing_tests {
             }
         }
         panic!("bonus chest never placed");
+    }
+
+    #[test]
+    fn oak_trees_use_oak_wood_and_leaves() {
+        for seed in 0..500 {
+            let mut w = MockWorld::default();
+            w.set_block(0, 0, 0, GRASS, 0);
+            let mut rng = JavaRandom::new(seed);
+            if gen_tree(&mut w, &mut rng, 0, 1, 0, TreeKind::Oak) {
+                for &(id, _) in w.blocks.values() {
+                    assert!(
+                        id != LOG2 && id != LEAVES2,
+                        "seed {seed}: oak tree placed acacia blocks"
+                    );
+                }
+                return;
+            }
+        }
+        panic!("no oak tree placed");
+    }
+
+    #[test]
+    fn spruce_trees_always_have_leaves() {
+        for seed in 0..500 {
+            for kind in [
+                TreeKind::Spruce,
+                TreeKind::Pine,
+                TreeKind::MegaSpruce,
+                TreeKind::MegaPine,
+            ] {
+                let mut w = MockWorld::default();
+                w.set_block(0, 0, 0, GRASS, 0);
+                let mut rng = JavaRandom::new(seed);
+                if gen_tree(&mut w, &mut rng, 0, 1, 0, kind) {
+                    let leaves = w.blocks.values().filter(|&&(id, _)| id == LEAVES).count();
+                    let logs = w.blocks.values().filter(|&&(id, _)| id == LOG).count();
+                    assert!(
+                        leaves > 0,
+                        "seed {seed}: {kind:?} has {logs} logs but no leaves"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tree_logs_never_carry_axis_bits() {
+        let kinds = [
+            TreeKind::Oak,
+            TreeKind::BigOak,
+            TreeKind::Birch,
+            TreeKind::Spruce,
+            TreeKind::Pine,
+            TreeKind::MegaSpruce,
+            TreeKind::MegaPine,
+            TreeKind::Swamp,
+            TreeKind::Canopy,
+            TreeKind::Acacia,
+            TreeKind::DarkOak,
+            TreeKind::Jungle,
+        ];
+        let mut placed = 0;
+        for seed in 0..100 {
+            for kind in kinds {
+                let mut w = MockWorld::default();
+                w.set_block(0, 0, 0, GRASS, 0);
+                let mut rng = JavaRandom::new(seed);
+                if !gen_tree(&mut w, &mut rng, 0, 1, 0, kind) {
+                    continue;
+                }
+                placed += 1;
+                for (&(x, y, z), &(id, meta)) in &w.blocks {
+                    if id == LOG || id == LOG2 {
+                        assert_eq!(
+                            meta & 0x0c,
+                            0,
+                            "seed {seed}: {kind:?} placed axis bits at ({x}, {y}, {z}) meta {meta}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(placed > 10, "too few trees placed: {placed}");
     }
 
     #[test]

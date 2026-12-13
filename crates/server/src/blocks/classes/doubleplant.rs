@@ -19,7 +19,7 @@ define_block_class!(
         DEFAULT_FRICTION_FACTOR,
         false
     ),
-    DropRule::SelfDrop,
+    DropRule::DoublePlant,
     7,
     &[
         (0, "sunflower"),

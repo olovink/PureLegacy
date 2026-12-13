@@ -565,6 +565,20 @@ pub fn decorate_biome(
         }
     }
 
+    // Taiga family (taiga, cold taiga, mega taiga and hills) decorates large
+    // ferns; without this the fern variant never occurs in the world.
+    if matches!(id, 5 | 19 | 30 | 31 | 32 | 33) {
+        for _ in 0..5 {
+            let x = random.next_int_bounded(16) + 8;
+            let z = random.next_int_bounded(16) + 8;
+            let max = get_height(world, i + x, j + z) + 32;
+            if max > 0 {
+                let y = random.next_int_bounded(max);
+                gen_double_plant(world, random, i + x, y, j + z, DOUBLE_FERN);
+            }
+        }
+    }
+
     let mut settings = DecoratorSettings::for_biome(biome);
     if id == 1 {
         // BiomePlains adjusts flowers/grass before super.decorate.

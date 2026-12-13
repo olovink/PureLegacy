@@ -23,6 +23,35 @@ pub enum DropRule {
         sapling_meta_offset: u8,
         apple_drop_chance: Option<u32>,
     },
+    /// Double plant: only the upper half drops; grass/fern need shears or
+    /// drop seeds rarely, flowers drop themselves.
+    DoublePlant,
+}
+
+/// `DoublePlant::BITFLAG_TOP`.
+const DOUBLE_PLANT_TOP_BIT: u8 = 0x08;
+const DOUBLE_PLANT_GRASS: u8 = 2;
+const DOUBLE_PLANT_FERN: u8 = 3;
+/// 1.1.5 `ItemIds::SEEDS`.
+const ITEM_SEEDS: i32 = 295;
+const DOUBLE_PLANT_SEED_CHANCE: u32 = 25;
+
+fn double_plant_drops(properties: BlockInfo, meta: u8, tool: Option<&Item>) -> Vec<Item> {
+    // The lower half never drops anything: breaking it also removes the top.
+    if meta & DOUBLE_PLANT_TOP_BIT == 0 {
+        return Vec::new();
+    }
+    let variant = meta & 0x07;
+    if variant == DOUBLE_PLANT_GRASS || variant == DOUBLE_PLANT_FERN {
+        if tool.is_some_and(|t| t.id == SHEARS_ITEM_ID) {
+            return vec![Item::new(properties.id as i32, variant as i16, 1)];
+        }
+        if rand::thread_rng().gen_range(0..DOUBLE_PLANT_SEED_CHANCE) == 0 {
+            return vec![Item::new(ITEM_SEEDS, 0, 1)];
+        }
+        return Vec::new();
+    }
+    vec![Item::new(properties.id as i32, variant as i16, 1)]
 }
 
 pub(super) fn apply_drop_rule(rule: DropRule, properties: BlockInfo, meta: u8) -> Vec<Item> {
@@ -54,6 +83,7 @@ pub(super) fn apply_drop_rule(rule: DropRule, properties: BlockInfo, meta: u8) -
             rand::thread_rng().gen_range(min_count..=max_count) as u8,
         ),
         DropRule::Leaves { .. } => return Vec::new(),
+        DropRule::DoublePlant => return double_plant_drops(properties, meta, None),
     };
     vec![drop]
 }
@@ -66,6 +96,10 @@ pub(super) fn apply_drop_rule_with_tool(
 ) -> Vec<Item> {
     if !properties.is_breakable() {
         return Vec::new();
+    }
+
+    if rule == DropRule::DoublePlant {
+        return double_plant_drops(properties, meta, Some(tool));
     }
 
     if let DropRule::Leaves {

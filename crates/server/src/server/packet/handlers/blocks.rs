@@ -1,6 +1,7 @@
 use protocol::{packets, types::Item};
 use std::net::SocketAddr;
 
+use crate::blocks::ids::{DIRT, DOUBLE_FERN, DOUBLE_GRASS, DOUBLE_PLANT, GRASS};
 use crate::server::player::face_offset;
 use crate::server::Server;
 use crate::world::BLOCK_AIR;
@@ -285,9 +286,30 @@ impl Server {
         if old.0 == BLOCK_AIR || !crate::blocks::is_breakable(old.0) {
             return;
         }
+        // Double plants are two blocks: breaking either half removes both.
+        let mut plant_partner = None;
+        if old.0 == DOUBLE_PLANT {
+            let (px, py, pz) = if old.1 & 0x08 != 0 {
+                (x, y - 1, z)
+            } else {
+                (x, y + 1, z)
+            };
+            if (0..crate::world::WORLD_HEIGHT).contains(&py) {
+                let other = self.world.get_block(px, py, pz);
+                if other.0 == DOUBLE_PLANT
+                    && (other.1 & 0x07) == (old.1 & 0x07)
+                    && (other.1 & 0x08) != (old.1 & 0x08)
+                {
+                    plant_partner = Some((px, py, pz));
+                }
+            }
+        }
         self.close_windows_at_block((x, y, z));
         self.remove_furnace((x, y, z));
         self.world.set_block(x, y, z, BLOCK_AIR, 0);
+        if let Some((px, py, pz)) = plant_partner {
+            self.world.set_block(px, py, pz, BLOCK_AIR, 0);
+        }
         // Containers drop their stored contents when broken.
         if let Some(items) = self.world.remove_block_entity((x, y, z)) {
             for (index, item) in items.into_iter().enumerate() {
@@ -335,6 +357,9 @@ impl Server {
             None,
         );
         self.broadcast_block_update_with_neighbors(x, y, z);
+        if let Some((px, py, pz)) = plant_partner {
+            self.broadcast_block_update_with_neighbors(px, py, pz);
+        }
     }
 
     /// Re-send `UpdateBlock` for a changed block plus its 6 neighbours with the
@@ -616,6 +641,44 @@ impl Server {
         if !crate::blocks::is_replaceable(target.0) {
             return Ok(());
         }
+        // Like 1.1.5 `DoublePlant::canBeReplaced`: only the lower half of tall
+        // grass/fern may be replaced; flowers must be broken first.
+        if target.0 == DOUBLE_PLANT && !matches!(target.1, DOUBLE_GRASS | DOUBLE_FERN) {
+            return Ok(());
+        }
+        // A double plant also needs a valid lower support and room for the
+        // upper half; otherwise the placement would leave half a plant.
+        if bid == DOUBLE_PLANT {
+            let below = if ty > 0 {
+                self.world.get_block(tx, ty - 1, tz).0
+            } else {
+                BLOCK_AIR
+            };
+            if below != GRASS && below != DIRT {
+                return Ok(());
+            }
+            if ty + 1 >= crate::world::WORLD_HEIGHT {
+                return Ok(());
+            }
+            let above = self.world.get_block(tx, ty + 1, tz);
+            let above_ok = if above.0 == DOUBLE_PLANT {
+                matches!(above.1, DOUBLE_GRASS | DOUBLE_FERN)
+            } else {
+                crate::blocks::is_replaceable(above.0)
+            };
+            if !above_ok {
+                return Ok(());
+            }
+            // Replacing the lower half of an existing plant: clear the stale
+            // upper half so it cannot stay floating.
+            if above.0 == DOUBLE_PLANT && ty + 2 < crate::world::WORLD_HEIGHT {
+                let stale = self.world.get_block(tx, ty + 2, tz);
+                if stale.0 == DOUBLE_PLANT && stale.1 & 0x08 != 0 && (stale.1 & 0x07) == above.1 {
+                    self.world.set_block(tx, ty + 2, tz, BLOCK_AIR, 0);
+                    self.broadcast_block_update_with_neighbors(tx, ty + 2, tz);
+                }
+            }
+        }
         if (px - 0.3) < (tx as f32 + 1.0)
             && (px + 0.3) > tx as f32
             && py < (ty as f32 + 1.0)
@@ -628,8 +691,20 @@ impl Server {
         if let Some(p) = self.players.get_mut(&addr) {
             p.using_item = false;
         }
-        self.world.set_block(tx, ty, tz, bid, bdata);
+        // Double plant items carry their variant in the low bits; every other
+        // block keeps its full metadata (wool colours use all four bits).
+        let placed_meta = if bid == DOUBLE_PLANT {
+            bdata & 0x07
+        } else {
+            bdata
+        };
+        self.world.set_block(tx, ty, tz, bid, placed_meta);
         self.broadcast_block_update_with_neighbors(tx, ty, tz);
+        if bid == DOUBLE_PLANT {
+            self.world
+                .set_block(tx, ty + 1, tz, bid, placed_meta | 0x08);
+            self.broadcast_block_update_with_neighbors(tx, ty + 1, tz);
+        }
         // Survival consumes one block from the authoritative held stack.
         let consumed = if creative {
             None

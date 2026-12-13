@@ -44,6 +44,27 @@
     }
 
     #[test]
+    fn double_plant_drops_only_from_the_upper_half() {
+        use crate::blocks::ids::DOUBLE_PLANT;
+        let shears = tool(359);
+        // Lower half never drops, even for flowers.
+        assert!(drops_with_tool(DOUBLE_PLANT, 0, &Item::AIR).is_empty());
+        assert!(drops_with_tool(DOUBLE_PLANT, 4, &shears).is_empty());
+        // Upper flower half drops the matching flower item.
+        assert_eq!(
+            drops_with_tool(DOUBLE_PLANT, 8 | 4, &Item::AIR),
+            vec![Item::new(DOUBLE_PLANT as i32, 4, 1)]
+        );
+        // Shears keep tall grass/fern; bare hands drop at most seeds.
+        assert_eq!(
+            drops_with_tool(DOUBLE_PLANT, 8 | 3, &shears),
+            vec![Item::new(DOUBLE_PLANT as i32, 3, 1)]
+        );
+        let bare = drops_with_tool(DOUBLE_PLANT, 8 | 2, &Item::AIR);
+        assert!(bare.is_empty() || bare[0].id == 295);
+    }
+
+    #[test]
     fn break_time_matches_pocketmine_semantics() {
         let stone = block_info(1); // hardness 1.5
                                    // Bare hand: hardness * 1.5.

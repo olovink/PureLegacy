@@ -553,6 +553,7 @@ pub const TALLGRASS_GRASS: u8 = 1;
 pub const TALLGRASS_FERN: u8 = 2;
 pub const DOUBLE_SYRINGA: u8 = 1;
 pub const DOUBLE_GRASS: u8 = 2;
+pub const DOUBLE_FERN: u8 = 3;
 pub const DOUBLE_ROSE: u8 = 4;
 pub const DOUBLE_PAEONIA: u8 = 5;
 pub const DOUBLE_SUNFLOWER: u8 = 0;

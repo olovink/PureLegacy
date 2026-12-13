@@ -7,7 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const root = "C:/Users/olovi/Desktop/PureLegacy";
+const root = path.resolve(__dirname, "..");
 const dataDir = path.join(root, "tools/data");
 const creativePath = path.join(dataDir, "creativeitems.json");
 const recipesPath = path.join(dataDir, "recipes.json");

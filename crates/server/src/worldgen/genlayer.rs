@@ -588,38 +588,42 @@ impl Layer for LayerImpl {
                             &parent,
                             &mut output,
                             width,
-                            dx,
-                            dz,
-                            center,
-                            Biome::MOUNTAINS.id() as i32,
-                            Biome::SMALL_MOUNTAINS.id() as i32,
+                            (dx, dz),
+                            (
+                                center,
+                                Biome::MOUNTAINS.id() as i32,
+                                Biome::SMALL_MOUNTAINS.id() as i32,
+                            ),
                         ) || replace_biome_edge(
                             &parent,
                             &mut output,
                             width,
-                            dx,
-                            dz,
-                            center,
-                            Biome::MESA_PLATEAU_F.id() as i32,
-                            Biome::MESA.id() as i32,
+                            (dx, dz),
+                            (
+                                center,
+                                Biome::MESA_PLATEAU_F.id() as i32,
+                                Biome::MESA.id() as i32,
+                            ),
                         ) || replace_biome_edge(
                             &parent,
                             &mut output,
                             width,
-                            dx,
-                            dz,
-                            center,
-                            Biome::MESA_PLATEAU.id() as i32,
-                            Biome::MESA.id() as i32,
+                            (dx, dz),
+                            (
+                                center,
+                                Biome::MESA_PLATEAU.id() as i32,
+                                Biome::MESA.id() as i32,
+                            ),
                         ) || replace_biome_edge(
                             &parent,
                             &mut output,
                             width,
-                            dx,
-                            dz,
-                            center,
-                            Biome::MEGA_TAIGA.id() as i32,
-                            Biome::TAIGA.id() as i32,
+                            (dx, dz),
+                            (
+                                center,
+                                Biome::MEGA_TAIGA.id() as i32,
+                                Biome::TAIGA.id() as i32,
+                            ),
                         );
 
                         if handled {
@@ -1032,12 +1036,11 @@ fn replace_biome_edge_if_necessary(
     parent: &[i32],
     output: &mut [i32],
     width: i32,
-    dx: i32,
-    dz: i32,
-    center: i32,
-    target: i32,
-    replacement: i32,
+    pos: (i32, i32),
+    biomes: (i32, i32, i32),
 ) -> bool {
+    let (dx, dz) = pos;
+    let (center, target, replacement) = biomes;
     if !biomes_equal_or_mesa_plateau(center, target) {
         return false;
     }
@@ -1059,12 +1062,11 @@ fn replace_biome_edge(
     parent: &[i32],
     output: &mut [i32],
     width: i32,
-    dx: i32,
-    dz: i32,
-    center: i32,
-    target: i32,
-    replacement: i32,
+    pos: (i32, i32),
+    biomes: (i32, i32, i32),
 ) -> bool {
+    let (dx, dz) = pos;
+    let (center, target, replacement) = biomes;
     if center != target {
         return false;
     }

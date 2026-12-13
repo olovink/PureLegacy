@@ -167,15 +167,16 @@ fn flood_light(light: &mut [u8], columns: &[(u8, u8)], seeds: &[(usize, u8)], ta
     }
 }
 
-pub type ChunkDataJob = (
-    i32,
-    i32,
-    u64,
-    Arc<GeneratedChunk>,
-    Vec<(u16, u8, u8)>,
-    [Option<Arc<GeneratedChunk>>; 4],
-    [Option<Arc<[u8]>>; 4],
-);
+/// One serialized-chunk build request.
+pub struct ChunkDataJob {
+    pub cx: i32,
+    pub cz: i32,
+    pub ver: u64,
+    pub chunk: Arc<GeneratedChunk>,
+    pub mods: Vec<(u16, u8, u8)>,
+    pub neighbors: [Option<Arc<GeneratedChunk>>; 4],
+    pub neighbor_payloads: [Option<Arc<[u8]>>; 4],
+}
 pub type ChunkDataResult = (i32, i32, u64, Arc<[u8]>);
 
 pub struct ChunkDataWorker {
@@ -209,20 +210,11 @@ impl ChunkDataWorker {
         }
     }
 
-    pub fn enqueue(
-        &self,
-        cx: i32,
-        cz: i32,
-        ver: u64,
-        chunk: Arc<GeneratedChunk>,
-        mods: Vec<(u16, u8, u8)>,
-        neighbors: [Option<Arc<GeneratedChunk>>; 4],
-        neighbor_payloads: [Option<Arc<[u8]>>; 4],
-    ) -> bool {
+    pub fn enqueue(&self, job: ChunkDataJob) -> bool {
         let Some(tx) = &self.tx else {
             return false;
         };
-        match tx.try_send((cx, cz, ver, chunk, mods, neighbors, neighbor_payloads)) {
+        match tx.try_send(job) {
             Ok(()) => true,
             Err(mpsc::TrySendError::Full(_)) | Err(mpsc::TrySendError::Disconnected(_)) => false,
         }
@@ -263,7 +255,15 @@ fn worker_loop(job_rx: Arc<Mutex<Receiver<ChunkDataJob>>>, res_tx: SyncSender<Ch
                 Err(_) => return,
             }
         };
-        let (cx, cz, ver, chunk, mods, neighbors, neighbor_payloads) = job;
+        let ChunkDataJob {
+            cx,
+            cz,
+            ver,
+            chunk,
+            mods,
+            neighbors,
+            neighbor_payloads,
+        } = job;
         let nrefs: [Option<&GeneratedChunk>; 4] = [
             neighbors[0].as_deref(),
             neighbors[1].as_deref(),

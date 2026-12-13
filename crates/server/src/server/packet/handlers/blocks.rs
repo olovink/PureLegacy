@@ -297,12 +297,16 @@ impl Server {
                 let phase = index as f32 * 1.7;
                 self.spawn_item_entity(
                     item,
-                    x as f32 + BLOCK_CENTER_OFFSET,
-                    y as f32 + BLOCK_CENTER_OFFSET,
-                    z as f32 + BLOCK_CENTER_OFFSET,
-                    phase.sin() * 0.08,
-                    ITEM_DROP_VERTICAL_VELOCITY,
-                    phase.cos() * 0.08,
+                    (
+                        x as f32 + BLOCK_CENTER_OFFSET,
+                        y as f32 + BLOCK_CENTER_OFFSET,
+                        z as f32 + BLOCK_CENTER_OFFSET,
+                    ),
+                    (
+                        phase.sin() * 0.08,
+                        ITEM_DROP_VERTICAL_VELOCITY,
+                        phase.cos() * 0.08,
+                    ),
                 );
             }
         }
@@ -310,12 +314,12 @@ impl Server {
             for item in crate::blocks::drops_with_tool(old.0, old.1, tool) {
                 self.spawn_item_entity(
                     item,
-                    x as f32 + BLOCK_CENTER_OFFSET,
-                    y as f32 + BLOCK_CENTER_OFFSET,
-                    z as f32 + BLOCK_CENTER_OFFSET,
-                    0.0,
-                    ITEM_DROP_VERTICAL_VELOCITY,
-                    0.0,
+                    (
+                        x as f32 + BLOCK_CENTER_OFFSET,
+                        y as f32 + BLOCK_CENTER_OFFSET,
+                        z as f32 + BLOCK_CENTER_OFFSET,
+                    ),
+                    (0.0, ITEM_DROP_VERTICAL_VELOCITY, 0.0),
                 );
             }
         }

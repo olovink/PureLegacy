@@ -1240,11 +1240,10 @@ fn randomly_place<W: GenWorld>(
     world: &mut W,
     clip: &BoundingBox,
     chance: f32,
-    x: i32,
-    y: i32,
-    z: i32,
+    pos: (i32, i32, i32),
     state: (u8, u8),
 ) {
+    let (x, y, z) = pos;
     if hash_float(base.piece_seed(), x, y, z) < chance {
         base.set_block(world, clip, x, y, z, state);
     }
@@ -1521,9 +1520,7 @@ impl MineshaftPiece {
             base,
             world,
             clip,
-            b.min_x + 1,
-            b.min_y,
-            b.min_z + 1,
+            (b.min_x + 1, b.min_y, b.min_z + 1),
             b.max_y,
             planks,
         );
@@ -1531,9 +1528,7 @@ impl MineshaftPiece {
             base,
             world,
             clip,
-            b.min_x + 1,
-            b.min_y,
-            b.max_z - 1,
+            (b.min_x + 1, b.min_y, b.max_z - 1),
             b.max_y,
             planks,
         );
@@ -1541,9 +1536,7 @@ impl MineshaftPiece {
             base,
             world,
             clip,
-            b.max_x - 1,
-            b.min_y,
-            b.min_z + 1,
+            (b.max_x - 1, b.min_y, b.min_z + 1),
             b.max_y,
             planks,
         );
@@ -1551,9 +1544,7 @@ impl MineshaftPiece {
             base,
             world,
             clip,
-            b.max_x - 1,
-            b.min_y,
-            b.max_z - 1,
+            (b.max_x - 1, b.min_y, b.max_z - 1),
             b.max_y,
             planks,
         );
@@ -1637,7 +1628,7 @@ impl MineshaftPiece {
         let mut spawner_placed = false;
         for j1 in 0..section_count {
             let k1 = 2 + j1 * 5;
-            place_support(base, world, clip, mine_type, 0, 0, k1, 2, 2);
+            place_support(base, world, clip, mine_type, (0, 0), k1, (2, 2));
             place_web(base, world, clip, 0.1, 0, 2, k1 - 1);
             place_web(base, world, clip, 0.1, 2, 2, k1 - 1);
             place_web(base, world, clip, 0.1, 0, 2, k1 + 1);
@@ -1712,12 +1703,11 @@ fn cross_post<W: GenWorld>(
     base: &PieceBase,
     world: &mut W,
     clip: &BoundingBox,
-    x: i32,
-    y: i32,
-    z: i32,
+    pos: (i32, i32, i32),
     max_y: i32,
     planks: (u8, u8),
 ) {
+    let (x, y, z) = pos;
     if base.block_at(world, clip, x, max_y + 1, z).0 != AIR {
         base.fill_with_blocks(world, clip, x, y, z, x, max_y, z, planks, (AIR, 0), false);
     }
@@ -1734,7 +1724,7 @@ fn place_web<W: GenWorld>(
 ) {
     let (wx, wy, wz) = base.world_pos(x, y, z);
     if sky_light(world, wx, wy, wz) < 8 {
-        randomly_place(base, world, clip, chance, x, y, z, (WEB, 0));
+        randomly_place(base, world, clip, chance, (x, y, z), (WEB, 0));
     }
 }
 
@@ -1743,12 +1733,12 @@ fn place_support<W: GenWorld>(
     world: &mut W,
     clip: &BoundingBox,
     mine_type: MineshaftType,
-    x1: i32,
-    y1: i32,
+    from: (i32, i32),
     z: i32,
-    x2: i32,
-    y2: i32,
+    to: (i32, i32),
 ) {
+    let (x1, y1) = from;
+    let (x2, y2) = to;
     if !support_roof_clear(base, world, clip, x1, x2, y2, z) {
         return;
     }
@@ -1785,8 +1775,8 @@ fn place_support<W: GenWorld>(
         base.fill_with_blocks(world, clip, x2, y2, z, x2, y2, z, planks, (AIR, 0), false);
     } else {
         base.fill_with_blocks(world, clip, x1, y2, z, x2, y2, z, planks, (AIR, 0), false);
-        randomly_place(base, world, clip, 0.05, x1 + 1, y2, z - 1, (TORCH, 4));
-        randomly_place(base, world, clip, 0.05, x1 + 1, y2, z + 1, (TORCH, 3));
+        randomly_place(base, world, clip, 0.05, (x1 + 1, y2, z - 1), (TORCH, 4));
+        randomly_place(base, world, clip, 0.05, (x1 + 1, y2, z + 1), (TORCH, 3));
     }
 }
 

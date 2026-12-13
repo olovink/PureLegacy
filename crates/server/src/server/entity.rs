@@ -253,13 +253,11 @@ impl EntityManager {
     pub fn spawn_item(
         &mut self,
         item: Item,
-        x: f32,
-        y: f32,
-        z: f32,
-        vx: f32,
-        vy: f32,
-        vz: f32,
+        pos: (f32, f32, f32),
+        velocity: (f32, f32, f32),
     ) -> i64 {
+        let (x, y, z) = pos;
+        let (vx, vy, vz) = velocity;
         let mut remaining = item;
         if let Some(id) = self.find_merge_target(&remaining, x, y, z) {
             if let Some(entity) = self.entities.get_mut(&id) {
@@ -641,14 +639,10 @@ impl Server {
     pub(crate) fn spawn_item_entity(
         &mut self,
         item: Item,
-        x: f32,
-        y: f32,
-        z: f32,
-        vx: f32,
-        vy: f32,
-        vz: f32,
+        pos: (f32, f32, f32),
+        velocity: (f32, f32, f32),
     ) -> i64 {
-        self.entities.spawn_item(item, x, y, z, vx, vy, vz)
+        self.entities.spawn_item(item, pos, velocity)
     }
 
     /// Remove a chest minecart and scatter its contents as item entities.
@@ -683,12 +677,8 @@ impl Server {
             let phase = index as f32 * 1.7;
             self.spawn_item_entity(
                 item,
-                entity.x,
-                entity.y + 0.25,
-                entity.z,
-                phase.sin() * 0.12,
-                0.18,
-                phase.cos() * 0.12,
+                (entity.x, entity.y + 0.25, entity.z),
+                (phase.sin() * 0.12, 0.18, phase.cos() * 0.12),
             );
         }
         self.persist_entities_at(chunk.0, chunk.1);
@@ -1031,7 +1021,7 @@ mod tests {
     fn entity_set_changes_bump_the_epoch() {
         let mut manager = EntityManager::new();
         let start = manager.epoch();
-        let id = manager.spawn_item(Item::new(1, 0, 1), 0.5, 64.0, 0.5, 0.0, 0.0, 0.0);
+        let id = manager.spawn_item(Item::new(1, 0, 1), (0.5, 64.0, 0.5), (0.0, 0.0, 0.0));
         let spawned = manager.epoch();
         assert!(spawned > start);
         let _ = manager.remove(id);
@@ -1055,7 +1045,7 @@ mod tests {
     #[test]
     fn visibility_follows_sent_chunks() {
         let mut manager = EntityManager::new();
-        let id = manager.spawn_item(Item::new(1, 0, 1), 1.5, 64.0, 1.5, 0.0, 0.0, 0.0);
+        let id = manager.spawn_item(Item::new(1, 0, 1), (1.5, 64.0, 1.5), (0.0, 0.0, 0.0));
         let addr = addr();
         let mut sent = HashSet::new();
 
@@ -1084,7 +1074,7 @@ mod tests {
     #[test]
     fn removal_reports_players_that_knew_the_entity() {
         let mut manager = EntityManager::new();
-        let id = manager.spawn_item(Item::new(1, 0, 1), 0.5, 64.0, 0.5, 0.0, 0.0, 0.0);
+        let id = manager.spawn_item(Item::new(1, 0, 1), (0.5, 64.0, 0.5), (0.0, 0.0, 0.0));
         let addr = addr();
         let mut sent = HashSet::new();
         sent.insert((0, 0));
@@ -1110,8 +1100,8 @@ mod tests {
     #[test]
     fn nearby_unstreamed_items_merge_into_one_stack() {
         let mut manager = EntityManager::new();
-        let a = manager.spawn_item(Item::new(5, 0, 1), 0.5, 64.0, 0.5, 0.0, 0.0, 0.0);
-        let b = manager.spawn_item(Item::new(5, 0, 1), 0.75, 64.0, 0.75, 0.0, 0.0, 0.0);
+        let a = manager.spawn_item(Item::new(5, 0, 1), (0.5, 64.0, 0.5), (0.0, 0.0, 0.0));
+        let b = manager.spawn_item(Item::new(5, 0, 1), (0.75, 64.0, 0.75), (0.0, 0.0, 0.0));
         assert_eq!(a, b);
         assert_eq!(manager.get(a).unwrap().item.as_ref().unwrap().count, 2);
         assert_eq!(manager.items().count(), 1);
@@ -1120,13 +1110,13 @@ mod tests {
     #[test]
     fn seen_items_do_not_merge_without_resend() {
         let mut manager = EntityManager::new();
-        let a = manager.spawn_item(Item::new(5, 0, 1), 0.5, 64.0, 0.5, 0.0, 0.0, 0.0);
+        let a = manager.spawn_item(Item::new(5, 0, 1), (0.5, 64.0, 0.5), (0.0, 0.0, 0.0));
         let addr = addr();
         let mut sent = HashSet::new();
         sent.insert((0, 0));
         let _ = manager.sync_visibility(addr, &sent);
 
-        let b = manager.spawn_item(Item::new(5, 0, 1), 0.75, 64.0, 0.75, 0.0, 0.0, 0.0);
+        let b = manager.spawn_item(Item::new(5, 0, 1), (0.75, 64.0, 0.75), (0.0, 0.0, 0.0));
         assert_ne!(a, b);
         assert_eq!(manager.get(a).unwrap().item.as_ref().unwrap().count, 1);
         assert_eq!(manager.get(b).unwrap().item.as_ref().unwrap().count, 1);

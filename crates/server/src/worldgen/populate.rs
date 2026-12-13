@@ -583,8 +583,7 @@ pub fn decorate_biome(
         world,
         random,
         biome,
-        i,
-        j,
+        (i, j),
         settings,
         plains_grass_noise.as_ref(),
         chunk_settings,
@@ -633,7 +632,7 @@ pub fn decorate_biome(
             }
         }
         37..=39 => {
-            gen_standard_ore1(world, random, 20, (GOLD_ORE, 0), 32, 80, i, j, 9);
+            gen_standard_ore1(world, random, 20, (GOLD_ORE, 0), (32, 80), (i, j), 9);
         }
         6 => {
             // `WorldGenFossils` (swamp).
@@ -666,12 +665,12 @@ fn gen_decorations(
     world: &mut impl GenWorld,
     random: &mut JavaRandom,
     biome: Biome,
-    i: i32,
-    j: i32,
+    pos: (i32, i32),
     s: DecoratorSettings,
     grass_noise: Option<&NoiseGeneratorPerlin>,
     chunk_settings: &ChunkGeneratorSettings,
 ) {
+    let (i, j) = pos;
     {
         let _p = crate::profiler::scope("pop.ores");
         generate_ores(world, random, i, j, biome, chunk_settings);
@@ -869,10 +868,8 @@ fn generate_ores(
         random,
         s.dirt_count,
         (DIRT, 0),
-        s.dirt_min_height,
-        s.dirt_max_height,
-        i,
-        j,
+        (s.dirt_min_height, s.dirt_max_height),
+        (i, j),
         s.dirt_size,
     );
     gen_standard_ore1(
@@ -880,10 +877,8 @@ fn generate_ores(
         random,
         s.gravel_count,
         (GRAVEL, 0),
-        s.gravel_min_height,
-        s.gravel_max_height,
-        i,
-        j,
+        (s.gravel_min_height, s.gravel_max_height),
+        (i, j),
         s.gravel_size,
     );
     gen_standard_ore1(
@@ -891,10 +886,8 @@ fn generate_ores(
         random,
         s.diorite_count,
         (STONE, STONE_DIORITE),
-        s.diorite_min_height,
-        s.diorite_max_height,
-        i,
-        j,
+        (s.diorite_min_height, s.diorite_max_height),
+        (i, j),
         s.diorite_size,
     );
     gen_standard_ore1(
@@ -902,10 +895,8 @@ fn generate_ores(
         random,
         s.granite_count,
         (STONE, STONE_GRANITE),
-        s.granite_min_height,
-        s.granite_max_height,
-        i,
-        j,
+        (s.granite_min_height, s.granite_max_height),
+        (i, j),
         s.granite_size,
     );
     gen_standard_ore1(
@@ -913,10 +904,8 @@ fn generate_ores(
         random,
         s.andesite_count,
         (STONE, STONE_ANDESITE),
-        s.andesite_min_height,
-        s.andesite_max_height,
-        i,
-        j,
+        (s.andesite_min_height, s.andesite_max_height),
+        (i, j),
         s.andesite_size,
     );
     gen_standard_ore1(
@@ -924,10 +913,8 @@ fn generate_ores(
         random,
         s.coal_count,
         (COAL_ORE, 0),
-        s.coal_min_height,
-        s.coal_max_height,
-        i,
-        j,
+        (s.coal_min_height, s.coal_max_height),
+        (i, j),
         s.coal_size,
     );
     gen_standard_ore1(
@@ -935,10 +922,8 @@ fn generate_ores(
         random,
         s.iron_count,
         (IRON_ORE, 0),
-        s.iron_min_height,
-        s.iron_max_height,
-        i,
-        j,
+        (s.iron_min_height, s.iron_max_height),
+        (i, j),
         s.iron_size,
     );
     gen_standard_ore1(
@@ -946,10 +931,8 @@ fn generate_ores(
         random,
         s.gold_count,
         (GOLD_ORE, 0),
-        s.gold_min_height,
-        s.gold_max_height,
-        i,
-        j,
+        (s.gold_min_height, s.gold_max_height),
+        (i, j),
         s.gold_size,
     );
     gen_standard_ore1(
@@ -957,10 +940,8 @@ fn generate_ores(
         random,
         s.redstone_count,
         (REDSTONE_ORE, 0),
-        s.redstone_min_height,
-        s.redstone_max_height,
-        i,
-        j,
+        (s.redstone_min_height, s.redstone_max_height),
+        (i, j),
         s.redstone_size,
     );
     gen_standard_ore1(
@@ -968,38 +949,50 @@ fn generate_ores(
         random,
         s.diamond_count,
         (DIAMOND_ORE, 0),
-        s.diamond_min_height,
-        s.diamond_max_height,
-        i,
-        j,
+        (s.diamond_min_height, s.diamond_max_height),
+        (i, j),
         s.diamond_size,
     );
     // Lapis `genStandardOre2`.
     gen_standard_ore2(
         world,
         random,
-        s.lapis_count,
-        (LAPIS_ORE, 0),
-        s.lapis_center_height,
-        s.lapis_spread,
-        i,
-        j,
-        s.lapis_size,
+        (i, j),
+        OrePlacement {
+            count: s.lapis_count,
+            ore: (LAPIS_ORE, 0),
+            center_height: s.lapis_center_height,
+            spread: s.lapis_spread,
+            size: s.lapis_size,
+        },
     );
+}
+
+/// Ore vein parameters shared by the standard ore placers.
+#[derive(Debug, Clone, Copy)]
+pub struct OrePlacement {
+    pub count: i32,
+    pub ore: (u8, u8),
+    pub center_height: i32,
+    pub spread: i32,
+    pub size: i32,
 }
 
 /// `BiomeDecorator.genStandardOre2`: `centerHeight` + symmetric `spread`.
 pub fn gen_standard_ore2(
     world: &mut impl GenWorld,
     random: &mut JavaRandom,
-    count: i32,
-    ore: (u8, u8),
-    center_height: i32,
-    spread: i32,
-    i: i32,
-    j: i32,
-    size: i32,
+    column: (i32, i32),
+    placement: OrePlacement,
 ) {
+    let (i, j) = column;
+    let OrePlacement {
+        count,
+        ore,
+        center_height,
+        spread,
+        size,
+    } = placement;
     let spread = spread.max(1);
     for _ in 0..count.max(0) {
         let x = random.next_int_bounded(16);
@@ -1015,14 +1008,13 @@ pub fn gen_standard_ore1(
     random: &mut JavaRandom,
     count: i32,
     ore: (u8, u8),
-    min_height: i32,
-    max_height: i32,
-    i: i32,
-    j: i32,
+    height: (i32, i32),
+    column: (i32, i32),
     size: i32,
 ) {
-    let mut min = min_height;
-    let mut max = max_height;
+    let (i, j) = column;
+    let mut min = height.0;
+    let mut max = height.1;
     if max < min {
         std::mem::swap(&mut min, &mut max);
     } else if max == min {

@@ -520,13 +520,13 @@ impl NoiseGeneratorOctaves {
     pub fn generate_2d(
         &self,
         output: &mut [f64],
-        x_offset: i32,
-        z_offset: i32,
-        x_size: usize,
-        z_size: usize,
-        x_scale: f64,
-        z_scale: f64,
+        offset: (i32, i32),
+        size: (usize, usize),
+        scale: (f64, f64),
     ) {
+        let (x_offset, z_offset) = offset;
+        let (x_size, z_size) = size;
+        let (x_scale, z_scale) = scale;
         self.generate(
             output, x_offset, 10, z_offset, x_size, 1, z_size, x_scale, 1.0, z_scale,
         );
@@ -776,14 +776,14 @@ impl NoiseGeneratorPerlin {
     pub fn get_region(
         &self,
         output: &mut [f64],
-        x: f64,
-        z: f64,
-        x_size: usize,
-        z_size: usize,
-        x_scale: f64,
-        z_scale: f64,
+        pos: (f64, f64),
+        size: (usize, usize),
+        scale: (f64, f64),
         continuity: f64,
     ) {
+        let (x, z) = pos;
+        let (x_size, z_size) = size;
+        let (x_scale, z_scale) = scale;
         output[..x_size * z_size].fill(0.0);
         let mut amplitude = 1.0f64;
         let mut frequency = 1.0f64;

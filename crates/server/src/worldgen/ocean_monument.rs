@@ -173,14 +173,12 @@ fn generate_water_box<W: GenWorld>(
     base: &PieceBase,
     world: &mut W,
     clip: &BoundingBox,
-    x1: i32,
-    y1: i32,
-    z1: i32,
-    x2: i32,
-    y2: i32,
-    z2: i32,
+    from: (i32, i32, i32),
+    to: (i32, i32, i32),
     existing_only: bool,
 ) {
+    let (x1, y1, z1) = from;
+    let (x2, y2, z2) = to;
     for y in y1..=y2 {
         for x in x1..=x2 {
             for z in z1..=z2 {
@@ -306,14 +304,12 @@ fn generate_box_on_fill_only<W: GenWorld>(
     base: &PieceBase,
     world: &mut W,
     clip: &BoundingBox,
-    x1: i32,
-    y1: i32,
-    z1: i32,
-    x2: i32,
-    y2: i32,
-    z2: i32,
+    from: (i32, i32, i32),
+    to: (i32, i32, i32),
     state: (u8, u8),
 ) {
+    let (x1, y1, z1) = from;
+    let (x2, y2, z2) = to;
     for y in y1..=y2 {
         for x in x1..=x2 {
             for z in z1..=z2 {
@@ -363,10 +359,10 @@ fn generate_double_x<W: GenWorld>(
         generate_default_floor(base, world, clip, 0, 0, has(rooms, this_room, DIR_DOWN));
     }
     if rooms[this_room].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 1, 4, 1, 7, 4, 6, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (1, 4, 1), (7, 4, 6), ROUGH);
     }
     if rooms[east].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 8, 4, 1, 14, 4, 6, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (8, 4, 1), (14, 4, 6), ROUGH);
     }
 
     base.fill_with_blocks(world, clip, 0, 3, 0, 0, 3, 7, BRICKS, BRICKS, false);
@@ -388,22 +384,22 @@ fn generate_double_x<W: GenWorld>(
     base.set_block(world, clip, 9, 2, 3, LANTERN);
 
     if has(rooms, this_room, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 3, 1, 0, 4, 2, 0, false);
+        generate_water_box(base, world, clip, (3, 1, 0), (4, 2, 0), false);
     }
     if has(rooms, this_room, DIR_NORTH) {
-        generate_water_box(base, world, clip, 3, 1, 7, 4, 2, 7, false);
+        generate_water_box(base, world, clip, (3, 1, 7), (4, 2, 7), false);
     }
     if has(rooms, this_room, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 1, 3, 0, 2, 4, false);
+        generate_water_box(base, world, clip, (0, 1, 3), (0, 2, 4), false);
     }
     if has(rooms, east, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 11, 1, 0, 12, 2, 0, false);
+        generate_water_box(base, world, clip, (11, 1, 0), (12, 2, 0), false);
     }
     if has(rooms, east, DIR_NORTH) {
-        generate_water_box(base, world, clip, 11, 1, 7, 12, 2, 7, false);
+        generate_water_box(base, world, clip, (11, 1, 7), (12, 2, 7), false);
     }
     if has(rooms, east, DIR_EAST) {
-        generate_water_box(base, world, clip, 15, 1, 3, 15, 2, 4, false);
+        generate_water_box(base, world, clip, (15, 1, 3), (15, 2, 4), false);
     }
     true
 }
@@ -425,10 +421,10 @@ fn generate_double_xy<W: GenWorld>(
         generate_default_floor(base, world, clip, 0, 0, has(rooms, this_room, DIR_DOWN));
     }
     if rooms[this_up].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 1, 8, 1, 7, 8, 6, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (1, 8, 1), (7, 8, 6), ROUGH);
     }
     if rooms[east_up].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 8, 8, 1, 14, 8, 6, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (8, 8, 1), (14, 8, 6), ROUGH);
     }
 
     for i in 1..=7 {
@@ -464,40 +460,40 @@ fn generate_double_xy<W: GenWorld>(
     base.set_block(world, clip, 10, 4, 5, LANTERN);
 
     if has(rooms, this_room, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 3, 1, 0, 4, 2, 0, false);
+        generate_water_box(base, world, clip, (3, 1, 0), (4, 2, 0), false);
     }
     if has(rooms, this_room, DIR_NORTH) {
-        generate_water_box(base, world, clip, 3, 1, 7, 4, 2, 7, false);
+        generate_water_box(base, world, clip, (3, 1, 7), (4, 2, 7), false);
     }
     if has(rooms, this_room, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 1, 3, 0, 2, 4, false);
+        generate_water_box(base, world, clip, (0, 1, 3), (0, 2, 4), false);
     }
     if has(rooms, east, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 11, 1, 0, 12, 2, 0, false);
+        generate_water_box(base, world, clip, (11, 1, 0), (12, 2, 0), false);
     }
     if has(rooms, east, DIR_NORTH) {
-        generate_water_box(base, world, clip, 11, 1, 7, 12, 2, 7, false);
+        generate_water_box(base, world, clip, (11, 1, 7), (12, 2, 7), false);
     }
     if has(rooms, east, DIR_EAST) {
-        generate_water_box(base, world, clip, 15, 1, 3, 15, 2, 4, false);
+        generate_water_box(base, world, clip, (15, 1, 3), (15, 2, 4), false);
     }
     if has(rooms, this_up, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 3, 5, 0, 4, 6, 0, false);
+        generate_water_box(base, world, clip, (3, 5, 0), (4, 6, 0), false);
     }
     if has(rooms, this_up, DIR_NORTH) {
-        generate_water_box(base, world, clip, 3, 5, 7, 4, 6, 7, false);
+        generate_water_box(base, world, clip, (3, 5, 7), (4, 6, 7), false);
     }
     if has(rooms, this_up, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 5, 3, 0, 6, 4, false);
+        generate_water_box(base, world, clip, (0, 5, 3), (0, 6, 4), false);
     }
     if has(rooms, east_up, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 11, 5, 0, 12, 6, 0, false);
+        generate_water_box(base, world, clip, (11, 5, 0), (12, 6, 0), false);
     }
     if has(rooms, east_up, DIR_NORTH) {
-        generate_water_box(base, world, clip, 11, 5, 7, 12, 6, 7, false);
+        generate_water_box(base, world, clip, (11, 5, 7), (12, 6, 7), false);
     }
     if has(rooms, east_up, DIR_EAST) {
-        generate_water_box(base, world, clip, 15, 5, 3, 15, 6, 4, false);
+        generate_water_box(base, world, clip, (15, 5, 3), (15, 6, 4), false);
     }
     true
 }
@@ -514,7 +510,7 @@ fn generate_double_y<W: GenWorld>(
     }
     let up = conn(rooms, room, DIR_UP);
     if rooms[up].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 1, 8, 1, 6, 8, 6, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (1, 8, 1), (6, 8, 6), ROUGH);
     }
 
     base.fill_with_blocks(world, clip, 0, 4, 0, 0, 4, 7, BRICKS, BRICKS, false);
@@ -588,10 +584,10 @@ fn generate_double_z<W: GenWorld>(
         generate_default_floor(base, world, clip, 0, 0, has(rooms, this_room, DIR_DOWN));
     }
     if rooms[this_room].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 1, 4, 1, 6, 4, 7, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (1, 4, 1), (6, 4, 7), ROUGH);
     }
     if rooms[north].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 1, 4, 8, 6, 4, 14, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (1, 4, 8), (6, 4, 14), ROUGH);
     }
 
     base.fill_with_blocks(world, clip, 0, 3, 0, 0, 3, 15, BRICKS, BRICKS, false);
@@ -632,22 +628,22 @@ fn generate_double_z<W: GenWorld>(
     base.set_block(world, clip, 5, 3, 10, BRICKS);
 
     if has(rooms, this_room, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 3, 1, 0, 4, 2, 0, false);
+        generate_water_box(base, world, clip, (3, 1, 0), (4, 2, 0), false);
     }
     if has(rooms, this_room, DIR_EAST) {
-        generate_water_box(base, world, clip, 7, 1, 3, 7, 2, 4, false);
+        generate_water_box(base, world, clip, (7, 1, 3), (7, 2, 4), false);
     }
     if has(rooms, this_room, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 1, 3, 0, 2, 4, false);
+        generate_water_box(base, world, clip, (0, 1, 3), (0, 2, 4), false);
     }
     if has(rooms, north, DIR_NORTH) {
-        generate_water_box(base, world, clip, 3, 1, 15, 4, 2, 15, false);
+        generate_water_box(base, world, clip, (3, 1, 15), (4, 2, 15), false);
     }
     if has(rooms, north, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 1, 11, 0, 2, 12, false);
+        generate_water_box(base, world, clip, (0, 1, 11), (0, 2, 12), false);
     }
     if has(rooms, north, DIR_EAST) {
-        generate_water_box(base, world, clip, 7, 1, 11, 7, 2, 12, false);
+        generate_water_box(base, world, clip, (7, 1, 11), (7, 2, 12), false);
     }
     true
 }
@@ -669,10 +665,10 @@ fn generate_double_yz<W: GenWorld>(
         generate_default_floor(base, world, clip, 0, 0, has(rooms, this_room, DIR_DOWN));
     }
     if rooms[this_up].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 1, 8, 1, 6, 8, 7, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (1, 8, 1), (6, 8, 7), ROUGH);
     }
     if rooms[north_up].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 1, 8, 8, 6, 8, 14, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (1, 8, 8), (6, 8, 14), ROUGH);
     }
 
     for i in 1..=7 {
@@ -688,49 +684,49 @@ fn generate_double_yz<W: GenWorld>(
     }
 
     if has(rooms, this_room, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 3, 1, 0, 4, 2, 0, false);
+        generate_water_box(base, world, clip, (3, 1, 0), (4, 2, 0), false);
     }
     if has(rooms, this_room, DIR_EAST) {
-        generate_water_box(base, world, clip, 7, 1, 3, 7, 2, 4, false);
+        generate_water_box(base, world, clip, (7, 1, 3), (7, 2, 4), false);
     }
     if has(rooms, this_room, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 1, 3, 0, 2, 4, false);
+        generate_water_box(base, world, clip, (0, 1, 3), (0, 2, 4), false);
     }
     if has(rooms, north, DIR_NORTH) {
-        generate_water_box(base, world, clip, 3, 1, 15, 4, 2, 15, false);
+        generate_water_box(base, world, clip, (3, 1, 15), (4, 2, 15), false);
     }
     if has(rooms, north, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 1, 11, 0, 2, 12, false);
+        generate_water_box(base, world, clip, (0, 1, 11), (0, 2, 12), false);
     }
     if has(rooms, north, DIR_EAST) {
-        generate_water_box(base, world, clip, 7, 1, 11, 7, 2, 12, false);
+        generate_water_box(base, world, clip, (7, 1, 11), (7, 2, 12), false);
     }
     if has(rooms, this_up, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 3, 5, 0, 4, 6, 0, false);
+        generate_water_box(base, world, clip, (3, 5, 0), (4, 6, 0), false);
     }
     if has(rooms, this_up, DIR_EAST) {
-        generate_water_box(base, world, clip, 7, 5, 3, 7, 6, 4, false);
+        generate_water_box(base, world, clip, (7, 5, 3), (7, 6, 4), false);
         base.fill_with_blocks(world, clip, 5, 4, 2, 6, 4, 5, BRICKS, BRICKS, false);
         base.fill_with_blocks(world, clip, 6, 1, 2, 6, 3, 2, BRICKS, BRICKS, false);
         base.fill_with_blocks(world, clip, 6, 1, 5, 6, 3, 5, BRICKS, BRICKS, false);
     }
     if has(rooms, this_up, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 5, 3, 0, 6, 4, false);
+        generate_water_box(base, world, clip, (0, 5, 3), (0, 6, 4), false);
         base.fill_with_blocks(world, clip, 1, 4, 2, 2, 4, 5, BRICKS, BRICKS, false);
         base.fill_with_blocks(world, clip, 1, 1, 2, 1, 3, 2, BRICKS, BRICKS, false);
         base.fill_with_blocks(world, clip, 1, 1, 5, 1, 3, 5, BRICKS, BRICKS, false);
     }
     if has(rooms, north_up, DIR_NORTH) {
-        generate_water_box(base, world, clip, 3, 5, 15, 4, 6, 15, false);
+        generate_water_box(base, world, clip, (3, 5, 15), (4, 6, 15), false);
     }
     if has(rooms, north_up, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 5, 11, 0, 6, 12, false);
+        generate_water_box(base, world, clip, (0, 5, 11), (0, 6, 12), false);
         base.fill_with_blocks(world, clip, 1, 4, 10, 2, 4, 13, BRICKS, BRICKS, false);
         base.fill_with_blocks(world, clip, 1, 1, 10, 1, 3, 10, BRICKS, BRICKS, false);
         base.fill_with_blocks(world, clip, 1, 1, 13, 1, 3, 13, BRICKS, BRICKS, false);
     }
     if has(rooms, north_up, DIR_EAST) {
-        generate_water_box(base, world, clip, 7, 5, 11, 7, 6, 12, false);
+        generate_water_box(base, world, clip, (7, 5, 11), (7, 6, 12), false);
         base.fill_with_blocks(world, clip, 5, 4, 10, 6, 4, 13, BRICKS, BRICKS, false);
         base.fill_with_blocks(world, clip, 6, 1, 10, 6, 3, 10, BRICKS, BRICKS, false);
         base.fill_with_blocks(world, clip, 6, 1, 13, 6, 3, 13, BRICKS, BRICKS, false);
@@ -756,13 +752,13 @@ fn generate_entry<W: GenWorld>(
     base.fill_with_blocks(world, clip, 5, 1, 0, 6, 3, 0, BRICKS, BRICKS, false);
 
     if has(rooms, room, DIR_NORTH) {
-        generate_water_box(base, world, clip, 3, 1, 7, 4, 2, 7, false);
+        generate_water_box(base, world, clip, (3, 1, 7), (4, 2, 7), false);
     }
     if has(rooms, room, DIR_WEST) {
-        generate_water_box(base, world, clip, 0, 1, 3, 1, 2, 4, false);
+        generate_water_box(base, world, clip, (0, 1, 3), (1, 2, 4), false);
     }
     if has(rooms, room, DIR_EAST) {
-        generate_water_box(base, world, clip, 6, 1, 3, 7, 2, 4, false);
+        generate_water_box(base, world, clip, (6, 1, 3), (7, 2, 4), false);
     }
     true
 }
@@ -774,7 +770,7 @@ fn generate_core_room<W: GenWorld>(
     _rooms: &[RoomDefinition],
     _room: usize,
 ) -> bool {
-    generate_box_on_fill_only(base, world, clip, 1, 8, 0, 14, 8, 14, ROUGH);
+    generate_box_on_fill_only(base, world, clip, (1, 8, 0), (14, 8, 14), ROUGH);
     let mut state = BRICKS;
     base.fill_with_blocks(world, clip, 0, 7, 0, 0, 7, 15, state, state, false);
     base.fill_with_blocks(world, clip, 15, 7, 0, 15, 7, 15, state, state, false);
@@ -857,7 +853,7 @@ fn generate_simple<W: GenWorld>(
         generate_default_floor(base, world, clip, 0, 0, has(rooms, room, DIR_DOWN));
     }
     if rooms[room].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 1, 4, 1, 6, 4, 6, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (1, 4, 1), (6, 4, 6), ROUGH);
     }
 
     let seed = base.piece_seed();
@@ -981,16 +977,16 @@ fn generate_simple<W: GenWorld>(
         base.fill_with_blocks(world, clip, 3, 1, 0, 4, 2, 0, DARK, DARK, false);
         base.fill_with_blocks(world, clip, 3, 1, 7, 4, 2, 7, DARK, DARK, false);
         if has(rooms, room, DIR_SOUTH) {
-            generate_water_box(base, world, clip, 3, 1, 0, 4, 2, 0, false);
+            generate_water_box(base, world, clip, (3, 1, 0), (4, 2, 0), false);
         }
         if has(rooms, room, DIR_NORTH) {
-            generate_water_box(base, world, clip, 3, 1, 7, 4, 2, 7, false);
+            generate_water_box(base, world, clip, (3, 1, 7), (4, 2, 7), false);
         }
         if has(rooms, room, DIR_WEST) {
-            generate_water_box(base, world, clip, 0, 1, 3, 0, 2, 4, false);
+            generate_water_box(base, world, clip, (0, 1, 3), (0, 2, 4), false);
         }
         if has(rooms, room, DIR_EAST) {
-            generate_water_box(base, world, clip, 7, 1, 3, 7, 2, 4, false);
+            generate_water_box(base, world, clip, (7, 1, 3), (7, 2, 4), false);
         }
     }
 
@@ -1013,7 +1009,7 @@ fn generate_simple_top<W: GenWorld>(
         generate_default_floor(base, world, clip, 0, 0, has(rooms, room, DIR_DOWN));
     }
     if rooms[room].connections[DIR_UP].is_none() {
-        generate_box_on_fill_only(base, world, clip, 1, 4, 1, 6, 4, 6, ROUGH);
+        generate_box_on_fill_only(base, world, clip, (1, 4, 1), (6, 4, 6), ROUGH);
     }
 
     let seed = base.piece_seed();
@@ -1061,7 +1057,7 @@ fn generate_simple_top<W: GenWorld>(
     base.fill_with_blocks(world, clip, 3, 1, 7, 4, 2, 7, DARK, DARK, false);
 
     if has(rooms, room, DIR_SOUTH) {
-        generate_water_box(base, world, clip, 3, 1, 0, 4, 2, 0, false);
+        generate_water_box(base, world, clip, (3, 1, 0), (4, 2, 0), false);
     }
     true
 }
@@ -1101,7 +1097,7 @@ fn generate_penthouse<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Bound
     base.fill_with_blocks(world, clip, 5, 0, 10, 5, 2, 10, BRICKS, BRICKS, false);
     base.fill_with_blocks(world, clip, 8, 0, 10, 8, 2, 10, BRICKS, BRICKS, false);
     base.fill_with_blocks(world, clip, 6, -1, 7, 7, -1, 8, DARK, DARK, false);
-    generate_water_box(base, world, clip, 6, -1, 3, 7, -1, 4, false);
+    generate_water_box(base, world, clip, (6, -1, 3), (7, -1, 4), false);
     true
 }
 
@@ -1216,12 +1212,11 @@ fn room_piece(
     facing: Facing,
     room: usize,
     rooms: &[RoomDefinition],
-    size_x: i32,
-    size_y: i32,
-    size_z: i32,
+    size: (i32, i32, i32),
     kind: MonumentKind,
     structure_seed: u64,
 ) -> MonumentPiece {
+    let (size_x, size_y, size_z) = size;
     let j = rooms[room].index % 5;
     let k = rooms[room].index / 5 % 5;
     let l = rooms[room].index / 25;
@@ -1531,9 +1526,7 @@ fn new_building(
             facing,
             source_room,
             &rooms,
-            1,
-            1,
-            1,
+            (1, 1, 1),
             MonumentKind::Entry { room: source_room },
             structure_seed,
         ),
@@ -1541,9 +1534,7 @@ fn new_building(
             facing,
             core_room,
             &rooms,
-            2,
-            2,
-            2,
+            (2, 2, 2),
             MonumentKind::CoreRoom { room: core_room },
             structure_seed,
         ),
@@ -1556,9 +1547,7 @@ fn new_building(
                     facing,
                     target,
                     &rooms,
-                    sx,
-                    sy,
-                    sz,
+                    (sx, sy, sz),
                     kind,
                     structure_seed,
                 ));
@@ -1622,7 +1611,7 @@ fn generate_building<W: GenWorld>(
     rooms: &[RoomDefinition],
 ) -> bool {
     let i = world.sea_level().max(64) - base.bbox().min_y;
-    generate_water_box(base, world, clip, 0, 0, 0, 58, i, 58, false);
+    generate_water_box(base, world, clip, (0, 0, 0), (58, i, 58), false);
     generate_building_wing(base, world, clip, false, 0);
     generate_building_wing(base, world, clip, true, 33);
     generate_entrance_archs(base, world, clip);
@@ -1661,48 +1650,32 @@ fn generate_building<W: GenWorld>(
             base,
             world,
             clip,
-            -1 - l1,
-            l1 * 2,
-            -1 - l1,
-            -1 - l1,
-            23,
-            58 + l1,
+            (-1 - l1, l1 * 2, -1 - l1),
+            (-1 - l1, 23, 58 + l1),
             false,
         );
         generate_water_box(
             base,
             world,
             clip,
-            58 + l1,
-            l1 * 2,
-            -1 - l1,
-            58 + l1,
-            23,
-            58 + l1,
+            (58 + l1, l1 * 2, -1 - l1),
+            (58 + l1, 23, 58 + l1),
             false,
         );
         generate_water_box(
             base,
             world,
             clip,
-            0 - l1,
-            l1 * 2,
-            -1 - l1,
-            57 + l1,
-            23,
-            -1 - l1,
+            (0 - l1, l1 * 2, -1 - l1),
+            (57 + l1, 23, -1 - l1),
             false,
         );
         generate_water_box(
             base,
             world,
             clip,
-            0 - l1,
-            l1 * 2,
-            58 + l1,
-            57 + l1,
-            23,
-            58 + l1,
+            (0 - l1, l1 * 2, 58 + l1),
+            (57 + l1, 23, 58 + l1),
             false,
         );
     }
@@ -1738,7 +1711,14 @@ fn generate_building_wing<W: GenWorld>(
         ROUGH,
         false,
     );
-    generate_water_box(base, world, clip, offset, 1, 0, offset + 24, 10, 20, false);
+    generate_water_box(
+        base,
+        world,
+        clip,
+        (offset, 1, 0),
+        (offset + 24, 10, 20),
+        false,
+    );
     for j in 0..4 {
         base.fill_with_blocks(
             world,
@@ -1927,7 +1907,7 @@ fn generate_entrance_archs<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &
     if !does_chunk_intersect(base, clip, 22, 5, 35, 17) {
         return;
     }
-    generate_water_box(base, world, clip, 25, 0, 0, 32, 8, 20, false);
+    generate_water_box(base, world, clip, (25, 0, 0), (32, 8, 20), false);
     for i in 0..4 {
         base.fill_with_blocks(
             world,
@@ -2008,7 +1988,7 @@ fn generate_entrance_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &B
         return;
     }
     base.fill_with_blocks(world, clip, 15, 0, 21, 42, 0, 21, ROUGH, ROUGH, false);
-    generate_water_box(base, world, clip, 26, 1, 21, 31, 3, 21, false);
+    generate_water_box(base, world, clip, (26, 1, 21), (31, 3, 21), false);
     base.fill_with_blocks(world, clip, 21, 12, 21, 36, 12, 21, ROUGH, ROUGH, false);
     base.fill_with_blocks(world, clip, 17, 11, 21, 40, 11, 21, ROUGH, ROUGH, false);
     base.fill_with_blocks(world, clip, 16, 10, 21, 41, 10, 21, ROUGH, ROUGH, false);
@@ -2043,19 +2023,19 @@ fn generate_entrance_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &B
         base.set_block(world, clip, 35 + k * 2, 8, 21, DARK);
         base.set_block(world, clip, 35 + k * 2, 9, 21, DARK);
     }
-    generate_water_box(base, world, clip, 15, 13, 21, 42, 15, 21, false);
-    generate_water_box(base, world, clip, 15, 1, 21, 15, 6, 21, false);
-    generate_water_box(base, world, clip, 16, 1, 21, 16, 5, 21, false);
-    generate_water_box(base, world, clip, 17, 1, 21, 20, 4, 21, false);
-    generate_water_box(base, world, clip, 21, 1, 21, 21, 3, 21, false);
-    generate_water_box(base, world, clip, 22, 1, 21, 22, 2, 21, false);
-    generate_water_box(base, world, clip, 23, 1, 21, 24, 1, 21, false);
-    generate_water_box(base, world, clip, 42, 1, 21, 42, 6, 21, false);
-    generate_water_box(base, world, clip, 41, 1, 21, 41, 5, 21, false);
-    generate_water_box(base, world, clip, 37, 1, 21, 40, 4, 21, false);
-    generate_water_box(base, world, clip, 36, 1, 21, 36, 3, 21, false);
-    generate_water_box(base, world, clip, 33, 1, 21, 34, 1, 21, false);
-    generate_water_box(base, world, clip, 35, 1, 21, 35, 2, 21, false);
+    generate_water_box(base, world, clip, (15, 13, 21), (42, 15, 21), false);
+    generate_water_box(base, world, clip, (15, 1, 21), (15, 6, 21), false);
+    generate_water_box(base, world, clip, (16, 1, 21), (16, 5, 21), false);
+    generate_water_box(base, world, clip, (17, 1, 21), (20, 4, 21), false);
+    generate_water_box(base, world, clip, (21, 1, 21), (21, 3, 21), false);
+    generate_water_box(base, world, clip, (22, 1, 21), (22, 2, 21), false);
+    generate_water_box(base, world, clip, (23, 1, 21), (24, 1, 21), false);
+    generate_water_box(base, world, clip, (42, 1, 21), (42, 6, 21), false);
+    generate_water_box(base, world, clip, (41, 1, 21), (41, 5, 21), false);
+    generate_water_box(base, world, clip, (37, 1, 21), (40, 4, 21), false);
+    generate_water_box(base, world, clip, (36, 1, 21), (36, 3, 21), false);
+    generate_water_box(base, world, clip, (33, 1, 21), (34, 1, 21), false);
+    generate_water_box(base, world, clip, (35, 1, 21), (35, 2, 21), false);
 }
 
 fn generate_roof_piece<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &BoundingBox) {
@@ -2063,7 +2043,7 @@ fn generate_roof_piece<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Boun
         return;
     }
     base.fill_with_blocks(world, clip, 21, 0, 22, 36, 0, 36, ROUGH, ROUGH, false);
-    generate_water_box(base, world, clip, 21, 1, 22, 36, 23, 36, false);
+    generate_water_box(base, world, clip, (21, 1, 22), (36, 23, 36), false);
     for i in 0..4 {
         base.fill_with_blocks(
             world,
@@ -2144,7 +2124,7 @@ fn generate_roof_piece<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Boun
 fn generate_lower_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &BoundingBox) {
     if does_chunk_intersect(base, clip, 0, 21, 6, 58) {
         base.fill_with_blocks(world, clip, 0, 0, 21, 6, 0, 57, ROUGH, ROUGH, false);
-        generate_water_box(base, world, clip, 0, 1, 21, 6, 7, 57, false);
+        generate_water_box(base, world, clip, (0, 1, 21), (6, 7, 57), false);
         base.fill_with_blocks(world, clip, 4, 4, 21, 6, 4, 53, ROUGH, ROUGH, false);
         for i in 0..4 {
             base.fill_with_blocks(
@@ -2187,7 +2167,7 @@ fn generate_lower_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Boun
     }
     if does_chunk_intersect(base, clip, 51, 21, 58, 58) {
         base.fill_with_blocks(world, clip, 51, 0, 21, 57, 0, 57, ROUGH, ROUGH, false);
-        generate_water_box(base, world, clip, 51, 1, 21, 57, 7, 57, false);
+        generate_water_box(base, world, clip, (51, 1, 21), (57, 7, 57), false);
         base.fill_with_blocks(world, clip, 51, 4, 21, 53, 4, 53, ROUGH, ROUGH, false);
         for l in 0..4 {
             base.fill_with_blocks(
@@ -2215,7 +2195,7 @@ fn generate_lower_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Boun
     }
     if does_chunk_intersect(base, clip, 0, 51, 57, 57) {
         base.fill_with_blocks(world, clip, 7, 0, 51, 50, 0, 57, ROUGH, ROUGH, false);
-        generate_water_box(base, world, clip, 7, 1, 51, 50, 10, 57, false);
+        generate_water_box(base, world, clip, (7, 1, 51), (50, 10, 57), false);
         for j1 in 0..4 {
             base.fill_with_blocks(
                 world,
@@ -2237,7 +2217,7 @@ fn generate_lower_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Boun
 fn generate_middle_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &BoundingBox) {
     if does_chunk_intersect(base, clip, 7, 21, 13, 50) {
         base.fill_with_blocks(world, clip, 7, 0, 21, 13, 0, 50, ROUGH, ROUGH, false);
-        generate_water_box(base, world, clip, 7, 1, 21, 13, 10, 50, false);
+        generate_water_box(base, world, clip, (7, 1, 21), (13, 10, 50), false);
         base.fill_with_blocks(world, clip, 11, 8, 21, 13, 8, 53, ROUGH, ROUGH, false);
         for i in 0..4 {
             base.fill_with_blocks(
@@ -2262,7 +2242,7 @@ fn generate_middle_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Bou
     }
     if does_chunk_intersect(base, clip, 44, 21, 50, 54) {
         base.fill_with_blocks(world, clip, 44, 0, 21, 50, 0, 50, ROUGH, ROUGH, false);
-        generate_water_box(base, world, clip, 44, 1, 21, 50, 10, 50, false);
+        generate_water_box(base, world, clip, (44, 1, 21), (50, 10, 50), false);
         base.fill_with_blocks(world, clip, 44, 8, 21, 46, 8, 53, ROUGH, ROUGH, false);
         for k in 0..4 {
             base.fill_with_blocks(
@@ -2287,7 +2267,7 @@ fn generate_middle_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Bou
     }
     if does_chunk_intersect(base, clip, 8, 44, 49, 54) {
         base.fill_with_blocks(world, clip, 14, 0, 44, 43, 0, 50, ROUGH, ROUGH, false);
-        generate_water_box(base, world, clip, 14, 1, 44, 43, 10, 50, false);
+        generate_water_box(base, world, clip, (14, 1, 44), (43, 10, 50), false);
         let mut i1 = 12;
         while i1 <= 45 {
             base.set_block(world, clip, i1, 9, 45, DOT_DECO);
@@ -2329,7 +2309,7 @@ fn generate_middle_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Bou
 fn generate_upper_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &BoundingBox) {
     if does_chunk_intersect(base, clip, 14, 21, 20, 43) {
         base.fill_with_blocks(world, clip, 14, 0, 21, 20, 0, 43, ROUGH, ROUGH, false);
-        generate_water_box(base, world, clip, 14, 1, 22, 20, 14, 43, false);
+        generate_water_box(base, world, clip, (14, 1, 22), (20, 14, 43), false);
         base.fill_with_blocks(world, clip, 18, 12, 22, 20, 12, 39, ROUGH, ROUGH, false);
         base.fill_with_blocks(world, clip, 18, 12, 21, 20, 12, 21, BRICKS, BRICKS, false);
         for i in 0..4 {
@@ -2355,7 +2335,7 @@ fn generate_upper_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Boun
     }
     if does_chunk_intersect(base, clip, 37, 21, 43, 43) {
         base.fill_with_blocks(world, clip, 37, 0, 21, 43, 0, 43, ROUGH, ROUGH, false);
-        generate_water_box(base, world, clip, 37, 1, 22, 43, 14, 43, false);
+        generate_water_box(base, world, clip, (37, 1, 22), (43, 14, 43), false);
         base.fill_with_blocks(world, clip, 37, 12, 22, 39, 12, 39, ROUGH, ROUGH, false);
         base.fill_with_blocks(world, clip, 37, 12, 21, 39, 12, 21, BRICKS, BRICKS, false);
         for k in 0..4 {
@@ -2381,7 +2361,7 @@ fn generate_upper_wall<W: GenWorld>(base: &PieceBase, world: &mut W, clip: &Boun
     }
     if does_chunk_intersect(base, clip, 15, 37, 42, 43) {
         base.fill_with_blocks(world, clip, 21, 0, 37, 36, 0, 43, ROUGH, ROUGH, false);
-        generate_water_box(base, world, clip, 21, 1, 37, 36, 14, 43, false);
+        generate_water_box(base, world, clip, (21, 1, 37), (36, 14, 43), false);
         base.fill_with_blocks(world, clip, 21, 12, 37, 36, 12, 39, ROUGH, ROUGH, false);
         for i1 in 0..4 {
             base.fill_with_blocks(

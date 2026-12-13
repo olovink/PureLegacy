@@ -211,7 +211,7 @@ pub fn apply_populator<W: GenWorld>(
         PopulatorKind::WorldGenCanopyTree => gen_tree(world, rand, x, y, z, TreeKind::Canopy),
         PopulatorKind::WorldGenSavannaTree => gen_tree(world, rand, x, y, z, TreeKind::Acacia),
         PopulatorKind::WorldGenMegaJungle => {
-            gen_mega_jungle(world, rand, x, y, z, 10, 20, (LOG, 3), (LEAVES, 3))
+            gen_mega_jungle(world, rand, (x, y, z), (10, 20), ((LOG, 3), (LEAVES, 3)))
         }
         PopulatorKind::WorldGenShrubTree => {
             gen_shrub(world, rand, x, y, z, (LOG, WOOD_OAK), (LEAVES, LEAF_OAK))

@@ -34,12 +34,8 @@ impl Server {
         let (fx, fz) = (-rad.sin(), rad.cos());
         self.spawn_item_entity(
             Item::new(i.item.id, i.item.damage, taken as u8),
-            x + fx * 0.3,
-            y,
-            z + fz * 0.3,
-            fx * 0.25,
-            0.15,
-            fz * 0.25,
+            (x + fx * 0.3, y, z + fz * 0.3),
+            (fx * 0.25, 0.15, fz * 0.25),
         );
         self.send_mcpe_one(addr, content);
         Ok(())
@@ -294,7 +290,11 @@ impl Server {
                 .unwrap_or(false);
             if !added {
                 let phase = index as f32 * 1.3;
-                self.spawn_item_entity(item, px, py, pz, phase.sin() * 0.1, 0.1, phase.cos() * 0.1);
+                self.spawn_item_entity(
+                    item,
+                    (px, py, pz),
+                    (phase.sin() * 0.1, 0.1, phase.cos() * 0.1),
+                );
             }
         }
         if let Some(p) = self.players.get(&addr) {

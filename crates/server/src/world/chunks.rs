@@ -397,15 +397,18 @@ impl World {
         let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
         let neighbor_payloads = self.neighbor_payloads_for_light(chunk_x, chunk_z);
         self.pending_chunk_data.insert(key);
-        if !self.chunk_data_worker.enqueue(
-            chunk_x,
-            chunk_z,
-            ver,
-            chunk,
-            mods,
-            neighbors,
-            neighbor_payloads,
-        ) {
+        if !self
+            .chunk_data_worker
+            .enqueue(crate::worldgen::chunk_data_worker::ChunkDataJob {
+                cx: chunk_x,
+                cz: chunk_z,
+                ver,
+                chunk,
+                mods,
+                neighbors,
+                neighbor_payloads,
+            })
+        {
             self.pending_chunk_data.remove(&key);
         }
     }
@@ -441,15 +444,18 @@ impl World {
         let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
         let neighbor_payloads = self.neighbor_payloads_for_light(chunk_x, chunk_z);
         self.pending_chunk_data.insert(key);
-        if !self.chunk_data_worker.enqueue(
-            chunk_x,
-            chunk_z,
-            ver,
-            chunk,
-            mods,
-            neighbors,
-            neighbor_payloads,
-        ) {
+        if !self
+            .chunk_data_worker
+            .enqueue(crate::worldgen::chunk_data_worker::ChunkDataJob {
+                cx: chunk_x,
+                cz: chunk_z,
+                ver,
+                chunk,
+                mods,
+                neighbors,
+                neighbor_payloads,
+            })
+        {
             self.pending_chunk_data.remove(&key);
         }
         None

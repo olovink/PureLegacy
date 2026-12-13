@@ -134,16 +134,14 @@ impl Server {
             .unwrap_or_else(|| random_uuid_wire(&name));
         let (entity_id, runtime_id) = self.entities.allocate_ids();
         let (sx, sy, sz) = self.world.spawn_point();
-        let mut player = Player::new(
-            name.clone(),
+        let mut player = Player::new(crate::server::player::PlayerInit {
+            name: name.clone(),
             uuid_wire,
             entity_id,
             runtime_id,
-            sx,
-            sy,
-            sz,
-            self.config.gamemode,
-        );
+            pos: (sx, sy, sz),
+            gamemode: self.config.gamemode,
+        });
         player.edition = ld.edition;
         player.client_random_id = ld.client_random_id;
         player.skin_id = ld.skin_id.clone();

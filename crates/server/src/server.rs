@@ -908,7 +908,14 @@ mod outbox_tests {
 
     #[test]
     fn outbox_counters_track_contents() {
-        let mut p = Player::new("Tester".into(), [0u8; 16], 1, 1, 0.0, 64.0, 0.0, 0);
+        let mut p = Player::new(crate::server::player::PlayerInit {
+            name: "Tester".into(),
+            uuid_wire: [0u8; 16],
+            entity_id: 1,
+            runtime_id: 1,
+            pos: (0.0, 64.0, 0.0),
+            gamemode: 0,
+        });
         let chunk: Arc<[u8]> = Arc::from(vec![ids::FULL_CHUNK_DATA, 1, 2].into_boxed_slice());
         let text: Arc<[u8]> = Arc::from(vec![ids::TEXT, 3].into_boxed_slice());
         p.outbox_extend(&[chunk.clone(), text.clone()]);

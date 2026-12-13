@@ -148,12 +148,12 @@ impl Server {
                     - DEATH_DROP_SPREAD_CENTER;
                 self.spawn_item_entity(
                     item,
-                    x + offset,
-                    y,
-                    z + offset,
-                    offset * DEATH_DROP_HORIZONTAL_VELOCITY_FACTOR,
-                    DEATH_DROP_VERTICAL_VELOCITY,
-                    offset * DEATH_DROP_HORIZONTAL_VELOCITY_FACTOR,
+                    (x + offset, y, z + offset),
+                    (
+                        offset * DEATH_DROP_HORIZONTAL_VELOCITY_FACTOR,
+                        DEATH_DROP_VERTICAL_VELOCITY,
+                        offset * DEATH_DROP_HORIZONTAL_VELOCITY_FACTOR,
+                    ),
                 );
             }
             // Protocol 113 has no respawn-state field: sending Respawn with the

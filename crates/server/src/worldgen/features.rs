@@ -746,7 +746,7 @@ pub fn gen_tree(
         TreeKind::Acacia => gen_acacia(world, random, x, y, z),
         TreeKind::Jungle => gen_oak(world, random, x, y, z, 3, 3),
         TreeKind::MegaJungle => {
-            gen_mega_jungle(world, random, x, y, z, 10, 20, (LOG, 3), (LEAVES, 3))
+            gen_mega_jungle(world, random, (x, y, z), (10, 20), ((LOG, 3), (LEAVES, 3)))
         }
         TreeKind::DarkOak => gen_dark_oak(world, random, x, y, z),
         TreeKind::Oak => gen_oak(world, random, x, y, z, WOOD_OAK, LEAF_OAK),
@@ -1670,10 +1670,15 @@ pub fn gen_big_tree(
             cross_section(world, *fx, *fy + i, *fz, size, (LEAVES, LEAF_OAK));
         }
     }
-    limb(world, x, y, z, x, y + height, z, LOG, WOOD_OAK);
+    limb(world, (x, y, z), (x, y + height, z), (LOG, WOOD_OAK));
     for (fx, fy, fz, branch_base) in &foliage {
         if *branch_base - y >= (height_limit as f64 * 0.2) as i32 {
-            limb(world, x, *branch_base, z, *fx, *fy, *fz, LOG, WOOD_OAK);
+            limb(
+                world,
+                (x, *branch_base, z),
+                (*fx, *fy, *fz),
+                (LOG, WOOD_OAK),
+            );
         }
     }
     true
@@ -1709,17 +1714,10 @@ fn cross_section(world: &mut impl GenWorld, x: i32, y: i32, z: i32, size: f32, b
     }
 }
 
-fn limb(
-    world: &mut impl GenWorld,
-    x1: i32,
-    y1: i32,
-    z1: i32,
-    x2: i32,
-    y2: i32,
-    z2: i32,
-    id: u8,
-    variant: u8,
-) {
+fn limb(world: &mut impl GenWorld, from: (i32, i32, i32), to: (i32, i32, i32), block: (u8, u8)) {
+    let (x1, y1, z1) = from;
+    let (x2, y2, z2) = to;
+    let (id, variant) = block;
     let dx = x2 - x1;
     let dy = y2 - y1;
     let dz = z2 - z1;
@@ -2378,14 +2376,13 @@ pub fn gen_fossil(
 pub fn gen_mega_jungle(
     world: &mut impl GenWorld,
     random: &mut JavaRandom,
-    x: i32,
-    y: i32,
-    z: i32,
-    base_height: i32,
-    extra_random_height: i32,
-    wood: (u8, u8),
-    leaf: (u8, u8),
+    origin: (i32, i32, i32),
+    heights: (i32, i32),
+    blocks: ((u8, u8), (u8, u8)),
 ) -> bool {
+    let (x, y, z) = origin;
+    let (base_height, extra_random_height) = heights;
+    let (wood, leaf) = blocks;
     let wh = world.world_height();
     let mut i = random.next_int_bounded(3) + base_height;
     if extra_random_height > 1 {

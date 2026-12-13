@@ -228,12 +228,9 @@ impl WorldGenerator {
         let mut depth_region = [0.0f64; GRID_NODES * GRID_NODES];
         self.depth_noise.generate_2d(
             &mut depth_region,
-            x,
-            z,
-            GRID_NODES,
-            GRID_NODES,
-            s.depth_noise_scale_x as f64,
-            s.depth_noise_scale_z as f64,
+            (x, z),
+            (GRID_NODES, GRID_NODES),
+            (s.depth_noise_scale_x as f64, s.depth_noise_scale_z as f64),
         );
 
         let mut main_region = [0.0f64; NOISE_VOLUME];
@@ -512,12 +509,9 @@ impl WorldGenerator {
         // always uses the 9-argument default continuity of `0.5`.
         self.surface_noise.get_region(
             &mut depth_buffer,
-            (chunk_x * 16) as f64,
-            (chunk_z * 16) as f64,
-            16,
-            16,
-            0.0625,
-            0.0625,
+            ((chunk_x * 16) as f64, (chunk_z * 16) as f64),
+            (16, 16),
+            (0.0625, 0.0625),
             0.5,
         );
 

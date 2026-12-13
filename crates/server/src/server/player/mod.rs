@@ -70,6 +70,17 @@ pub const WORKBENCH_WINDOW_TYPE: u8 = 1;
 pub const WORKBENCH_SLOTS: usize = 10;
 pub const WORKBENCH_RESULT_SLOT: usize = 9;
 
+/// Constructor parameters for [`Player::new`].
+#[derive(Debug, Clone)]
+pub struct PlayerInit {
+    pub name: String,
+    pub uuid_wire: [u8; 16],
+    pub entity_id: i64,
+    pub runtime_id: u64,
+    pub pos: (f32, f32, f32),
+    pub gamemode: i32,
+}
+
 pub struct Player {
     pub name: String,
     pub uuid_wire: [u8; 16],
@@ -248,24 +259,23 @@ impl Player {
         key(a) == key(b)
     }
 
-    pub fn new(
-        name: String,
-        uuid_wire: [u8; 16],
-        entity_id: i64,
-        runtime_id: u64,
-        x: f32,
-        y: f32,
-        z: f32,
-        gamemode: i32,
-    ) -> Self {
+    pub fn new(init: PlayerInit) -> Self {
+        let PlayerInit {
+            name,
+            uuid_wire,
+            entity_id,
+            runtime_id,
+            pos,
+            gamemode,
+        } = init;
         Self {
             name,
             uuid_wire,
             entity_id,
             runtime_id,
-            x,
-            y,
-            z,
+            x: pos.0,
+            y: pos.1,
+            z: pos.2,
             pitch: 0.0,
             yaw: 0.0,
             head_yaw: 0.0,
@@ -536,7 +546,14 @@ mod tests {
     use super::*;
 
     fn player() -> Player {
-        Player::new("Tester".into(), [0u8; 16], 1, 1, 0.0, 64.0, 0.0, 0)
+        Player::new(PlayerInit {
+            name: "Tester".into(),
+            uuid_wire: [0u8; 16],
+            entity_id: 1,
+            runtime_id: 1,
+            pos: (0.0, 64.0, 0.0),
+            gamemode: 0,
+        })
     }
 
     #[test]

@@ -13,6 +13,7 @@ server.properties
 /pure.yml
 /examples/
 /book/
+ops.txt
 
 # Built plugin binaries (shared through GitHub Releases, not git)
 /plugins/*.dll

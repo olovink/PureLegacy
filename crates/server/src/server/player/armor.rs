@@ -111,10 +111,17 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::player::Player;
+    use crate::server::player::{Player, PlayerInit};
 
     fn player() -> Player {
-        Player::new("Tester".into(), [0; 16], 1, 1, 0.0, 64.0, 0.0, 0)
+        Player::new(PlayerInit {
+            name: "Tester".into(),
+            uuid_wire: [0; 16],
+            entity_id: 1,
+            runtime_id: 1,
+            pos: (0.0, 64.0, 0.0),
+            gamemode: 0,
+        })
     }
 
     #[test]

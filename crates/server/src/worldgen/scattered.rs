@@ -198,14 +198,12 @@ pub struct PieceBase {
 impl PieceBase {
     pub(crate) fn new(
         random: &mut JavaRandom,
-        x: i32,
-        y: i32,
-        z: i32,
-        size_x: i32,
-        size_y: i32,
-        size_z: i32,
+        pos: (i32, i32, i32),
+        size: (i32, i32, i32),
         piece_seed: u64,
     ) -> Self {
+        let (x, y, z) = pos;
+        let (size_x, size_y, size_z) = size;
         let coord = Facing::horizontal_random(random);
         let bbox = if coord.is_z_axis() {
             BoundingBox::new(x, y, z, x + size_x - 1, y + size_y - 1, z + size_z - 1)
@@ -324,6 +322,10 @@ impl PieceBase {
         }
     }
 
+    // Mirrors Java `StructureComponent.fillWithBlocks`; ~650 call sites pass a
+    // full block volume, so introducing a parameter struct is a separate
+    // mechanical migration rather than a local change.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn fill_with_blocks<W: GenWorld>(
         &self,
         world: &mut W,
@@ -360,6 +362,8 @@ impl PieceBase {
         }
     }
 
+    // See `fill_with_blocks`: same Java signature, same call-site volume.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn fill_with_air<W: GenWorld>(
         &self,
         world: &mut W,
@@ -387,6 +391,8 @@ impl PieceBase {
     }
 
     /// `StructureComponent.fillWithRandomizedBlocks`.
+    // See `fill_with_blocks`: same Java signature, same call-site volume.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn fill_with_randomized<W: GenWorld>(
         &self,
         world: &mut W,
@@ -707,7 +713,7 @@ struct DesertPyramid {
 impl DesertPyramid {
     pub(crate) fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
         Self {
-            base: PieceBase::new(random, x, 64, z, 21, 15, 21, seed),
+            base: PieceBase::new(random, (x, 64, z), (21, 15, 21), seed),
             placed_chest: [false; 4],
         }
     }
@@ -1343,7 +1349,7 @@ struct SwampHut {
 impl SwampHut {
     pub(crate) fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
         Self {
-            base: PieceBase::new(random, x, 64, z, 7, 7, 9, seed),
+            base: PieceBase::new(random, (x, 64, z), (7, 7, 9), seed),
         }
     }
 
@@ -1421,7 +1427,7 @@ struct Igloo {
 impl Igloo {
     pub(crate) fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
         Self {
-            base: PieceBase::new(random, x, 64, z, 7, 5, 8, seed),
+            base: PieceBase::new(random, (x, 64, z), (7, 5, 8), seed),
         }
     }
 
@@ -1534,7 +1540,7 @@ struct JunglePyramid {
 impl JunglePyramid {
     pub(crate) fn new(random: &mut JavaRandom, x: i32, z: i32, seed: u64) -> Self {
         Self {
-            base: PieceBase::new(random, x, 64, z, 12, 10, 15, seed),
+            base: PieceBase::new(random, (x, 64, z), (12, 10, 15), seed),
             placed_main_chest: false,
             placed_hidden_chest: false,
             placed_trap1: false,

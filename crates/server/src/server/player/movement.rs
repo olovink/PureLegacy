@@ -28,23 +28,14 @@ impl Player {
         self.fall_distance = 0.0;
     }
 
-    pub fn apply_move(
-        &mut self,
-        x: f32,
-        y: f32,
-        z: f32,
-        pitch: f32,
-        yaw: f32,
-        head_yaw: f32,
-        on_ground: bool,
-    ) {
+    pub fn apply_move(&mut self, pos: (f32, f32, f32), rotation: (f32, f32, f32), on_ground: bool) {
         let max = crate::world::MAX_BLOCK_COORD as f32;
-        self.x = x.clamp(-max, max);
-        self.y = (y - types::PLAYER_EYE_HEIGHT).clamp(-max, max);
-        self.z = z.clamp(-max, max);
-        self.pitch = Self::normalize_angle(pitch);
-        self.yaw = Self::normalize_angle(yaw);
-        self.head_yaw = Self::normalize_angle(head_yaw);
+        self.x = pos.0.clamp(-max, max);
+        self.y = (pos.1 - types::PLAYER_EYE_HEIGHT).clamp(-max, max);
+        self.z = pos.2.clamp(-max, max);
+        self.pitch = Self::normalize_angle(rotation.0);
+        self.yaw = Self::normalize_angle(rotation.1);
+        self.head_yaw = Self::normalize_angle(rotation.2);
         self.on_ground = on_ground;
     }
 
@@ -155,15 +146,7 @@ impl Player {
             self.fall_distance = 0.0;
         }
 
-        self.apply_move(
-            i.position.0,
-            i.position.1,
-            i.position.2,
-            i.pitch,
-            i.yaw,
-            i.body_yaw,
-            i.on_ground,
-        );
+        self.apply_move(i.position, (i.pitch, i.yaw, i.body_yaw), i.on_ground);
         out.metadata_changed = self.riding_runtime_id != old_riding;
 
         // chunk streaming happens in `packet::handlers`.

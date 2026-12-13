@@ -350,14 +350,12 @@ impl World {
 
     /// Fast check for the stream hot path: chunk is populated and ready for payload.
     #[inline]
-
     pub fn is_chunk_populated(&self, chunk_x: i32, chunk_z: i32) -> bool {
         self.pipeline
             .is_populated(clamp_chunk(chunk_x), clamp_chunk(chunk_z))
     }
 
     /// Drain all background chunk workers (gen/pop/data). Cheap when idle.
-
     pub fn poll_chunk_workers(&mut self) {
         self.poll_chunk_generation();
     }
@@ -371,7 +369,6 @@ impl World {
     /// captured at the start are still current.
     ///
     /// Returns `true` when the chunk is populated after this call.
-
     pub fn prefetch_chunk_data(&mut self, chunk_x: i32, chunk_z: i32) {
         let _prof = crate::profiler::scope("world.prefetch_chunk_data");
         let chunk_x = clamp_chunk(chunk_x);
@@ -423,7 +420,6 @@ impl World {
 
     /// Try to get serialized chunk payload. If not cached, enqueue background
     /// serialization and return None. Caller should retry after polling.
-
     pub fn try_chunk_data(&mut self, chunk_x: i32, chunk_z: i32) -> Option<Arc<[u8]>> {
         let _prof = crate::profiler::scope("world.try_chunk_data");
         let chunk_x = clamp_chunk(chunk_x);
@@ -438,9 +434,7 @@ impl World {
         if self.pending_chunk_data.contains(&key) {
             return None;
         }
-        let Some(chunk) = self.try_ready_generated_chunk(chunk_x, chunk_z) else {
-            return None;
-        };
+        let chunk = self.try_ready_generated_chunk(chunk_x, chunk_z)?;
         crate::profiler::count("chunks.requested");
         let ver = self.chunk_data_ver.get(&key).copied().unwrap_or(0);
         let mods = self.collect_chunk_mods(chunk_x, chunk_z);

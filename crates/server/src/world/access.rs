@@ -57,7 +57,6 @@ impl World {
     /// Read a block without polling background loading. Used by per-tick
     /// entity physics, which must never stall on the world loader.
     #[inline]
-
     pub fn peek_block(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
         self.get_block_read(x, y, z)
     }

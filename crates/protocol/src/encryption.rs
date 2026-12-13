@@ -70,8 +70,8 @@ impl CipherPair {
         out.extend_from_slice(payload);
         out.extend_from_slice(&checksum);
         for byte in out.iter_mut() {
-            let mut block = GenericArray::from_mut_slice(std::slice::from_mut(byte));
-            self.encrypt.encrypt_block_mut(&mut block);
+            let block = GenericArray::from_mut_slice(std::slice::from_mut(byte));
+            self.encrypt.encrypt_block_mut(block);
         }
         out
     }
@@ -83,8 +83,8 @@ impl CipherPair {
         }
         let mut out = data.to_vec();
         for byte in out.iter_mut() {
-            let mut block = GenericArray::from_mut_slice(std::slice::from_mut(byte));
-            self.decrypt.decrypt_block_mut(&mut block);
+            let block = GenericArray::from_mut_slice(std::slice::from_mut(byte));
+            self.decrypt.decrypt_block_mut(block);
         }
         let split = out.len() - 8;
         let (payload, checksum) = out.split_at(split);

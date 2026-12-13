@@ -171,8 +171,7 @@ pub(in crate::server::command) fn cmd_particle(
         .get(7)
         .and_then(|s| s.parse::<i32>().ok())
         .unwrap_or(1)
-        .max(1)
-        .min(1000);
+        .clamp(1, 1000);
     let data = args.get(8).and_then(|s| s.parse::<i32>().ok());
 
     let Some(particle) = protocol::particles::Particle::from_name(&name, data) else {
@@ -207,7 +206,7 @@ pub(in crate::server::command) fn cmd_tp(
         return false;
     };
     let coords = (
-        args.get(0).and_then(|s| s.parse().ok()),
+        args.first().and_then(|s| s.parse().ok()),
         args.get(1).and_then(|s| s.parse().ok()),
         args.get(2).and_then(|s| s.parse().ok()),
     );

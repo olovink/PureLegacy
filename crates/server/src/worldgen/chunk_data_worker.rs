@@ -471,7 +471,8 @@ pub fn build_chunk_payload_with_neighbors(
             1 => {
                 // neighbor +x, its lx=0 touches our lx=15
                 for lz in 0..16usize {
-                    let ncol = &nchunk.blocks[(lz * 16 + 0) * WH..(lz * 16 + 0 + 1) * WH];
+                    let col = lz * 16;
+                    let ncol = &nchunk.blocks[col * WH..(col + 1) * WH];
                     let mut level = 15u8;
                     for y in (0..WH).rev() {
                         let id = ncol[y].0;

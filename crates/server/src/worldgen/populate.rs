@@ -632,7 +632,7 @@ pub fn decorate_biome(
                 gen_block_blob(world, random, i + x, y, j + z, COBBLESTONE, 0);
             }
         }
-        37 | 38 | 39 => {
+        37..=39 => {
             gen_standard_ore1(world, random, 20, (GOLD_ORE, 0), 32, 80, i, j, 9);
         }
         6 => {

@@ -65,7 +65,7 @@ pub(super) fn encode_chunk(
         let changed = snap
             .changed_subchunks
             .as_ref()
-            .map_or(true, |set| set.contains(&(i as i8)));
+            .is_none_or(|set| set.contains(&(i as i8)));
         // Keep stored layers that this change set did not touch.
         if !changed && db.get(&key).is_some() {
             continue;

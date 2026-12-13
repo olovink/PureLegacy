@@ -90,7 +90,7 @@ pub(in crate::server::command) fn cmd_status(
     let g = server.rak.global_stats();
     let sessions = server.rak.session_stats();
     let retrans: u64 = sessions.iter().map(|x| x.retransmits).sum();
-    let lines = vec![
+    let lines = [
         server.t("status.header"),
         server.tf(
             "status.version",

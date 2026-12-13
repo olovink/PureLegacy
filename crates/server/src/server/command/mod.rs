@@ -574,7 +574,7 @@ fn suggest_command(name: &str) -> Option<&'static str> {
                 || cand_l.contains(&name_l)
             {
                 let dist = cand_l.len().abs_diff(name_l.len());
-                if best.map_or(true, |(_, d)| dist < d) {
+                if best.is_none_or(|(_, d)| dist < d) {
                     best = Some((c.name, dist));
                 }
             }

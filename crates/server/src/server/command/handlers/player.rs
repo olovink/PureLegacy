@@ -61,7 +61,7 @@ pub(in crate::server::command) fn cmd_kick(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let target = args.get(0).copied().unwrap_or("");
+    let target = args.first().copied().unwrap_or("");
     if target.is_empty() {
         origin.reply_t(server, "player.usage_kick_player_reason");
         return false;
@@ -107,7 +107,7 @@ pub(in crate::server::command) fn cmd_give(
     let Some(addr) = origin.player_addr() else {
         return false;
     };
-    let id: i32 = args.get(0).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let id: i32 = args.first().and_then(|s| s.parse().ok()).unwrap_or(1);
     let count: u8 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
     let damage: i16 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
     let item = Item::new(id, damage, count);
@@ -139,7 +139,7 @@ pub(in crate::server::command) fn cmd_gamemode(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let Some(mode) = args.get(0).and_then(|s| parse_gamemode(s)) else {
+    let Some(mode) = args.first().and_then(|s| parse_gamemode(s)) else {
         origin.reply_t(server, "player.usage_gamemode_mode_player_0");
         return false;
     };

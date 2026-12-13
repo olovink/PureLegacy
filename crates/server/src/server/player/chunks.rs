@@ -3,11 +3,15 @@
 use super::{Player, MAX_RADIUS};
 
 impl Player {
+    /// Rebuild the current view queue (used on radius change / hard resync).
     pub fn reorder_chunks(&mut self) {
         let (cx, cz) = self.chunk_pos();
         self.order_chunks_around(cx, cz);
     }
 
+    /// On movement, replace pending work with the current view's nearest
+    /// chunks. Keeping out-of-view pending entries can starve the current
+    /// center during repeated movement.
     pub fn on_chunk_changed(&mut self, old_cx: i32, old_cz: i32) {
         let (cx, cz) = self.chunk_pos();
         if (cx, cz) == (old_cx, old_cz) {

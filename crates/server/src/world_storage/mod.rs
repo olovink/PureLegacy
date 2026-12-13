@@ -255,6 +255,10 @@ pub struct StorageMetrics {
     pub queue_full: AtomicU64,
     pub bytes: AtomicU64,
     pub last_batch_us: AtomicU64,
+    /// `DB::flush` calls that returned an error.
+    pub flush_failed: AtomicU64,
+    /// Player/block-entity/entity-record writes rejected by LevelDB.
+    pub direct_write_failed: AtomicU64,
 }
 
 impl StorageMetrics {
@@ -278,6 +282,12 @@ impl StorageMetrics {
     }
     pub fn last_batch_ms(&self) -> f64 {
         self.last_batch_us.load(Ordering::Relaxed) as f64 / 1000.0
+    }
+    pub fn flush_failed(&self) -> u64 {
+        self.flush_failed.load(Ordering::Relaxed)
+    }
+    pub fn direct_write_failed(&self) -> u64 {
+        self.direct_write_failed.load(Ordering::Relaxed)
     }
 }
 
@@ -451,7 +461,8 @@ pub(in crate::world_storage) fn load_db(
     let mut last_report = Instant::now();
     iter.seek_to_first();
     while iter.valid() {
-        if scanned % 64 == 0 && worker::pump_during_scan(db, rx, done_tx, metrics, pending) {
+        if scanned.is_multiple_of(64) && worker::pump_during_scan(db, rx, done_tx, metrics, pending)
+        {
             return (
                 ScanResult {
                     legacy_seed,

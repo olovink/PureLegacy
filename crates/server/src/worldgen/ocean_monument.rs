@@ -1222,9 +1222,9 @@ fn room_piece(
     kind: MonumentKind,
     structure_seed: u64,
 ) -> MonumentPiece {
-    let j = (rooms[room].index % 5) as i32;
-    let k = (rooms[room].index / 5 % 5) as i32;
-    let l = (rooms[room].index / 25) as i32;
+    let j = rooms[room].index % 5;
+    let k = rooms[room].index / 5 % 5;
+    let l = rooms[room].index / 25;
     let mut bbox = if !matches!(facing, Facing::North | Facing::South) {
         BoundingBox::new(0, 0, 0, size_z * 8 - 1, size_y * 4 - 1, size_x * 8 - 1)
     } else {
@@ -1435,9 +1435,11 @@ fn generate_room_graph(rand: &mut JavaRandom) -> (Vec<RoomDefinition>, Vec<usize
     rooms[east_north_up].as_mut().unwrap().claimed = true;
 
     let mut list: Vec<usize> = Vec::new();
-    for idx in 0..75 {
-        if rooms[idx].is_some() {
-            rooms[idx].as_mut().unwrap().update_openings();
+    // Only the 75 wing rooms participate; treasury rooms appended after that
+    // are wired separately below.
+    for (idx, room) in rooms.iter_mut().enumerate().take(75) {
+        if let Some(room) = room {
+            room.update_openings();
             list.push(idx);
         }
     }
@@ -1450,8 +1452,7 @@ fn generate_room_graph(rand: &mut JavaRandom) -> (Vec<RoomDefinition>, Vec<usize
     }
 
     let mut scan = 1;
-    for pos in 0..list.len() {
-        let room = list[pos];
+    for &room in &list {
         let mut good = 0;
         let mut attempts = 0;
         while good < 2 && attempts < 5 {

@@ -141,7 +141,7 @@ pub struct Server {
 }
 impl Server {
     pub fn new(config: Config, rak: RakNet) -> Self {
-        let seed: i64 = config.world_seed.unwrap_or_else(|| random());
+        let seed: i64 = config.world_seed.unwrap_or_else(random);
         let world_name = config.world_name.clone();
         let world_dir = config
             .world_directory
@@ -316,7 +316,7 @@ impl Server {
         if self.tick % STORAGE_METRICS_INTERVAL_TICKS == 0 {
             if let Some(metrics) = self.world.storage_metrics() {
                 info!(
-                    "World storage: queued={} written={} failed={} queue_full={} batches={} bytes={} last={:.1}ms",
+                    "World storage: queued={} written={} failed={} queue_full={} batches={} bytes={} last={:.1}ms flush_failed={} direct_write_failed={}",
                     metrics.queued(),
                     metrics.written(),
                     metrics.failed(),
@@ -324,6 +324,8 @@ impl Server {
                     metrics.batches(),
                     metrics.bytes(),
                     metrics.last_batch_ms(),
+                    metrics.flush_failed(),
+                    metrics.direct_write_failed(),
                 );
             }
             crate::profiler::log_report(STORAGE_METRICS_WINDOW);

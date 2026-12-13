@@ -22,7 +22,9 @@ fn ensure_populated_sync(world: &mut super::World, cx: i32, cz: i32) {
     panic!("chunk ({cx}, {cz}) was not populated in time");
 }
 
-fn crafted_changes(writes: Vec<((i32, i32, i32), (u8, u8))>) -> PopulationChanges {
+type BlockChange = ((i32, i32, i32), (u8, u8));
+
+fn crafted_changes(writes: Vec<BlockChange>) -> PopulationChanges {
     let mut out = PopulationChanges {
         writes: Default::default(),
         touched: Default::default(),
@@ -170,8 +172,7 @@ fn population_runs_once_per_chunk() {
 fn stale_save_generation_does_not_overwrite_newer_dirty_state() {
     let mut world = World::new(1);
     world.mark_save_dirty(0, 0);
-    world.save_seq; // touch
-                    // simulate older generation restore
+    // simulate older generation restore
     world.restore_save_dirty(0, 0, 1);
     // newer generation should remain if present
     let gen = world.save_dirty.get(&(0, 0)).copied().unwrap_or(0);

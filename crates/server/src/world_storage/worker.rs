@@ -18,7 +18,8 @@ pub(super) enum SaveMsg {
         has_data_2d: bool,
         resp: Sender<Option<RawBedrockChunk>>,
     },
-    Flush(Sender<()>),
+    /// Request a durable flush; the worker replies with the actual result.
+    Flush(Sender<bool>),
     Shutdown,
 }
 
@@ -79,7 +80,9 @@ pub(super) fn pump_during_scan(
     loop {
         match rx.try_recv() {
             Ok(SaveMsg::Batch(batch)) => pending.extend(batch),
-            Ok(SaveMsg::SavePlayer { key, data }) => handle_player_save(db, key, data),
+            Ok(SaveMsg::SavePlayer { key, data }) => {
+                handle_player_save(db, key, data, metrics);
+            }
             Ok(SaveMsg::LoadPlayer { key, resp }) => {
                 let _ = resp.send(handle_player_load(db, key));
             }
@@ -93,10 +96,8 @@ pub(super) fn pump_during_scan(
             Ok(SaveMsg::Flush(done)) => {
                 // Nothing to flush from scan itself; pending batches (if any) can wait.
                 flush_pending(db, pending, done_tx, metrics);
-                if let Err(e) = db.flush() {
-                    warn!("LevelDB flush failed during scan: {e:?}");
-                }
-                let _ = done.send(());
+                let ok = flush_db(db, metrics, "during scan");
+                let _ = done.send(ok);
             }
             Ok(SaveMsg::Shutdown) => return true,
             Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => return false,
@@ -160,9 +161,7 @@ impl StorageWorker {
                     // Shutdown requested during scan: persist any queued writes then exit.
                     flush_pending(&mut db, &mut pending, &done_tx, &thread_metrics);
                 }
-                if let Err(e) = db.flush() {
-                    warn!("LevelDB final flush failed: {e:?}");
-                }
+                flush_db(&mut db, &thread_metrics, "after worker stop");
                 info!("World storage worker stopped");
             })
             .expect("spawn world-storage thread");
@@ -233,7 +232,7 @@ impl StorageWorker {
             return false;
         }
         match done_rx.recv_timeout(Duration::from_secs(10)) {
-            Ok(()) => true,
+            Ok(ok) => ok,
             Err(e) => {
                 warn!("Storage flush did not complete: {e}");
                 false
@@ -262,6 +261,11 @@ impl StorageWorker {
         true
     }
 
+    /// Queue a player record write.
+    ///
+    /// `true` means the write was queued, not that it is durable; actual
+    /// LevelDB failures are logged and counted in
+    /// [`StorageMetrics::direct_write_failed`].
     pub fn save_player(&self, key: Vec<u8>, data: Vec<u8>) -> bool {
         let key_len = key.len();
         if self.tx.send(SaveMsg::SavePlayer { key, data }).is_err() {
@@ -322,29 +326,68 @@ impl StorageWorker {
         resp_rx.recv_timeout(Duration::from_secs(2)).ok().flatten()
     }
 
-    pub fn shutdown(&mut self) {
+    /// Stop the worker and wait for it to finish. Returns `false` if the
+    /// shutdown message could not be queued or the worker thread panicked, in
+    /// which case recent writes may not be durable.
+    pub fn shutdown(&mut self) -> bool {
         if self.closed {
-            return;
+            return true;
         }
         self.closed = true;
-        let _ = self.tx.send(SaveMsg::Shutdown);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
+        let queued = match self.tx.send(SaveMsg::Shutdown) {
+            Ok(()) => true,
+            Err(e) => {
+                warn!("Storage shutdown could not be queued: {e}");
+                false
+            }
+        };
+        let joined = match self.handle.take() {
+            Some(handle) => match handle.join() {
+                Ok(()) => true,
+                Err(_) => {
+                    warn!("World storage worker thread panicked during shutdown");
+                    false
+                }
+            },
+            None => true,
+        };
+        queued && joined
     }
 }
 
 impl Drop for StorageWorker {
     fn drop(&mut self) {
-        self.shutdown();
+        let _ = self.shutdown();
     }
 }
 
-pub(super) fn handle_player_save(db: &mut DB, key: Vec<u8>, data: Vec<u8>) {
+/// Flush LevelDB and account for failures instead of only logging them.
+pub(super) fn flush_db(db: &mut DB, metrics: &StorageMetrics, context: &str) -> bool {
+    match db.flush() {
+        Ok(()) => true,
+        Err(e) => {
+            metrics.flush_failed.fetch_add(1, Ordering::Relaxed);
+            warn!("LevelDB flush failed {context}: {e:?}");
+            false
+        }
+    }
+}
+
+pub(super) fn handle_player_save(
+    db: &mut DB,
+    key: Vec<u8>,
+    data: Vec<u8>,
+    metrics: &StorageMetrics,
+) -> bool {
     let mut wb = WriteBatch::default();
     wb.put(&key, &data);
-    if let Err(e) = db.write(wb, false) {
-        warn!("Player save failed for key len {}: {e:?}", key.len());
+    match db.write(wb, false) {
+        Ok(()) => true,
+        Err(e) => {
+            metrics.direct_write_failed.fetch_add(1, Ordering::Relaxed);
+            warn!("Player save failed for key len {}: {e:?}", key.len());
+            false
+        }
     }
 }
 
@@ -371,20 +414,16 @@ pub(super) fn worker_loop(
         match msg {
             SaveMsg::Shutdown => {
                 flush_pending(db, &mut pending, &done_tx, metrics);
-                if let Err(e) = db.flush() {
-                    warn!("LevelDB flush during shutdown failed: {e:?}");
-                }
+                flush_db(db, metrics, "during shutdown");
                 return;
             }
             SaveMsg::Flush(done) => {
                 flush_pending(db, &mut pending, &done_tx, metrics);
-                if let Err(e) = db.flush() {
-                    warn!("LevelDB flush failed: {e:?}");
-                }
-                let _ = done.send(());
+                let ok = flush_db(db, metrics, "on flush request");
+                let _ = done.send(ok);
             }
             SaveMsg::SavePlayer { key, data } => {
-                handle_player_save(db, key, data);
+                handle_player_save(db, key, data, metrics);
             }
             SaveMsg::LoadPlayer { key, resp } => {
                 let _ = resp.send(handle_player_load(db, key));
@@ -405,7 +444,9 @@ pub(super) fn worker_loop(
                     }
                     match rx.try_recv() {
                         Ok(SaveMsg::Batch(batch)) => pending.extend(batch),
-                        Ok(SaveMsg::SavePlayer { key, data }) => handle_player_save(db, key, data),
+                        Ok(SaveMsg::SavePlayer { key, data }) => {
+                            handle_player_save(db, key, data, metrics);
+                        }
                         Ok(SaveMsg::LoadPlayer { key, resp }) => {
                             let _ = resp.send(handle_player_load(db, key));
                         }
@@ -418,16 +459,12 @@ pub(super) fn worker_loop(
                         }) => handle_chunk_load(db, cx, cz, &subchunk_ys, has_data_2d, resp),
                         Ok(SaveMsg::Flush(done)) => {
                             flush_pending(db, &mut pending, &done_tx, metrics);
-                            if let Err(e) = db.flush() {
-                                warn!("LevelDB flush failed: {e:?}");
-                            }
-                            let _ = done.send(());
+                            let ok = flush_db(db, metrics, "on flush request");
+                            let _ = done.send(ok);
                         }
                         Ok(SaveMsg::Shutdown) => {
                             flush_pending(db, &mut pending, &done_tx, metrics);
-                            if let Err(e) = db.flush() {
-                                warn!("LevelDB flush during shutdown failed: {e:?}");
-                            }
+                            flush_db(db, metrics, "during shutdown");
                             return;
                         }
                         Err(TryRecvError::Empty) => break,

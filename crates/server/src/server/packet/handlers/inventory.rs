@@ -331,7 +331,7 @@ impl Server {
             let valid = !invalid_slot
                 && i.hotbar_slot <= 8
                 && i.window_id == 0
-                && inventory_slot.map_or(true, |slot| p.inventory[slot as usize] == i.item);
+                && inventory_slot.is_none_or(|slot| p.inventory[slot as usize] == i.item);
             if !valid {
                 let sync = packets::container_set_content(0, p.entity_id, &p.inventory, &p.hotbar);
                 (None, Some(sync))

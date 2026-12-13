@@ -342,7 +342,7 @@ impl Biome {
     pub fn filler_block(self) -> u8 {
         match self.base_id() {
             2 | 16 | 17 => BLOCK_SAND,
-            37 | 38 | 39 => BLOCK_STAINED_HARDENED_CLAY,
+            37..=39 => BLOCK_STAINED_HARDENED_CLAY,
             _ => BLOCK_DIRT,
         }
     }

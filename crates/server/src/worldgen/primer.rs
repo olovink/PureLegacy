@@ -41,14 +41,19 @@ impl ChunkPrimer {
 
     #[inline(always)]
     pub fn get_state(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
-        if x < 0 || x >= CHUNK_SIZE || z < 0 || z >= CHUNK_SIZE || y < 0 || y >= JAVA_HEIGHT {
+        if !(0..CHUNK_SIZE).contains(&x)
+            || !(0..CHUNK_SIZE).contains(&z)
+            || !(0..JAVA_HEIGHT).contains(&y)
+        {
             return (0, 0);
         }
         // SAFETY: bounds checked above.
         unsafe { *self.blocks.get_unchecked(block_index(x, y, z)) }
     }
 
-    /// Caller must guarantee coordinates are in bounds.
+    /// # Safety
+    ///
+    /// `x`/`z` must be in `0..CHUNK_SIZE` and `y` in `0..JAVA_HEIGHT`.
     #[inline(always)]
     pub unsafe fn get_state_unchecked(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
         *self.blocks.get_unchecked(block_index(x, y, z))
@@ -61,7 +66,10 @@ impl ChunkPrimer {
 
     #[inline(always)]
     pub fn set_state(&mut self, x: i32, y: i32, z: i32, block: u8, meta: u8) {
-        if x < 0 || x >= CHUNK_SIZE || z < 0 || z >= CHUNK_SIZE || y < 0 || y >= JAVA_HEIGHT {
+        if !(0..CHUNK_SIZE).contains(&x)
+            || !(0..CHUNK_SIZE).contains(&z)
+            || !(0..JAVA_HEIGHT).contains(&y)
+        {
             return;
         }
         // SAFETY: bounds checked above.
@@ -71,7 +79,9 @@ impl ChunkPrimer {
         }
     }
 
-    /// Caller must guarantee coordinates are in bounds.
+    /// # Safety
+    ///
+    /// `x`/`z` must be in `0..CHUNK_SIZE` and `y` in `0..JAVA_HEIGHT`.
     #[inline(always)]
     pub unsafe fn set_unchecked(&mut self, x: i32, y: i32, z: i32, block: u8) {
         *self.blocks.get_unchecked_mut(block_index(x, y, z)) = (block, 0);

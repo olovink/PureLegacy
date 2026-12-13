@@ -68,6 +68,7 @@ impl Player {
         !self.dead && self.health > 0
     }
 
+    /// Survival and adventure can take damage; creative/spectator cannot.
     pub fn can_take_damage(&self) -> bool {
         self.spawned && self.is_alive() && (self.is_survival() || self.is_adventure())
     }

@@ -12,27 +12,27 @@ fn payload_id(pkt: &[u8], id: u8) -> &[u8] {
 #[test]
 fn add_entity_layout() {
     let meta: Metadata = vec![];
-    let pkt = add_entity(
-        7,
-        9,
-        32,
-        (1.0, 2.0, 3.0),
-        (0.0, 0.0, 0.0),
-        10.0,
-        20.0,
-        &[Attribute {
+    let pkt = add_entity(AddEntityPacketInput {
+        entity_unique_id: 7,
+        entity_runtime_id: 9,
+        entity_type: 32,
+        pos: (1.0, 2.0, 3.0),
+        motion: (0.0, 0.0, 0.0),
+        pitch: 10.0,
+        yaw: 20.0,
+        attributes: &[Attribute {
             name: "minecraft:health",
             min: 0.0,
             value: 20.0,
             max: 20.0,
         }],
-        &meta,
-        &[EntityLink {
+        metadata: &meta,
+        links: &[EntityLink {
             from: 7,
             to: 9,
             link_type: LINK_TYPE_RIDE,
         }],
-    );
+    });
     let mut r = Reader::new(payload_id(&pkt, ids::ADD_ENTITY));
     assert_eq!(r.varlong().unwrap(), 7);
     assert_eq!(r.uvarlong().unwrap(), 9);
@@ -172,11 +172,11 @@ fn spawn_experience_orb_layout() {
 
 #[test]
 fn clientbound_map_item_data_full_layout() {
-    let pkt = clientbound_map_item_data_full(
-        5,
-        2,
-        &[1, 2],
-        &[MapDecoration {
+    let pkt = clientbound_map_item_data_full(MapItemDataInput {
+        map_id: 5,
+        scale: 2,
+        eids: &[1, 2],
+        decorations: &[MapDecoration {
             rot: 1,
             img: 2,
             x_offset: 3,
@@ -184,12 +184,12 @@ fn clientbound_map_item_data_full_layout() {
             label: "x".into(),
             color: 0x11223344,
         }],
-        1,
-        1,
-        0,
-        0,
-        &[0xAABBCCDD],
-    );
+        width: 1,
+        height: 1,
+        x_offset: 0,
+        y_offset: 0,
+        colors: &[0xAABBCCDD],
+    });
     let mut r = Reader::new(payload_id(&pkt, ids::CLIENTBOUND_MAP_ITEM_DATA));
     assert_eq!(r.varint().unwrap(), 5);
     let type_flags = r.uvarint().unwrap();
@@ -326,7 +326,17 @@ fn boss_event_unknown_6_layout() {
 
 #[test]
 fn update_trade_layout() {
-    let pkt = update_trade(1, 15, 2, 3, true, 4, 5, "Villager", &[0xAA]);
+    let pkt = update_trade(UpdateTradeInput {
+        window_id: 1,
+        window_type: 15,
+        varint1: 2,
+        varint2: 3,
+        is_willing: true,
+        trader_eid: 4,
+        player_eid: 5,
+        display_name: "Villager",
+        offers: &[0xAA],
+    });
     let mut r = Reader::new(payload_id(&pkt, ids::UPDATE_TRADE));
     assert_eq!(r.u8().unwrap(), 1);
     assert_eq!(r.u8().unwrap(), 15);
@@ -502,18 +512,18 @@ fn add_entity_roundtrip_full() {
         to: 20,
         link_type: LINK_TYPE_RIDE,
     }];
-    let pkt = add_entity(
-        10,
-        20,
-        93,
-        (1.0, 2.0, 3.0),
-        (0.1, 0.2, 0.3),
-        5.0,
-        6.0,
-        &attrs,
-        &meta,
-        &links,
-    );
+    let pkt = add_entity(AddEntityPacketInput {
+        entity_unique_id: 10,
+        entity_runtime_id: 20,
+        entity_type: 93,
+        pos: (1.0, 2.0, 3.0),
+        motion: (0.1, 0.2, 0.3),
+        pitch: 5.0,
+        yaw: 6.0,
+        attributes: &attrs,
+        metadata: &meta,
+        links: &links,
+    });
     let p = parse_add_entity(payload_id(&pkt, ids::ADD_ENTITY)).unwrap();
     assert_eq!(p.entity_unique_id, 10);
     assert_eq!(p.entity_runtime_id, 20);
@@ -844,14 +854,11 @@ fn simple_packet_parsers_roundtrip() {
         parse_set_difficulty(payload_id(&set_difficulty(2), ids::SET_DIFFICULTY)).unwrap(),
         2
     );
-    assert_eq!(
-        parse_set_commands_enabled(payload_id(
-            &set_commands_enabled(true),
-            ids::SET_COMMANDS_ENABLED
-        ))
-        .unwrap(),
-        true
-    );
+    assert!(parse_set_commands_enabled(payload_id(
+        &set_commands_enabled(true),
+        ids::SET_COMMANDS_ENABLED
+    ))
+    .unwrap());
     assert_eq!(
         parse_set_health(payload_id(&set_health(20), ids::SET_HEALTH)).unwrap(),
         20
@@ -893,14 +900,34 @@ fn simple_packet_parsers_roundtrip() {
         (5, 6)
     );
     // builder args: (eid,x,y,z,pitch,yaw,head_yaw,on_ground,teleported) but wire order is pitch,head_yaw,yaw
-    let me = move_entity(9, 1.0, 2.0, 3.0, 10, 20, 30, true, false);
-    let (eid, x, y, z, pitch, head_yaw, yaw, on_ground, teleported) =
-        parse_move_entity(payload_id(&me, ids::MOVE_ENTITY)).unwrap();
+    let me = move_entity(MoveEntityInput {
+        runtime_id: 9,
+        x: 1.0,
+        y: 2.0,
+        z: 3.0,
+        pitch: 10,
+        yaw: 20,
+        head_yaw: 30,
+        on_ground: true,
+        teleported: false,
+    });
+    let parsed = parse_move_entity(payload_id(&me, ids::MOVE_ENTITY)).unwrap();
     assert_eq!(
-        (eid, pitch, head_yaw, yaw, on_ground, teleported),
+        (
+            parsed.runtime_id,
+            parsed.pitch,
+            parsed.head_yaw,
+            parsed.yaw,
+            parsed.on_ground,
+            parsed.teleported,
+        ),
         (9, 10, 30, 20, true, false)
     );
-    assert!((x - 1.0).abs() < 0.001 && (y - 2.0).abs() < 0.001 && (z - 3.0).abs() < 0.001);
+    assert!(
+        (parsed.x - 1.0).abs() < 0.001
+            && (parsed.y - 2.0).abs() < 0.001
+            && (parsed.z - 3.0).abs() < 0.001
+    );
 }
 
 #[test]

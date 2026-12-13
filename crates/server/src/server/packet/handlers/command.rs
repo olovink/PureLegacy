@@ -24,8 +24,8 @@ impl Server {
                 if msg.is_empty() {
                     return Ok(());
                 }
-                if msg.starts_with('/') {
-                    self.handle_command(addr, &msg[1..]);
+                if let Some(command) = msg.strip_prefix('/') {
+                    self.handle_command(addr, command);
                     return Ok(());
                 }
                 self.broadcast(&[packets::text_chat(&name, &msg)], None);

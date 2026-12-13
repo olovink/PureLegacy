@@ -118,6 +118,12 @@ impl Hasher for FxHasher {
 pub type ModMap = HashMap<(i32, i32, i32), (u8, u8), BuildHasherDefault<FxHasher>>;
 type ModChunk = ModMap;
 type ModIndex = HashMap<(i32, i32), Arc<ModChunk>>;
+/// In-flight lazy chunk reads, keyed by chunk coordinate.
+type PendingStoredReads = Mutex<
+    HashMap<(i32, i32), std::sync::mpsc::Receiver<Option<crate::world_storage::RawBedrockChunk>>>,
+>;
+/// Serialized chunk payload plus the contents generation it belongs to.
+type SaveSnapshotEntry = (u64, Arc<[u8]>);
 /// Container block entities: position -> slots.
 pub type BlockEntityMap =
     HashMap<(i32, i32, i32), Vec<protocol::types::Item>, BuildHasherDefault<FxHasher>>;
@@ -186,12 +192,7 @@ pub struct World {
     /// world and is never evicted.
     stored_cache: Mutex<StoredChunkCache>,
     /// In-flight lazy chunk reads (non-blocking: the tick never waits on disk).
-    pending_stored: Mutex<
-        HashMap<
-            (i32, i32),
-            std::sync::mpsc::Receiver<Option<crate::world_storage::RawBedrockChunk>>,
-        >,
-    >,
+    pending_stored: PendingStoredReads,
     stored_cache_limit: usize,
     preload_world: bool,
     chunk_cache: HashMap<(i32, i32), Arc<[u8]>>,
@@ -224,7 +225,7 @@ pub struct World {
     save_inflight: HashMap<(i32, i32), u64>,
     /// Reusable serialized chunk snapshots keyed by save generation.
     /// Avoids rebuilding identical chunk payloads on save retries/flushes.
-    save_snapshots: HashMap<(i32, i32), (u64, Arc<[u8]>)>,
+    save_snapshots: HashMap<(i32, i32), SaveSnapshotEntry>,
     save_seq: u64,
     save_backoff_ticks: u8,
     storage: Option<crate::world_storage::StorageWorker>,
@@ -245,6 +246,20 @@ impl World {
     /// Storage loading remains the responsibility of [`World::open`], which
     /// currently selects the default overworld generator from LevelDB metadata.
     pub fn with_generator(generator: Arc<dyn ChunkGenerator>) -> Self {
+        Self::assembled(generator, None, None, true, usize::MAX, true)
+    }
+
+    /// Single construction path for in-memory and stored worlds; only the
+    /// storage wiring and cache limits differ between callers.
+    #[allow(clippy::too_many_arguments)]
+    fn assembled(
+        generator: Arc<dyn ChunkGenerator>,
+        storage: Option<crate::world_storage::StorageWorker>,
+        load_rx: Option<std::sync::mpsc::Receiver<crate::world_storage::LoadedWorldData>>,
+        preload_world: bool,
+        stored_cache_limit: usize,
+        world_loaded: bool,
+    ) -> Self {
         let (generation_workers, population_workers, chunk_data_workers) = chunk_worker_counts();
         Self {
             pop_worker: PopulationWorker::new(population_workers),
@@ -263,18 +278,18 @@ impl World {
                 clock: 0,
             }),
             pending_stored: Mutex::new(HashMap::new()),
-            stored_cache_limit: usize::MAX,
-            preload_world: true,
+            stored_cache_limit,
+            preload_world,
             chunk_cache: HashMap::new(),
             generated_cache: Mutex::new(HashMap::new()),
             pending_generation: std::collections::HashSet::new(),
             pending_chunk_data: std::collections::HashSet::new(),
             chunk_data_ver: HashMap::new(),
             pipeline: ChunkPipeline::new(POPULATION_QUEUE_SIZE),
-            load_rx: None,
+            load_rx,
             load_prepare_rx: None,
             load_install: None,
-            world_loaded: true,
+            world_loaded,
             load_total: 0,
             dirty_chunks: std::collections::HashSet::new(),
             pending_minecart_spawns: Vec::new(),
@@ -284,7 +299,7 @@ impl World {
             save_snapshots: HashMap::new(),
             save_seq: 0,
             save_backoff_ticks: 0,
-            storage: None,
+            storage,
         }
     }
 
@@ -314,52 +329,19 @@ impl World {
         ) {
             Ok(opened) => {
                 let generator: Arc<dyn ChunkGenerator> = Arc::new(WorldGenerator::new(opened.seed));
-                let (generation_workers, population_workers, chunk_data_workers) =
-                    chunk_worker_counts();
-                Self {
-                    pop_worker: PopulationWorker::new(population_workers),
-                    chunk_worker: ChunkGenWorker::new(Arc::clone(&generator), generation_workers),
-                    chunk_data_worker: crate::worldgen::chunk_data_worker::ChunkDataWorker::new(
-                        chunk_data_workers,
-                    ),
+                let stored_cache_limit = if preload {
+                    usize::MAX
+                } else {
+                    cached_chunks.max(16)
+                };
+                Self::assembled(
                     generator,
-                    modifications: ModIndex::new(),
-                    block_entities: BlockEntityMap::default(),
-                    entity_records: HashMap::default(),
-                    pending_entity_loads: Vec::new(),
-                    stored_index: HashMap::with_hasher(BuildHasherDefault::default()),
-                    stored_cache: Mutex::new(StoredChunkCache {
-                        map: HashMap::new(),
-                        clock: 0,
-                    }),
-                    pending_stored: Mutex::new(HashMap::new()),
-                    stored_cache_limit: if preload {
-                        usize::MAX
-                    } else {
-                        cached_chunks.max(16)
-                    },
-                    preload_world: preload,
-                    chunk_cache: HashMap::new(),
-                    generated_cache: Mutex::new(HashMap::new()),
-                    pending_generation: std::collections::HashSet::new(),
-                    pending_chunk_data: std::collections::HashSet::new(),
-                    chunk_data_ver: HashMap::new(),
-                    pipeline: ChunkPipeline::new(POPULATION_QUEUE_SIZE),
-                    load_rx: Some(opened.load_rx),
-                    load_prepare_rx: None,
-                    load_install: None,
-                    world_loaded: false,
-                    load_total: 0,
-                    dirty_chunks: std::collections::HashSet::new(),
-                    pending_minecart_spawns: Vec::new(),
-                    pending_container_spawns: Vec::new(),
-                    save_dirty: HashMap::new(),
-                    save_inflight: HashMap::new(),
-                    save_snapshots: HashMap::new(),
-                    save_seq: 0,
-                    save_backoff_ticks: 0,
-                    storage: Some(opened.worker),
-                }
+                    Some(opened.worker),
+                    Some(opened.load_rx),
+                    preload,
+                    stored_cache_limit,
+                    false,
+                )
             }
             Err(e) => {
                 tracing::warn!(

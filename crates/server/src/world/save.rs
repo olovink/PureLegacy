@@ -29,7 +29,6 @@ impl World {
     }
 
     /// Keep a failed generation pending unless a newer edit is already queued.
-
     pub(super) fn restore_save_dirty(&mut self, cx: i32, cz: i32, generation: u64) {
         match self.save_dirty.get(&(cx, cz)) {
             Some(&current) if current >= generation => {}
@@ -143,7 +142,6 @@ impl World {
     }
 
     /// Drain completed background base-chunk generations into the cache.
-
     pub fn poll_storage(&mut self) {
         self.poll_chunk_generation();
         let Some(storage) = self.storage.as_ref() else {
@@ -358,7 +356,11 @@ impl World {
         self.save_snapshots.clear();
         self.save_inflight.clear();
         if let Some(mut storage) = self.storage.take() {
-            storage.shutdown();
+            if !storage.shutdown() {
+                tracing::error!(
+                    "World storage worker did not shut down cleanly; recent writes may be lost"
+                );
+            }
         }
     }
 
@@ -385,7 +387,6 @@ impl World {
     }
 
     /// Storage counters for `/status` or periodic logging.
-
     pub fn storage_metrics(&self) -> Option<Arc<crate::world_storage::StorageMetrics>> {
         self.storage.as_ref().map(|storage| storage.metrics())
     }
@@ -461,7 +462,6 @@ impl World {
     }
 
     /// Drain chunks dirtied by block changes (population cross-border writes, etc).
-
     pub fn take_dirty_chunks(&mut self) -> Vec<(i32, i32)> {
         if self.dirty_chunks.is_empty() {
             return Vec::new();

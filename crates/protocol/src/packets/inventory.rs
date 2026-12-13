@@ -296,18 +296,33 @@ pub fn add_item(item: &Item) -> Vec<u8> {
 
 // ---- BossEvent (0x4c) ----------------------------------------------------
 
+/// Parameters for [`update_trade`].
+#[derive(Debug, Clone, Copy)]
+pub struct UpdateTradeInput<'a> {
+    pub window_id: u8,
+    pub window_type: u8,
+    pub varint1: i32,
+    pub varint2: i32,
+    pub is_willing: bool,
+    pub trader_eid: i64,
+    pub player_eid: i64,
+    pub display_name: &'a str,
+    pub offers: &'a [u8],
+}
+
 /// `UpdateTradePacket` (0x51). `offers` is raw NBT trade-list payload appended verbatim.
-pub fn update_trade(
-    window_id: u8,
-    window_type: u8,
-    varint1: i32,
-    varint2: i32,
-    is_willing: bool,
-    trader_eid: i64,
-    player_eid: i64,
-    display_name: &str,
-    offers: &[u8],
-) -> Vec<u8> {
+pub fn update_trade(input: UpdateTradeInput<'_>) -> Vec<u8> {
+    let UpdateTradeInput {
+        window_id,
+        window_type,
+        varint1,
+        varint2,
+        is_willing,
+        trader_eid,
+        player_eid,
+        display_name,
+        offers,
+    } = input;
     let mut w = Writer::with_id(ids::UPDATE_TRADE);
     w.u8(window_id);
     w.u8(window_type);

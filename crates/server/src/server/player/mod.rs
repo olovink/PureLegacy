@@ -43,6 +43,7 @@ pub const VOID_DAMAGE_Y: f32 = -8.0;
 /// - chunk view: `used_chunks`/`sent_chunks` + `load_queue`/`chunk_queue`
 /// - spawn/login lifecycle flags
 /// - position/inventory/permissions helpers
+///
 /// What a container window belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowOwner {
@@ -361,17 +362,9 @@ impl Player {
             .count();
     }
 
-    /// Clear transient movement state after a teleport/respawn.
-
     // --- Health / combat ---
 
-    /// Survival and adventure can take damage; creative/spectator cannot.
-
-    /// Reset connection-scoped state while keeping persisted player data.
-
     // --- Chunk view (LiteCore-like) ---
-
-    /// Rebuild the current view queue (used on radius change / hard resync).
 
     /// Rebuild the current view like LiteCore's `orderChunks`: the load queue
     /// is replaced from the new center, already-used chunks inside the view
@@ -388,10 +381,6 @@ impl Player {
         self.chunk_view_gen = self.chunk_view_gen.wrapping_add(1);
     }
 
-    /// On movement, replace pending work with the current view's nearest
-    /// chunks. Keeping out-of-view pending entries can starve the current
-    /// center during repeated movement.
-
     // --- Lifecycle ---
 
     pub fn start_breaking(&mut self, tick: i64, position: (i32, i32, i32)) {
@@ -405,28 +394,6 @@ impl Player {
     }
 
     // --- Gameplay / inventory ---
-
-    /// Inventory slot linked to the held hotbar slot; `None` when the link is
-    /// cleared (`-1`), matching PMMP's `getItemInHand()`.
-
-    /// Put `item` into the first empty inventory slot.
-
-    /// Whether the whole stack fits into existing stacks or empty slots.
-
-    /// Atomically add a full stack. Returns `false` (and changes nothing) when
-    /// the inventory cannot hold the whole stack.
-
-    /// Remove up to `count` matching items. Returns how many were removed.
-
-    /// Queue a protocol `ContainerSetSlot` transaction, following PMMP's
-    /// `SimpleTransactionGroup`: execute once source stacks still match and no
-    /// net-new items would be created (creative players bypass the balance).
-
-    /// Drop any half-finished transaction group. Returns `true` if one existed,
-    /// so the caller can resynchronise the client's predicted state.
-
-    /// Apply an armor slot change (window 120, slots 0..3). Uses the same
-    /// source/target validation as inventory transactions but against armor.
 
     fn can_execute_inventory_transaction(&self, creative: bool) -> bool {
         self.can_execute_mixed_transaction(creative)
@@ -467,31 +434,25 @@ impl Player {
     }
 }
 
-/// Repair hotbar links loaded from older saves: the legacy default was all
-/// `-1`, and malformed saves may contain duplicates. Missing/unlinked slots
-/// fall back to the identity link so the held item is defined after login.
-
-/// Vanilla-style fall damage: no damage up to 3 blocks, then 1 per block.
-
 fn match_inventory_items(need: &mut Vec<Item>, have: &mut Vec<Item>) {
     // Keep item identity, including raw NBT and placement/destroy restrictions.
-    for n in 0..need.len() {
+    for need_item in need.iter_mut() {
         let mut j = 0;
         while j < have.len() {
-            if need[n].id == have[j].id
-                && need[n].damage == have[j].damage
-                && need[n].nbt == have[j].nbt
-                && need[n].can_place_on == have[j].can_place_on
-                && need[n].can_destroy == have[j].can_destroy
+            if need_item.id == have[j].id
+                && need_item.damage == have[j].damage
+                && need_item.nbt == have[j].nbt
+                && need_item.can_place_on == have[j].can_place_on
+                && need_item.can_destroy == have[j].can_destroy
             {
-                let amount = need[n].count.min(have[j].count);
-                need[n].count -= amount;
+                let amount = need_item.count.min(have[j].count);
+                need_item.count -= amount;
                 have[j].count -= amount;
                 if have[j].count == 0 {
                     have.remove(j);
                     continue;
                 }
-                if need[n].count == 0 {
+                if need_item.count == 0 {
                     break;
                 }
             }

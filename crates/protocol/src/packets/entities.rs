@@ -140,17 +140,32 @@ pub fn player_list_remove(uuids: &[[u8; 16]]) -> Vec<u8> {
     w.into_vec()
 }
 
-pub fn add_player(
-    uuid: [u8; 16],
-    name: &str,
-    entity_unique_id: i64,
-    entity_runtime_id: u64,
-    pos: (f32, f32, f32),
-    pitch: f32,
-    yaw: f32,
-    item: &Item,
-    metadata: &Metadata,
-) -> Vec<u8> {
+/// Parameters for [`add_player`].
+#[derive(Debug, Clone, Copy)]
+pub struct AddPlayerInput<'a> {
+    pub uuid: [u8; 16],
+    pub name: &'a str,
+    pub entity_unique_id: i64,
+    pub entity_runtime_id: u64,
+    pub pos: (f32, f32, f32),
+    pub pitch: f32,
+    pub yaw: f32,
+    pub item: &'a Item,
+    pub metadata: &'a Metadata,
+}
+
+pub fn add_player(input: AddPlayerInput<'_>) -> Vec<u8> {
+    let AddPlayerInput {
+        uuid,
+        name,
+        entity_unique_id,
+        entity_runtime_id,
+        pos,
+        pitch,
+        yaw,
+        item,
+        metadata,
+    } = input;
     let mut w = Writer::with_id(ids::ADD_PLAYER);
     w.uuid_wire(&uuid);
     w.string(name);
@@ -167,30 +182,19 @@ pub fn add_player(
     w.into_vec()
 }
 
-pub fn move_player(
-    entity_runtime_id: u64,
-    x: f32,
-    y: f32,
-    z: f32,
-    pitch: f32,
-    yaw: f32,
-    head_yaw: f32,
-    mode: u8,
-    on_ground: bool,
-    other_eid: u64,
-) -> Vec<u8> {
+pub fn move_player(input: MovePlayerInput) -> Vec<u8> {
     let mut w = Writer::with_id(ids::MOVE_PLAYER);
-    w.uvarlong(entity_runtime_id);
-    w.vec3f(x, y, z);
-    w.le_f32(pitch);
-    w.le_f32(yaw);
-    w.le_f32(head_yaw);
-    w.u8(mode);
-    w.bool(on_ground);
-    w.uvarlong(other_eid);
-    if mode == 2 {
-        w.le_i32(0);
-        w.le_i32(0);
+    w.uvarlong(input.entity_runtime_id);
+    w.vec3f(input.position.0, input.position.1, input.position.2);
+    w.le_f32(input.pitch);
+    w.le_f32(input.yaw);
+    w.le_f32(input.head_yaw);
+    w.u8(input.mode);
+    w.bool(input.on_ground);
+    w.uvarlong(input.riding_runtime_id);
+    if input.mode == 2 {
+        w.le_i32(input.teleport_int1);
+        w.le_i32(input.teleport_int2);
     }
     w.into_vec()
 }
@@ -204,18 +208,19 @@ pub fn move_player_with_head_yaw(
     mode: u8,
     on_ground: bool,
 ) -> Vec<u8> {
-    move_player(
+    move_player(MovePlayerInput {
         entity_runtime_id,
-        pos.0,
-        pos.1,
-        pos.2,
+        position: pos,
         pitch,
         yaw,
         head_yaw,
+        body_yaw: head_yaw,
         mode,
         on_ground,
-        0,
-    )
+        riding_runtime_id: 0,
+        teleport_int1: 0,
+        teleport_int2: 0,
+    })
 }
 // TextPacket (0x09) types, protocol-113.
 
@@ -454,16 +459,40 @@ pub fn parse_set_entity_motion(payload: &[u8]) -> Result<(u64, f32, f32, f32)> {
     Ok((eid, x, y, z))
 }
 
-pub fn parse_move_entity(payload: &[u8]) -> Result<(u64, f32, f32, f32, u8, u8, u8, bool, bool)> {
+/// Decoded `MoveEntity` payload.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoveEntityInput {
+    pub runtime_id: u64,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub pitch: u8,
+    pub head_yaw: u8,
+    pub yaw: u8,
+    pub on_ground: bool,
+    pub teleported: bool,
+}
+
+pub fn parse_move_entity(payload: &[u8]) -> Result<MoveEntityInput> {
     let mut r = Reader::new(payload);
-    let eid = r.uvarlong()?;
+    let runtime_id = r.uvarlong()?;
     let (x, y, z) = r.vec3f()?;
     let pitch = r.u8()?;
     let head_yaw = r.u8()?;
     let yaw = r.u8()?;
     let on_ground = r.bool()?;
     let teleported = r.bool()?;
-    Ok((eid, x, y, z, pitch, head_yaw, yaw, on_ground, teleported))
+    Ok(MoveEntityInput {
+        runtime_id,
+        x,
+        y,
+        z,
+        pitch,
+        head_yaw,
+        yaw,
+        on_ground,
+        teleported,
+    })
 }
 
 pub fn parse_take_item_entity(payload: &[u8]) -> Result<(u64, u64)> {
@@ -480,45 +509,35 @@ pub fn set_entity_motion(entity_runtime_id: u64, x: f32, y: f32, z: f32) -> Vec<
     w.into_vec()
 }
 
-pub fn move_entity(
-    entity_runtime_id: u64,
-    x: f32,
-    y: f32,
-    z: f32,
-    pitch: u8,
-    yaw: u8,
-    head_yaw: u8,
-    on_ground: bool,
-    teleported: bool,
-) -> Vec<u8> {
+pub fn move_entity(input: MoveEntityInput) -> Vec<u8> {
     let mut w = Writer::with_id(ids::MOVE_ENTITY);
-    w.uvarlong(entity_runtime_id);
-    w.vec3f(x, y, z);
-    w.u8(pitch);
-    w.u8(head_yaw);
-    w.u8(yaw);
-    w.bool(on_ground);
-    w.bool(teleported);
+    w.uvarlong(input.runtime_id);
+    w.vec3f(input.x, input.y, input.z);
+    w.u8(input.pitch);
+    w.u8(input.head_yaw);
+    w.u8(input.yaw);
+    w.bool(input.on_ground);
+    w.bool(input.teleported);
     w.into_vec()
 }
 
-pub fn add_item_entity(
-    entity_unique_id: i64,
-    entity_runtime_id: u64,
-    item: &Item,
-    x: f32,
-    y: f32,
-    z: f32,
-    vx: f32,
-    vy: f32,
-    vz: f32,
-) -> Vec<u8> {
+/// Parameters for [`add_item_entity`].
+#[derive(Debug, Clone, Copy)]
+pub struct AddItemEntityInput<'a> {
+    pub entity_unique_id: i64,
+    pub entity_runtime_id: u64,
+    pub item: &'a Item,
+    pub pos: (f32, f32, f32),
+    pub velocity: (f32, f32, f32),
+}
+
+pub fn add_item_entity(input: AddItemEntityInput<'_>) -> Vec<u8> {
     let mut w = Writer::with_id(ids::ADD_ITEM_ENTITY);
-    w.varlong(entity_unique_id);
-    w.uvarlong(entity_runtime_id);
-    item.write(&mut w);
-    w.vec3f(x, y, z);
-    w.vec3f(vx, vy, vz);
+    w.varlong(input.entity_unique_id);
+    w.uvarlong(input.entity_runtime_id);
+    input.item.write(&mut w);
+    w.vec3f(input.pos.0, input.pos.1, input.pos.2);
+    w.vec3f(input.velocity.0, input.velocity.1, input.velocity.2);
     // 1.1.5 AddItemEntity has no metadata tail (LiteCore reference)
     w.into_vec()
 }
@@ -971,37 +990,41 @@ pub const LINK_TYPE_RIDE: u8 = 1;
 
 pub const LINK_TYPE_PASSENGER: u8 = 2;
 
+/// Parameters for [`add_entity`].
+#[derive(Debug, Clone, Copy)]
+pub struct AddEntityPacketInput<'a> {
+    pub entity_unique_id: i64,
+    pub entity_runtime_id: u64,
+    pub entity_type: u32,
+    pub pos: (f32, f32, f32),
+    pub motion: (f32, f32, f32),
+    pub pitch: f32,
+    pub yaw: f32,
+    pub attributes: &'a [Attribute<'a>],
+    pub metadata: &'a Metadata,
+    pub links: &'a [EntityLink],
+}
+
 /// `AddEntityPacket` (0x0d).
-pub fn add_entity(
-    entity_unique_id: i64,
-    entity_runtime_id: u64,
-    entity_type: u32,
-    pos: (f32, f32, f32),
-    motion: (f32, f32, f32),
-    pitch: f32,
-    yaw: f32,
-    attributes: &[Attribute<'_>],
-    metadata: &Metadata,
-    links: &[EntityLink],
-) -> Vec<u8> {
+pub fn add_entity(input: AddEntityPacketInput<'_>) -> Vec<u8> {
     let mut w = Writer::with_id(ids::ADD_ENTITY);
-    w.varlong(entity_unique_id);
-    w.uvarlong(entity_runtime_id);
-    w.uvarint(entity_type);
-    w.vec3f(pos.0, pos.1, pos.2);
-    w.vec3f(motion.0, motion.1, motion.2);
-    w.le_f32(pitch);
-    w.le_f32(yaw);
-    w.uvarint(attributes.len() as u32);
-    for a in attributes {
+    w.varlong(input.entity_unique_id);
+    w.uvarlong(input.entity_runtime_id);
+    w.uvarint(input.entity_type);
+    w.vec3f(input.pos.0, input.pos.1, input.pos.2);
+    w.vec3f(input.motion.0, input.motion.1, input.motion.2);
+    w.le_f32(input.pitch);
+    w.le_f32(input.yaw);
+    w.uvarint(input.attributes.len() as u32);
+    for a in input.attributes {
         w.string(a.name);
         w.le_f32(a.min);
         w.le_f32(a.value);
         w.le_f32(a.max);
     }
-    types::write_metadata(&mut w, metadata);
-    w.uvarint(links.len() as u32);
-    for l in links {
+    types::write_metadata(&mut w, input.metadata);
+    w.uvarint(input.links.len() as u32);
+    for l in input.links {
         w.varlong(l.from);
         w.varlong(l.to);
         w.u8(l.link_type);

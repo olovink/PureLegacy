@@ -1833,7 +1833,7 @@ fn build_start<W: GenWorld>(
             z,
             piece_seed,
         ))),
-        21 | 22 | 23 => pieces.push(ScatteredPiece::Jungle(JunglePyramid::new(
+        21..=23 => pieces.push(ScatteredPiece::Jungle(JunglePyramid::new(
             &mut random,
             x,
             z,

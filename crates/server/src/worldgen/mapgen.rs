@@ -82,7 +82,7 @@ fn has_water_near(
         for z in z_start..z_end {
             let mut y = y_end + 1;
             while y >= y_start - 1 {
-                if y >= 0 && y < JAVA_HEIGHT {
+                if (0..JAVA_HEIGHT).contains(&y) {
                     if is_water(primer.get(x, y, z)) {
                         return true;
                     }
@@ -487,11 +487,11 @@ fn ravine_add_tunnel(
     let mut wobble_velocity = 0.0f32;
 
     let mut stored_radius = 1.0f32;
-    for step in 0..256 {
+    for (step, radius) in radii.iter_mut().take(256).enumerate() {
         if step == 0 || random.next_int_bounded(3) == 0 {
             stored_radius = 1.0 + random.next_float() * random.next_float();
         }
-        radii[step] = stored_radius * stored_radius;
+        *radius = stored_radius * stored_radius;
     }
 
     for step in start..steps {

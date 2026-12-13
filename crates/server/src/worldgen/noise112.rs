@@ -67,9 +67,7 @@ impl NoiseGeneratorImproved {
 
         for l in 0..256usize {
             let j = random.next_int_bounded(256 - l as i32) as usize + l;
-            let k = permutations[l];
-            permutations[l] = permutations[j];
-            permutations[j] = k;
+            permutations.swap(l, j);
             permutations[l + 256] = permutations[l];
         }
 
@@ -392,8 +390,8 @@ impl NoiseGeneratorImproved {
                     let scaled = _mm256_mul_pd(res, inv_scale_v);
                     let mut tmp = [0.0f64; 4];
                     _mm256_storeu_pd(tmp.as_mut_ptr(), scaled);
-                    for k in 0..4 {
-                        *output.get_unchecked_mut(index + k) += tmp[k];
+                    for (k, &value) in tmp.iter().enumerate() {
+                        *output.get_unchecked_mut(index + k) += value;
                     }
                     index += 4;
                     j4 += 4;
@@ -627,9 +625,7 @@ impl NoiseGeneratorSimplex {
 
         for l in 0..256usize {
             let j = random.next_int_bounded(256 - l as i32) as usize + l;
-            let k = p[l];
-            p[l] = p[j];
-            p[j] = k;
+            p.swap(l, j);
             p[l + 256] = p[l];
         }
 

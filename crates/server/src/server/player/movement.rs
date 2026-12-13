@@ -14,6 +14,7 @@ impl Player {
         self.pitch = pitch.clamp(-90.0, 90.0);
     }
 
+    /// Clear transient movement state after a teleport/respawn.
     pub fn reset_movement_state(&mut self) {
         self.on_ground = false;
         self.riding_runtime_id = 0;

@@ -121,8 +121,11 @@ pub fn encode_entities(entities: &[(u8, f32, f32, f32, Vec<Item>)]) -> Vec<u8> {
     out
 }
 
+/// One persisted entity: kind, position, container slots.
+pub type DecodedEntity = (u8, f32, f32, f32, Vec<Item>);
+
 /// Decode the entities of one chunk.
-pub fn decode_entities(bytes: &[u8]) -> Option<Vec<(u8, f32, f32, f32, Vec<Item>)>> {
+pub fn decode_entities(bytes: &[u8]) -> Option<Vec<DecodedEntity>> {
     let mut off = 0usize;
     let count = read_u16(bytes, &mut off)? as usize;
     let mut out = Vec::with_capacity(count.min(1024));

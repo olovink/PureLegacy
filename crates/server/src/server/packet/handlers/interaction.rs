@@ -68,16 +68,16 @@ impl Server {
         let i = packets::parse_level_sound_event(body).map_err(|e| e.to_string())?;
         if let Some(p) = self.players.get(&addr) {
             if p.is_spawned() {
-                let pkt = packets::level_sound_event(
-                    i.sound,
-                    i.x,
-                    i.y,
-                    i.z,
-                    i.extra_data,
-                    i.pitch,
-                    i.unknown_bool,
-                    i.disable_relative_volume,
-                );
+                let pkt = packets::level_sound_event(packets::LevelSoundEventInput {
+                    sound: i.sound,
+                    x: i.x,
+                    y: i.y,
+                    z: i.z,
+                    extra_data: i.extra_data,
+                    pitch: i.pitch,
+                    unknown_bool: i.unknown_bool,
+                    disable_relative_volume: i.disable_relative_volume,
+                });
                 self.broadcast(&[pkt], Some(addr));
             }
         }

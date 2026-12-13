@@ -82,23 +82,19 @@ impl Entity {
         unique_id: i64,
         runtime_id: u64,
         item: Item,
-        x: f32,
-        y: f32,
-        z: f32,
-        vx: f32,
-        vy: f32,
-        vz: f32,
+        pos: (f32, f32, f32),
+        velocity: (f32, f32, f32),
     ) -> Self {
         Self {
             unique_id,
             runtime_id,
             kind: EntityKind::Item,
-            x,
-            y,
-            z,
-            vx,
-            vy,
-            vz,
+            x: pos.0,
+            y: pos.1,
+            z: pos.2,
+            vx: velocity.0,
+            vy: velocity.1,
+            vz: velocity.2,
             age: 0,
             on_ground: false,
             item: Some(item),
@@ -141,17 +137,13 @@ impl Entity {
         match self.kind {
             EntityKind::Item => {
                 let item = self.item.clone().unwrap_or(Item::AIR);
-                let add = packets::add_item_entity(
-                    self.unique_id,
-                    self.runtime_id,
-                    &item,
-                    self.x,
-                    self.y,
-                    self.z,
-                    self.vx,
-                    self.vy,
-                    self.vz,
-                );
+                let add = packets::add_item_entity(packets::AddItemEntityInput {
+                    entity_unique_id: self.unique_id,
+                    entity_runtime_id: self.runtime_id,
+                    item: &item,
+                    pos: (self.x, self.y, self.z),
+                    velocity: (self.vx, self.vy, self.vz),
+                });
                 // LiteCore's Item::spawnTo sends AddItemEntity followed by
                 // the normal Entity metadata packet. Metadata is not part of
                 // the AddItemEntity wire format.
@@ -159,18 +151,18 @@ impl Entity {
                 vec![add, metadata]
             }
             EntityKind::MinecartChest => {
-                let add = packets::add_entity(
-                    self.unique_id,
-                    self.runtime_id,
-                    ENTITY_TYPE_MINECART_CHEST,
-                    (self.x, self.y, self.z),
-                    (0.0, 0.0, 0.0),
-                    0.0,
-                    0.0,
-                    &[],
-                    &metadata,
-                    &[],
-                );
+                let add = packets::add_entity(packets::AddEntityPacketInput {
+                    entity_unique_id: self.unique_id,
+                    entity_runtime_id: self.runtime_id,
+                    entity_type: ENTITY_TYPE_MINECART_CHEST,
+                    pos: (self.x, self.y, self.z),
+                    motion: (0.0, 0.0, 0.0),
+                    pitch: 0.0,
+                    yaw: 0.0,
+                    attributes: &[],
+                    metadata: &metadata,
+                    links: &[],
+                });
                 vec![add]
             }
         }
@@ -290,7 +282,7 @@ impl EntityManager {
         }
 
         let (unique_id, runtime_id) = self.ids.allocate();
-        let entity = Entity::new_item(unique_id, runtime_id, remaining, x, y, z, vx, vy, vz);
+        let entity = Entity::new_item(unique_id, runtime_id, remaining, (x, y, z), (vx, vy, vz));
         self.insert(entity);
         unique_id
     }
@@ -888,17 +880,17 @@ impl Server {
             if moved.age % ITEM_POSITION_PACKET_INTERVAL_TICKS != 0 {
                 continue;
             }
-            let pkt: Arc<[u8]> = packets::move_entity(
-                moved.runtime_id,
-                moved.x,
-                moved.y,
-                moved.z,
-                moved.pitch,
-                moved.yaw,
-                moved.head_yaw,
-                moved.on_ground,
-                false,
-            )
+            let pkt: Arc<[u8]> = packets::move_entity(packets::MoveEntityInput {
+                runtime_id: moved.runtime_id,
+                x: moved.x,
+                y: moved.y,
+                z: moved.z,
+                pitch: moved.pitch,
+                head_yaw: moved.head_yaw,
+                yaw: moved.yaw,
+                on_ground: moved.on_ground,
+                teleported: false,
+            })
             .into();
             for addr in self.entities.known_players(moved.unique_id) {
                 self.send_mcpe_shared_one(addr, Arc::clone(&pkt));
@@ -945,7 +937,8 @@ impl Server {
     /// Try to pick up nearby item entities. The inventory check is done before
     /// removing the entity, so a full inventory leaves the stack in the world.
     fn tick_item_pickups(&mut self) {
-        let candidates: Vec<(i64, Item, (i32, i32), f32, f32, f32)> = self
+        type PickupCandidate = (i64, Item, (i32, i32), f32, f32, f32);
+        let candidates: Vec<PickupCandidate> = self
             .entities
             .items()
             .filter(|e| e.age >= ITEM_PICKUP_DELAY)

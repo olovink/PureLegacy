@@ -2,6 +2,7 @@
 
 use super::MAX_HEALTH;
 
+/// Vanilla-style fall damage: no damage up to 3 blocks, then 1 per block.
 pub fn fall_damage(distance: f32) -> i32 {
     if distance <= 3.0 {
         0

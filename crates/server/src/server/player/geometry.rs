@@ -12,6 +12,9 @@ pub fn face_offset(face: i32) -> (i32, i32, i32) {
     }
 }
 
+/// Repair hotbar links loaded from older saves: the legacy default was all
+/// `-1`, and malformed saves may contain duplicates. Missing/unlinked slots
+/// fall back to the identity link so the held item is defined after login.
 pub fn normalize_hotbar(mut hotbar: [i32; 9]) -> [i32; 9] {
     if hotbar.iter().all(|&mapped| mapped < 0) {
         return std::array::from_fn(|i| i as i32);

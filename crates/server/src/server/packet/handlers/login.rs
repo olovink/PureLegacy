@@ -159,15 +159,16 @@ impl Server {
             player.set_op(true);
             self.admin.add_op(&name);
         }
-        if self.config.whitelist || self.admin.whitelist_enabled() {
-            if !self.admin.is_whitelisted(&name) && !player.is_op {
-                self.send_mcpe_one(
-                    addr,
-                    packets::disconnect("You are not whitelisted on this server"),
-                );
-                self.rak.disconnect(&addr);
-                return Ok(());
-            }
+        if (self.config.whitelist || self.admin.whitelist_enabled())
+            && !self.admin.is_whitelisted(&name)
+            && !player.is_op
+        {
+            self.send_mcpe_one(
+                addr,
+                packets::disconnect("You are not whitelisted on this server"),
+            );
+            self.rak.disconnect(&addr);
+            return Ok(());
         }
         self.players.insert(addr, player);
         info!(
@@ -283,17 +284,17 @@ impl Server {
             creative_items()
         };
         let mut pkts = vec![
-            packets::start_game(
-                entity_id,
-                runtime_id,
+            packets::start_game(packets::StartGameInput {
+                entity_unique_id: entity_id,
+                entity_runtime_id: runtime_id,
                 gamemode,
-                (x, y, z),
+                pos: (x, y, z),
                 pitch,
                 yaw,
-                (sx as i32, sy as i32, sz as i32),
-                &self.config.name,
-                self.tick,
-            ),
+                spawn: (sx as i32, sy as i32, sz as i32),
+                level_name: &self.config.name,
+                time: self.tick,
+            }),
             packets::set_time(self.world_time),
             packets::update_attributes(runtime_id),
             packets::set_entity_data(runtime_id, &metadata),
@@ -424,17 +425,17 @@ impl Server {
                 packets::set_health(health),
             ],
         );
-        let self_add = packets::add_player(
-            uuid_wire,
-            &name,
-            entity_id,
-            runtime_id,
-            (x, y, z),
+        let self_add = packets::add_player(packets::AddPlayerInput {
+            uuid: uuid_wire,
+            name: &name,
+            entity_unique_id: entity_id,
+            entity_runtime_id: runtime_id,
+            pos: (x, y, z),
             pitch,
             yaw,
-            &held_item,
-            &metadata,
-        );
+            item: &held_item,
+            metadata: &metadata,
+        });
         let mut others = Vec::new();
         let mut other_addrs = Vec::new();
         let self_armor_pkt = packets::mob_armor_equipment(runtime_id, &armor);
@@ -443,17 +444,17 @@ impl Server {
                 continue;
             }
             other_addrs.push(*oa);
-            others.push(packets::add_player(
-                op.uuid_wire,
-                &op.name,
-                op.entity_id,
-                op.runtime_id,
-                (op.x, op.eye_y(), op.z),
-                op.pitch,
-                op.yaw,
-                &op.held_item(),
-                &op.metadata(),
-            ));
+            others.push(packets::add_player(packets::AddPlayerInput {
+                uuid: op.uuid_wire,
+                name: &op.name,
+                entity_unique_id: op.entity_id,
+                entity_runtime_id: op.runtime_id,
+                pos: (op.x, op.eye_y(), op.z),
+                pitch: op.pitch,
+                yaw: op.yaw,
+                item: &op.held_item(),
+                metadata: &op.metadata(),
+            }));
             others.push(packets::mob_armor_equipment(op.runtime_id, &op.armor));
         }
         for oa in other_addrs {
@@ -738,7 +739,6 @@ impl Server {
     /// Requeue chunks in original order at the front and clear their
     /// `sent_chunks` marks, so a later `stream_chunks` re-sends them.
     /// Nothing is dropped.
-
     fn requeue_chunks_front(&mut self, addr: SocketAddr, chunks: &[(i32, i32)]) {
         if let Some(p) = self.players.get_mut(&addr) {
             p.requeue_chunks_front(chunks);

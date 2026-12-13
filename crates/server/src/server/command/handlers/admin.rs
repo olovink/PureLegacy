@@ -10,7 +10,7 @@ pub(in crate::server::command) fn cmd_op(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let target = args.get(0).copied().unwrap_or("");
+    let target = args.first().copied().unwrap_or("");
     if target.is_empty() {
         origin.reply_t(server, "admin.usage_op_player");
         return false;
@@ -60,7 +60,7 @@ pub(in crate::server::command) fn cmd_deop(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let target = args.get(0).copied().unwrap_or("");
+    let target = args.first().copied().unwrap_or("");
     if target.is_empty() {
         origin.reply_t(server, "admin.usage_deop_player");
         return false;
@@ -116,7 +116,7 @@ pub(in crate::server::command) fn cmd_ban(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let target = args.get(0).copied().unwrap_or("").trim();
+    let target = args.first().copied().unwrap_or("").trim();
     if target.is_empty() {
         origin.reply_t(server, "admin.usage_ban_player_reason");
         return false;
@@ -157,7 +157,7 @@ pub(in crate::server::command) fn cmd_pardon(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let target = args.get(0).copied().unwrap_or("").trim();
+    let target = args.first().copied().unwrap_or("").trim();
     if target.is_empty() {
         origin.reply_t(server, "admin.usage_pardon_player");
         return false;
@@ -180,7 +180,7 @@ pub(in crate::server::command) fn cmd_ban_ip(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let target = args.get(0).copied().unwrap_or("").trim();
+    let target = args.first().copied().unwrap_or("").trim();
     if target.is_empty() {
         origin.reply_t(server, "admin.usage_ban_ip_ip_player");
         return false;
@@ -237,7 +237,7 @@ pub(in crate::server::command) fn cmd_pardon_ip(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let target = args.get(0).copied().unwrap_or("").trim();
+    let target = args.first().copied().unwrap_or("").trim();
     if target.is_empty() {
         origin.reply_t(server, "admin.usage_pardon_ip_ip");
         return false;
@@ -261,7 +261,7 @@ pub(in crate::server::command) fn cmd_banlist(
     args: &[&str],
 ) -> bool {
     let kind = args
-        .get(0)
+        .first()
         .copied()
         .unwrap_or("players")
         .to_ascii_lowercase();
@@ -306,7 +306,7 @@ pub(in crate::server::command) fn cmd_whitelist(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let action = args.get(0).copied().unwrap_or("").to_ascii_lowercase();
+    let action = args.first().copied().unwrap_or("").to_ascii_lowercase();
     match action.as_str() {
         "on" | "enable" | "true" => {
             server.config.whitelist = true;
@@ -387,7 +387,7 @@ pub(in crate::server::command) fn cmd_perm(
     origin: &mut CommandOrigin<'_>,
     args: &[&str],
 ) -> bool {
-    let target = args.get(0).copied().unwrap_or("").trim();
+    let target = args.first().copied().unwrap_or("").trim();
     let action = args.get(1).copied().unwrap_or("list").to_ascii_lowercase();
     if target.is_empty() {
         origin.reply_t(server, "admin.usage_perm_player_add_remove");

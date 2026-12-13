@@ -28,8 +28,10 @@ pub struct HellGenerator {
 
 impl HellGenerator {
     pub fn new(seed: i64) -> Self {
-        let mut settings = ChunkGeneratorSettings::default();
-        settings.sea_level = 32;
+        let settings = ChunkGeneratorSettings {
+            sea_level: 32,
+            ..Default::default()
+        };
         let mut random = JavaRandom::new(seed);
         let low = NoiseGeneratorOctaves::new(&mut random, 16);
         let high = NoiseGeneratorOctaves::new(&mut random, 16);
@@ -79,11 +81,11 @@ impl HellGenerator {
         let mut out = vec![0.0; len];
         let mut idx = 0;
         for _ in 0..(XZ * XZ) {
-            for gy in 0..Y {
+            for (gy, &vertical_value) in vertical.iter().enumerate() {
                 let a = low[idx] / 512.0;
                 let b = high[idx] / 512.0;
                 let blend = (selector[idx] / 10.0 + 1.0) / 2.0;
-                let mut d = a + (b - a) * blend - vertical[gy];
+                let mut d = a + (b - a) * blend - vertical_value;
                 if gy > Y - 4 {
                     let fade = (((gy - (Y - 4)) as f32) / 3.0) as f64;
                     d = d * (1.0 - fade) - 10.0 * fade;
@@ -291,8 +293,10 @@ pub enum GeneratorKind {
 
 impl EndGenerator {
     pub fn new(seed: i64) -> Self {
-        let mut settings = ChunkGeneratorSettings::default();
-        settings.sea_level = 0;
+        let settings = ChunkGeneratorSettings {
+            sea_level: 0,
+            ..Default::default()
+        };
         let mut random = JavaRandom::new(seed);
         let low = NoiseGeneratorOctaves::new(&mut random, 16);
         let high = NoiseGeneratorOctaves::new(&mut random, 16);

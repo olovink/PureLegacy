@@ -1,5 +1,10 @@
 use super::*;
 
+type ConvertedChunk = (
+    (i32, i32),
+    (crate::worldgen::generator::GeneratedChunk, bool),
+);
+
 pub(super) struct PreparedLoadedWorld {
     legacy_seed: Option<u32>,
     populated: std::collections::HashSet<(i32, i32)>,
@@ -49,10 +54,7 @@ fn prepare_loaded_world(
         .map(|n| n.get())
         .unwrap_or(1)
         .clamp(1, 8);
-    let mut converted: Vec<(
-        (i32, i32),
-        (crate::worldgen::generator::GeneratedChunk, bool),
-    )> = Vec::with_capacity(chunks.len());
+    let mut converted: Vec<ConvertedChunk> = Vec::with_capacity(chunks.len());
 
     if workers <= 1 || chunks.len() < 64 {
         for chunk in chunks {
@@ -76,12 +78,7 @@ fn prepare_loaded_world(
             parts.push(part);
         }
 
-        let mut out_parts: Vec<
-            Vec<(
-                (i32, i32),
-                (crate::worldgen::generator::GeneratedChunk, bool),
-            )>,
-        > = Vec::with_capacity(parts.len());
+        let mut out_parts: Vec<Vec<ConvertedChunk>> = Vec::with_capacity(parts.len());
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(parts.len());
             for part in parts {

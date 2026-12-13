@@ -228,16 +228,17 @@ pub fn parse_level_event(payload: &[u8]) -> Result<(i32, f32, f32, f32, i32)> {
     Ok((event_id, x, y, z, data))
 }
 
-pub fn level_sound_event(
-    sound: u8,
-    x: f32,
-    y: f32,
-    z: f32,
-    extra_data: i32,
-    pitch: i32,
-    unknown_bool: bool,
-    disable_relative_volume: bool,
-) -> Vec<u8> {
+pub fn level_sound_event(input: LevelSoundEventInput) -> Vec<u8> {
+    let LevelSoundEventInput {
+        sound,
+        x,
+        y,
+        z,
+        extra_data,
+        pitch,
+        unknown_bool,
+        disable_relative_volume,
+    } = input;
     let mut w = Writer::with_id(ids::LEVEL_SOUND_EVENT);
     w.u8(sound);
     w.vec3f(x, y, z);
@@ -643,18 +644,33 @@ pub struct MapDecoration {
     pub color: u32,
 }
 
+/// Parameters for [`clientbound_map_item_data_full`].
+#[derive(Debug, Clone, Copy)]
+pub struct MapItemDataInput<'a> {
+    pub map_id: i32,
+    pub scale: u8,
+    pub eids: &'a [i32],
+    pub decorations: &'a [MapDecoration],
+    pub width: i32,
+    pub height: i32,
+    pub x_offset: i32,
+    pub y_offset: i32,
+    pub colors: &'a [u32],
+}
+
 /// `ClientboundMapItemDataPacket` (0x43), full protocol-113 layout.
-pub fn clientbound_map_item_data_full(
-    map_id: i32,
-    scale: u8,
-    eids: &[i32],
-    decorations: &[MapDecoration],
-    width: i32,
-    height: i32,
-    x_offset: i32,
-    y_offset: i32,
-    colors: &[u32],
-) -> Vec<u8> {
+pub fn clientbound_map_item_data_full(input: MapItemDataInput<'_>) -> Vec<u8> {
+    let MapItemDataInput {
+        map_id,
+        scale,
+        eids,
+        decorations,
+        width,
+        height,
+        x_offset,
+        y_offset,
+        colors,
+    } = input;
     let mut w = Writer::with_id(ids::CLIENTBOUND_MAP_ITEM_DATA);
     w.varint(map_id);
     let mut type_flags = 0u32;

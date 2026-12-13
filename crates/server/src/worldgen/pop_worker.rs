@@ -70,13 +70,15 @@ impl PopulationWorker {
         }
     }
 
-    pub fn enqueue(&self, job: PopJob) -> Result<(), PopJob> {
+    /// Queue one population job. On failure only the ticket is returned: the
+    /// job payload is dropped and the caller must release the pipeline locks.
+    pub fn enqueue(&self, job: PopJob) -> Result<(), PopulationTicket> {
         let Some(tx) = &self.tx else {
-            return Err(job);
+            return Err(job.ticket);
         };
         match tx.try_send(job) {
             Ok(()) => Ok(()),
-            Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) => Err(job),
+            Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) => Err(job.ticket),
         }
     }
 

@@ -102,7 +102,6 @@ impl Server {
     /// teleport path used by `/spawn` and `/tp` (clamping + chunk reorder).
     /// Apply authoritative damage to a player. Survival/adventure only; when
     /// health reaches zero the inventory is dropped and a death event is sent.
-
     pub(super) fn handle_move_player(
         &mut self,
         addr: SocketAddr,

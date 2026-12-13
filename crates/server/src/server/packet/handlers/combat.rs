@@ -169,7 +169,6 @@ impl Server {
 
     /// Environmental damage: void and lava, checked at 20 Hz with a 0.5 s
     /// cadence per source (4 damage = 2 hearts every 10 ticks).
-
     pub(crate) fn tick_player_damage(&mut self) {
         let _prof = crate::profiler::scope("server.tick_player_damage");
         let world = &self.world;

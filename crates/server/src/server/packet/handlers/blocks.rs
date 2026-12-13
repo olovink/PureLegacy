@@ -594,7 +594,7 @@ impl Server {
             by.saturating_add(oy),
             bz.saturating_add(oz),
         );
-        if ty < 0 || ty >= crate::world::WORLD_HEIGHT {
+        if !(0..crate::world::WORLD_HEIGHT).contains(&ty) {
             return Ok(());
         }
         // Only actual block items can be placed; tools/other items must not

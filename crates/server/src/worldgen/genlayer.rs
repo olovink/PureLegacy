@@ -116,7 +116,7 @@ struct LayerImpl {
 }
 
 impl LayerImpl {
-    fn new(seed: i64, kind: Kind, parents: Vec<Arc<dyn Layer>>) -> Arc<dyn Layer> {
+    fn make(seed: i64, kind: Kind, parents: Vec<Arc<dyn Layer>>) -> Arc<dyn Layer> {
         Arc::new(Self {
             base_seed: initial_base_seed(seed),
             parents,
@@ -156,6 +156,9 @@ fn select_random(random: &mut LayerRandom, values: &[i32]) -> i32 {
     values[random.next_int(values.len() as i32) as usize]
 }
 
+// Mirrors vanilla `LayerUtil.selectModeOrRandom`: the repeated `a` branches
+// are distinct tie-breaking cases and must not be merged.
+#[allow(clippy::if_same_then_else)]
 fn select_mode_or_random(random: &mut LayerRandom, a: i32, b: i32, c: i32, d: i32) -> i32 {
     if b == c && c == d {
         b
@@ -996,11 +999,10 @@ impl Layer for LayerImpl {
                                 } else {
                                     output[index] = center;
                                 }
-                            } else if [n, e, w, s].iter().any(|v| is_oceanic(*v)) {
-                                output[index] = center;
-                            } else if [n, e, w, s]
-                                .iter()
-                                .all(|v| Biome::from_raw_id(*v).is_mesa())
+                            } else if [n, e, w, s].iter().any(|v| is_oceanic(*v))
+                                || [n, e, w, s]
+                                    .iter()
+                                    .all(|v| Biome::from_raw_id(*v).is_mesa())
                             {
                                 output[index] = center;
                             } else {
@@ -1118,7 +1120,7 @@ fn river_filter(value: i32) -> i32 {
 fn magnify(seed: i64, layer: Arc<dyn Layer>, times: i32) -> Arc<dyn Layer> {
     let mut current = layer;
     for i in 0..times {
-        current = LayerImpl::new(seed + i as i64, Kind::Zoom, vec![current]);
+        current = LayerImpl::make(seed + i as i64, Kind::Zoom, vec![current]);
     }
     current
 }
@@ -1129,60 +1131,60 @@ fn initialize_all_biome_generators(
     river_size: i32,
     fixed_biome: i32,
 ) -> (Arc<dyn Layer>, Arc<dyn Layer>) {
-    let island = LayerImpl::new(1, Kind::Island, vec![]);
-    let fuzzy = LayerImpl::new(LAYER_SEED_FUZZY_ZOOM, Kind::FuzzyZoom, vec![island]);
-    let add_island = LayerImpl::new(1, Kind::AddIsland, vec![fuzzy]);
-    let zoom = LayerImpl::new(LAYER_SEED_ZOOM_1, Kind::Zoom, vec![add_island]);
-    let add_island1 = LayerImpl::new(2, Kind::AddIsland, vec![zoom]);
-    let add_island1 = LayerImpl::new(LAYER_SEED_ADD_ISLAND, Kind::AddIsland, vec![add_island1]);
-    let add_island1 = LayerImpl::new(70, Kind::AddIsland, vec![add_island1]);
-    let remove_ocean = LayerImpl::new(2, Kind::RemoveTooMuchOcean, vec![add_island1]);
-    let add_snow = LayerImpl::new(2, Kind::AddSnow, vec![remove_ocean]);
-    let add_island2 = LayerImpl::new(3, Kind::AddIsland, vec![add_snow]);
-    let edge = LayerImpl::new(2, Kind::Edge(EdgeMode::CoolWarm), vec![add_island2]);
-    let edge = LayerImpl::new(2, Kind::Edge(EdgeMode::HeatIce), vec![edge]);
-    let edge = LayerImpl::new(3, Kind::Edge(EdgeMode::Special), vec![edge]);
-    let zoom1 = LayerImpl::new(LAYER_SEED_ZOOM_2, Kind::Zoom, vec![edge]);
-    let zoom1 = LayerImpl::new(LAYER_SEED_ZOOM_3, Kind::Zoom, vec![zoom1]);
-    let add_island3 = LayerImpl::new(4, Kind::AddIsland, vec![zoom1]);
-    let mushroom = LayerImpl::new(5, Kind::AddMushroomIsland, vec![add_island3]);
-    let deep_ocean = LayerImpl::new(4, Kind::DeepOcean, vec![mushroom]);
+    let island = LayerImpl::make(1, Kind::Island, vec![]);
+    let fuzzy = LayerImpl::make(LAYER_SEED_FUZZY_ZOOM, Kind::FuzzyZoom, vec![island]);
+    let add_island = LayerImpl::make(1, Kind::AddIsland, vec![fuzzy]);
+    let zoom = LayerImpl::make(LAYER_SEED_ZOOM_1, Kind::Zoom, vec![add_island]);
+    let add_island1 = LayerImpl::make(2, Kind::AddIsland, vec![zoom]);
+    let add_island1 = LayerImpl::make(LAYER_SEED_ADD_ISLAND, Kind::AddIsland, vec![add_island1]);
+    let add_island1 = LayerImpl::make(70, Kind::AddIsland, vec![add_island1]);
+    let remove_ocean = LayerImpl::make(2, Kind::RemoveTooMuchOcean, vec![add_island1]);
+    let add_snow = LayerImpl::make(2, Kind::AddSnow, vec![remove_ocean]);
+    let add_island2 = LayerImpl::make(3, Kind::AddIsland, vec![add_snow]);
+    let edge = LayerImpl::make(2, Kind::Edge(EdgeMode::CoolWarm), vec![add_island2]);
+    let edge = LayerImpl::make(2, Kind::Edge(EdgeMode::HeatIce), vec![edge]);
+    let edge = LayerImpl::make(3, Kind::Edge(EdgeMode::Special), vec![edge]);
+    let zoom1 = LayerImpl::make(LAYER_SEED_ZOOM_2, Kind::Zoom, vec![edge]);
+    let zoom1 = LayerImpl::make(LAYER_SEED_ZOOM_3, Kind::Zoom, vec![zoom1]);
+    let add_island3 = LayerImpl::make(4, Kind::AddIsland, vec![zoom1]);
+    let mushroom = LayerImpl::make(5, Kind::AddMushroomIsland, vec![add_island3]);
+    let deep_ocean = LayerImpl::make(4, Kind::DeepOcean, vec![mushroom]);
 
     let land = magnify(LAYER_SEED_BASE_ZOOM, deep_ocean, 0);
     let magnified_land = magnify(LAYER_SEED_BASE_ZOOM, land.clone(), 0);
-    let river_init = LayerImpl::new(LAYER_SEED_RIVER_INIT, Kind::RiverInit, vec![magnified_land]);
-    let biome = LayerImpl::new(LAYER_SEED_BIOME, Kind::Biome { fixed_biome }, vec![land]);
+    let river_init = LayerImpl::make(LAYER_SEED_RIVER_INIT, Kind::RiverInit, vec![magnified_land]);
+    let biome = LayerImpl::make(LAYER_SEED_BIOME, Kind::Biome { fixed_biome }, vec![land]);
     let biome_zoom = magnify(LAYER_SEED_BASE_ZOOM, biome, 2);
-    let biome_edge = LayerImpl::new(LAYER_SEED_BASE_ZOOM, Kind::BiomeEdge, vec![biome_zoom]);
+    let biome_edge = LayerImpl::make(LAYER_SEED_BASE_ZOOM, Kind::BiomeEdge, vec![biome_zoom]);
     let river_zoom = magnify(LAYER_SEED_BASE_ZOOM, river_init.clone(), 2);
-    let hills = LayerImpl::new(
+    let hills = LayerImpl::make(
         LAYER_SEED_BASE_ZOOM,
         Kind::Hills,
         vec![biome_edge, river_zoom],
     );
     let mut river_zoom = magnify(LAYER_SEED_BASE_ZOOM, river_init, 2);
     river_zoom = magnify(LAYER_SEED_BASE_ZOOM, river_zoom, river_size);
-    let river = LayerImpl::new(1, Kind::River, vec![river_zoom]);
-    let smooth_river = LayerImpl::new(LAYER_SEED_BASE_ZOOM, Kind::Smooth, vec![river]);
-    let mut hills = LayerImpl::new(LAYER_SEED_RARE_BIOME, Kind::RareBiome, vec![hills]);
+    let river = LayerImpl::make(1, Kind::River, vec![river_zoom]);
+    let smooth_river = LayerImpl::make(LAYER_SEED_BASE_ZOOM, Kind::Smooth, vec![river]);
+    let mut hills = LayerImpl::make(LAYER_SEED_RARE_BIOME, Kind::RareBiome, vec![hills]);
 
     for k in 0..biome_size {
-        hills = LayerImpl::new(LAYER_SEED_BASE_ZOOM + k as i64, Kind::Zoom, vec![hills]);
+        hills = LayerImpl::make(LAYER_SEED_BASE_ZOOM + k as i64, Kind::Zoom, vec![hills]);
         if k == 0 {
-            hills = LayerImpl::new(3, Kind::AddIsland, vec![hills]);
+            hills = LayerImpl::make(3, Kind::AddIsland, vec![hills]);
         }
         if k == 1 || biome_size == 1 {
-            hills = LayerImpl::new(LAYER_SEED_BASE_ZOOM, Kind::Shore, vec![hills]);
+            hills = LayerImpl::make(LAYER_SEED_BASE_ZOOM, Kind::Shore, vec![hills]);
         }
     }
 
-    let smooth_biomes = LayerImpl::new(LAYER_SEED_BASE_ZOOM, Kind::Smooth, vec![hills]);
-    let river_mix = LayerImpl::new(
+    let smooth_biomes = LayerImpl::make(LAYER_SEED_BASE_ZOOM, Kind::Smooth, vec![hills]);
+    let river_mix = LayerImpl::make(
         LAYER_SEED_RIVER_INIT,
         Kind::RiverMix,
         vec![smooth_biomes, smooth_river],
     );
-    let voronoi = LayerImpl::new(
+    let voronoi = LayerImpl::make(
         LAYER_SEED_VORONOI,
         Kind::VoronoiZoom,
         vec![river_mix.clone()],
@@ -1224,7 +1226,7 @@ impl BiomeProvider {
         self.gen_biomes
             .get_ints(x, z, width, height, self.world_seed)
             .into_iter()
-            .map(|id| Biome::from_raw_id(id))
+            .map(Biome::from_raw_id)
             .collect()
     }
 
@@ -1232,7 +1234,7 @@ impl BiomeProvider {
         self.index_layer
             .get_ints(x, z, width, height, self.world_seed)
             .into_iter()
-            .map(|id| Biome::from_raw_id(id))
+            .map(Biome::from_raw_id)
             .collect()
     }
 
@@ -1271,7 +1273,7 @@ mod tests {
             unique.insert(biome.id());
         }
         assert!(
-            unique.iter().any(|id| matches!(id, 21 | 22 | 23)),
+            unique.iter().any(|id| matches!(id, 21..=23)),
             "no jungle generated: {:?}",
             unique
         );

@@ -279,15 +279,19 @@ mod win {
 fn platform_memory() -> SystemMetrics {
     let mut m = SystemMetrics::default();
     unsafe {
-        let mut counters = win::ProcessMemoryCounters::default();
-        counters.cb = std::mem::size_of::<win::ProcessMemoryCounters>() as u32;
+        let mut counters = win::ProcessMemoryCounters {
+            cb: std::mem::size_of::<win::ProcessMemoryCounters>() as u32,
+            ..Default::default()
+        };
         if win::GetProcessMemoryInfo(win::GetCurrentProcess(), &mut counters, counters.cb) != 0 {
             m.memory_rss_bytes = Some(counters.working_set_size as u64);
             m.memory_peak_bytes = Some(counters.peak_working_set_size as u64);
             m.memory_virtual_bytes = Some(counters.pagefile_usage as u64);
         }
-        let mut status = win::MemoryStatusEx::default();
-        status.length = std::mem::size_of::<win::MemoryStatusEx>() as u32;
+        let mut status = win::MemoryStatusEx {
+            length: std::mem::size_of::<win::MemoryStatusEx>() as u32,
+            ..Default::default()
+        };
         if win::GlobalMemoryStatusEx(&mut status) != 0 {
             m.system_memory_total_bytes = Some(status.total_phys);
             m.system_memory_available_bytes = Some(status.avail_phys);

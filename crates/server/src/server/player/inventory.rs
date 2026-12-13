@@ -37,6 +37,8 @@ pub fn creative_items() -> Vec<Item> {
 }
 
 impl Player {
+    /// Inventory slot linked to the held hotbar slot; `None` when the link is
+    /// cleared (`-1`), matching PMMP's `getItemInHand()`.
     pub fn held_inventory_slot(&self) -> Option<usize> {
         let held = self.held_slot as usize;
         match self.hotbar.get(held).copied() {
@@ -53,12 +55,14 @@ impl Player {
             .unwrap_or(Item::AIR)
     }
 
+    /// Put `item` into the first empty inventory slot.
     pub fn give_item(&mut self, item: Item) -> Option<usize> {
         let slot = self.inventory.iter().position(|s| s.is_air())?;
         self.inventory[slot] = item;
         Some(slot)
     }
 
+    /// Whether the whole stack fits into existing stacks or empty slots.
     pub fn can_accept_item(&self, item: &Item) -> bool {
         if item.is_air() {
             return false;
@@ -78,6 +82,8 @@ impl Player {
         false
     }
 
+    /// Atomically add a full stack. Returns `false` (and changes nothing) when
+    /// the inventory cannot hold the whole stack.
     pub fn add_item(&mut self, item: Item) -> bool {
         if !self.can_accept_item(&item) {
             return false;
@@ -115,6 +121,7 @@ impl Player {
             .sum()
     }
 
+    /// Remove up to `count` matching items. Returns how many were removed.
     pub fn take_items(&mut self, id: i32, damage: i16, count: u32) -> u32 {
         let mut remaining = count;
         let mut taken = 0u32;
@@ -197,6 +204,9 @@ impl Player {
         true
     }
 
+    /// Queue a protocol `ContainerSetSlot` transaction, following PMMP's
+    /// `SimpleTransactionGroup`: execute once source stacks still match and no
+    /// net-new items would be created (creative players bypass the balance).
     pub fn apply_container_set_slot_transaction(
         &mut self,
         slot: usize,
@@ -257,6 +267,8 @@ impl Player {
         InventoryTransactionResult::Applied
     }
 
+    /// Drop any half-finished transaction group. Returns `true` if one existed,
+    /// so the caller can resynchronise the client's predicted state.
     pub fn reset_inventory_transaction(&mut self) -> bool {
         let had_pending = !self.current_transaction.is_empty();
         self.current_transaction.clear();
@@ -385,6 +397,8 @@ impl Player {
         self.open_window.take().map(|w| w.slots)
     }
 
+    /// Apply an armor slot change (window 120, slots 0..3). Uses the same
+    /// source/target validation as inventory transactions but against armor.
     pub fn apply_armor_slot_transaction(
         &mut self,
         slot: usize,
@@ -467,9 +481,7 @@ impl Player {
         &mut self,
         target: crate::blocks::BlockInfo,
     ) -> Option<(u8, Item)> {
-        let Some(slot) = self.held_inventory_slot() else {
-            return None;
-        };
+        let slot = self.held_inventory_slot()?;
         let item = self.inventory[slot].clone();
         if item.is_air() {
             return None;
@@ -482,9 +494,7 @@ impl Player {
         if item.damage < 0 {
             return None;
         }
-        let Some(max_durability) = tool.max_durability() else {
-            return None;
-        };
+        let max_durability = tool.max_durability()?;
 
         let matching = matches!(
             (target.tool_type, tool.kind),

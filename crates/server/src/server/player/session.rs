@@ -3,6 +3,7 @@
 use super::Player;
 
 impl Player {
+    /// Reset connection-scoped state while keeping persisted player data.
     pub fn begin_session(&mut self, entity_id: i64, runtime_id: u64) {
         self.entity_id = entity_id;
         self.runtime_id = runtime_id;

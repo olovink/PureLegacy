@@ -122,7 +122,8 @@ mod tests {
 
     #[test]
     fn village_loot_tables_are_deterministic_and_bounded() {
-        let tables: [(fn(i64) -> Vec<Item>, usize); 3] = [
+        type LootTable = (fn(i64) -> Vec<Item>, usize);
+        let tables: [LootTable; 3] = [
             (village_blacksmith_loot, 5),
             (village_house_loot, 3),
             (spawn_bonus_chest_loot, 7),

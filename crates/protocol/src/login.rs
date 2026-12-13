@@ -227,6 +227,7 @@ pub fn jwt_is_well_formed(token: &str) -> bool {
 /// Strict shape check for online-style Xbox identity.
 /// - `identity` must be a valid UUID (16 bytes / 32 hex, dashed or not)
 /// - `xuid` must be present and numeric (Bedrock XUIDs are decimal strings)
+///
 /// This is NOT proof of a verified Mojang/Xbox account.
 pub fn xbox_identity_is_well_formed(identity: Option<&str>, xuid: Option<&str>) -> bool {
     let identity = match identity {

@@ -70,17 +70,32 @@ pub fn resource_pack_client_response(status: u8, pack_ids: &[String]) -> Vec<u8>
     w.into_vec()
 }
 
-pub fn start_game(
-    entity_unique_id: i64,
-    entity_runtime_id: u64,
-    gamemode: i32,
-    pos: (f32, f32, f32),
-    pitch: f32,
-    yaw: f32,
-    spawn: (i32, i32, i32),
-    level_name: &str,
-    time: i64,
-) -> Vec<u8> {
+/// Parameters for [`start_game`].
+#[derive(Debug, Clone, Copy)]
+pub struct StartGameInput<'a> {
+    pub entity_unique_id: i64,
+    pub entity_runtime_id: u64,
+    pub gamemode: i32,
+    pub pos: (f32, f32, f32),
+    pub pitch: f32,
+    pub yaw: f32,
+    pub spawn: (i32, i32, i32),
+    pub level_name: &'a str,
+    pub time: i64,
+}
+
+pub fn start_game(input: StartGameInput<'_>) -> Vec<u8> {
+    let StartGameInput {
+        entity_unique_id,
+        entity_runtime_id,
+        gamemode,
+        pos,
+        pitch,
+        yaw,
+        spawn,
+        level_name,
+        time,
+    } = input;
     let mut w = Writer::with_id(ids::START_GAME);
     // Match MCPE 1.1.5 (protocol 113) StartGamePacket layout (LiteCore reference).
     w.varlong(entity_unique_id); // entityUniqueId

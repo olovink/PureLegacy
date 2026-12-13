@@ -924,10 +924,9 @@ fn gen_taiga2(world: &mut impl GenWorld, random: &mut JavaRandom, x: i32, y: i32
             let j2 = i2 - x;
             for k2 in (z - i3)..=(z + i3) {
                 let l2 = k2 - z;
-                if j2.abs() != i3 || l2.abs() != i3 || i3 <= 0 {
-                    if !is_solid(world.id(i2, j4, k2)) {
-                        world.set_block(i2, j4, k2, leaves.0, leaves.1);
-                    }
+                if (j2.abs() != i3 || l2.abs() != i3 || i3 <= 0) && !is_solid(world.id(i2, j4, k2))
+                {
+                    world.set_block(i2, j4, k2, leaves.0, leaves.1);
                 }
             }
         }
@@ -984,10 +983,9 @@ fn gen_taiga1(world: &mut impl GenWorld, random: &mut JavaRandom, x: i32, y: i32
             let k3 = j3 - x;
             for i2 in (z - k2)..=(z + k2) {
                 let j2 = i2 - z;
-                if k3.abs() != k2 || j2.abs() != k2 || k2 <= 0 {
-                    if !is_solid(world.id(j3, l2, i2)) {
-                        world.set_block(j3, l2, i2, leaves.0, leaves.1);
-                    }
+                if (k3.abs() != k2 || j2.abs() != k2 || k2 <= 0) && !is_solid(world.id(j3, l2, i2))
+                {
+                    world.set_block(j3, l2, i2, leaves.0, leaves.1);
                 }
             }
         }
@@ -1021,7 +1019,7 @@ fn gen_mega_pine(
     let leaves = (LEAVES, LEAF_SPRUCE);
     // `isSpaceAt` (k=1 at base, k=2 at `i >= 1 + height - 2`, else k=2; WorldGenHugeTrees uses k=2).
     let mut flag = true;
-    if y >= 1 && y + i + 1 <= wh {
+    if y >= 1 && y + i < wh {
         let mut i0 = 0;
         while i0 <= 1 + i && flag {
             let k = if i0 == 0 { 1 } else { 2 };
@@ -1311,7 +1309,8 @@ fn gen_canopy(world: &mut impl GenWorld, random: &mut JavaRandom, x: i32, y: i32
     }
     for k3 in -1i32..=2 {
         for j4 in -1i32..=2 {
-            if (k3 < 0 || k3 > 1 || j4 < 0 || j4 > 1) && random.next_int_bounded(3) <= 0 {
+            if (!(0..=1).contains(&k3) || !(0..=1).contains(&j4)) && random.next_int_bounded(3) <= 0
+            {
                 let l4 = random.next_int_bounded(3) + 2;
                 for i5 in 0..l4 {
                     place_log(world, x + k3, i2 - i5 - 1, z + j4);
@@ -1341,7 +1340,7 @@ fn gen_acacia(world: &mut impl GenWorld, random: &mut JavaRandom, x: i32, y: i32
     // `EnumFacing.Plane.HORIZONTAL` ordering (N, S, W, E); `getFrontOffset*`.
     const HORIZONTAL: [(i32, i32); 4] = [(0, -1), (0, 1), (-1, 0), (1, 0)];
     let mut flag = true;
-    if y >= 1 && y + i + 1 <= wh {
+    if y >= 1 && y + i < wh {
         for j in y..=(y + 1 + i) {
             let k = if j == y {
                 0
@@ -2066,12 +2065,7 @@ pub fn gen_ice_spike(
             }
         }
     }
-    let mut k1 = j - 1;
-    if k1 < 0 {
-        k1 = 0;
-    } else if k1 > 1 {
-        k1 = 1;
-    }
+    let k1 = (j - 1).clamp(0, 1);
     for l1 in -k1..=k1 {
         for i2 in -k1..=k1 {
             let mut by = y - 1;
@@ -2156,9 +2150,7 @@ pub fn gen_end_gateway(
                     world.set_block(bx, by, bz, END_GATEWAY, 0);
                 } else if flag1 {
                     world.set_block(bx, by, bz, AIR, 0);
-                } else if flag3 && flag && flag2 {
-                    world.set_block(bx, by, bz, BEDROCK, 0);
-                } else if (flag || flag2) && !flag3 {
+                } else if (flag3 && flag && flag2) || ((flag || flag2) && !flag3) {
                     world.set_block(bx, by, bz, BEDROCK, 0);
                 } else {
                     world.set_block(bx, by, bz, AIR, 0);
@@ -2382,90 +2374,6 @@ pub fn gen_fossil(
     true
 }
 
-#[cfg(test)]
-mod populator_facing_tests {
-    use super::super::biome::Biome;
-    use super::*;
-
-    #[derive(Default)]
-    struct MockWorld {
-        blocks: std::collections::HashMap<(i32, i32, i32), (u8, u8)>,
-    }
-
-    impl GenWorld for MockWorld {
-        fn sea_level(&self) -> i32 {
-            62
-        }
-        fn world_height(&self) -> i32 {
-            256
-        }
-        fn block(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
-            *self.blocks.get(&(x, y, z)).unwrap_or(&(AIR, 0))
-        }
-        fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8, meta: u8) {
-            self.blocks.insert((x, y, z), (id, meta));
-        }
-        fn biome(&self, _x: i32, _z: i32) -> Biome {
-            Biome::OCEAN
-        }
-    }
-
-    #[test]
-    fn bonus_chest_torches_are_standing_bedrock_torches() {
-        for seed in 0..20 {
-            let mut w = MockWorld::default();
-            // Solid floor so the chest/torch support checks succeed.
-            for x in -3..=3 {
-                for z in -3..=3 {
-                    for y in 0..=2 {
-                        w.set_block(x, y, z, STONE, 0);
-                    }
-                }
-            }
-            let mut rng = JavaRandom::new(seed);
-            if gen_bonus_chest(&mut w, &mut rng, 0, 3, 0) {
-                for &(id, meta) in w.blocks.values() {
-                    if id == TORCH {
-                        // Java standing torch is 5; 1.1.5 uses 0.
-                        assert!(meta != 5, "Java standing-torch meta leaked");
-                        assert!(meta <= 4, "unknown torch meta {meta}");
-                    }
-                }
-                return;
-            }
-        }
-        panic!("bonus chest never placed");
-    }
-
-    #[test]
-    fn big_mushroom_cap_facing_is_per_position() {
-        // force brown mushroom + no height doubling by retrying seeds until placed
-        for seed in 0..50 {
-            let mut w = MockWorld::default();
-            w.set_block(0, 0, 0, DIRT, 0);
-            let mut rng = JavaRandom::new(seed);
-            if gen_big_mushroom(&mut w, &mut rng, 0, 1, 0, Some(BROWN_MUSHROOM_BLOCK)) {
-                // stem meta 10, cap meta in {0..9}, never uniformly 5 everywhere
-                let mut metas = std::collections::HashSet::new();
-                for (&(_, _, _), &(id, meta)) in &w.blocks {
-                    if id == BROWN_MUSHROOM_BLOCK {
-                        metas.insert(meta);
-                    }
-                }
-                assert!(metas.contains(&10), "stem meta 10 expected: {:?}", metas);
-                assert!(metas.len() > 1, "cap facing must vary, got {:?}", metas);
-                assert!(
-                    metas.contains(&0) || metas.contains(&5),
-                    "inside/center expected: {:?}",
-                    metas
-                );
-                return;
-            }
-        }
-        panic!("no big mushroom placed");
-    }
-}
-
 /// `WorldGenMegaJungle` (`WorldGenHugeTrees`): huge 2x2 trunk, branches, vines.
 pub fn gen_mega_jungle(
     world: &mut impl GenWorld,
@@ -2485,7 +2393,7 @@ pub fn gen_mega_jungle(
     }
     // `ensureGrowable`
     let mut flag = true;
-    if y >= 1 && y + i + 1 <= wh {
+    if y >= 1 && y + i < wh {
         let mut i0 = 0;
         while i0 <= 1 + i && flag {
             let k = if i0 == 0 { 1 } else { 2 };
@@ -2518,7 +2426,7 @@ pub fn gen_mega_jungle(
     set_dirt_at(world, x, y - 1, z + 1);
     set_dirt_at(world, x + 1, y - 1, z + 1);
     // `createCrown`
-    grow_leaves_layer_strict(world, x, y + i, z, 2 + 1 - 0, leaf);
+    grow_leaves_layer_strict(world, x, y + i, z, 3, leaf);
     let mut j = y + i - 2 - random.next_int_bounded(4);
     while j > y + i / 2 {
         let f = random.next_float() * std::f32::consts::TAU;
@@ -2613,5 +2521,89 @@ fn grow_leaves_layer(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod populator_facing_tests {
+    use super::super::biome::Biome;
+    use super::*;
+
+    #[derive(Default)]
+    struct MockWorld {
+        blocks: std::collections::HashMap<(i32, i32, i32), (u8, u8)>,
+    }
+
+    impl GenWorld for MockWorld {
+        fn sea_level(&self) -> i32 {
+            62
+        }
+        fn world_height(&self) -> i32 {
+            256
+        }
+        fn block(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
+            *self.blocks.get(&(x, y, z)).unwrap_or(&(AIR, 0))
+        }
+        fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8, meta: u8) {
+            self.blocks.insert((x, y, z), (id, meta));
+        }
+        fn biome(&self, _x: i32, _z: i32) -> Biome {
+            Biome::OCEAN
+        }
+    }
+
+    #[test]
+    fn bonus_chest_torches_are_standing_bedrock_torches() {
+        for seed in 0..20 {
+            let mut w = MockWorld::default();
+            // Solid floor so the chest/torch support checks succeed.
+            for x in -3..=3 {
+                for z in -3..=3 {
+                    for y in 0..=2 {
+                        w.set_block(x, y, z, STONE, 0);
+                    }
+                }
+            }
+            let mut rng = JavaRandom::new(seed);
+            if gen_bonus_chest(&mut w, &mut rng, 0, 3, 0) {
+                for &(id, meta) in w.blocks.values() {
+                    if id == TORCH {
+                        // Java standing torch is 5; 1.1.5 uses 0.
+                        assert!(meta != 5, "Java standing-torch meta leaked");
+                        assert!(meta <= 4, "unknown torch meta {meta}");
+                    }
+                }
+                return;
+            }
+        }
+        panic!("bonus chest never placed");
+    }
+
+    #[test]
+    fn big_mushroom_cap_facing_is_per_position() {
+        // force brown mushroom + no height doubling by retrying seeds until placed
+        for seed in 0..50 {
+            let mut w = MockWorld::default();
+            w.set_block(0, 0, 0, DIRT, 0);
+            let mut rng = JavaRandom::new(seed);
+            if gen_big_mushroom(&mut w, &mut rng, 0, 1, 0, Some(BROWN_MUSHROOM_BLOCK)) {
+                // stem meta 10, cap meta in {0..9}, never uniformly 5 everywhere
+                let mut metas = std::collections::HashSet::new();
+                for (&(_, _, _), &(id, meta)) in &w.blocks {
+                    if id == BROWN_MUSHROOM_BLOCK {
+                        metas.insert(meta);
+                    }
+                }
+                assert!(metas.contains(&10), "stem meta 10 expected: {:?}", metas);
+                assert!(metas.len() > 1, "cap facing must vary, got {:?}", metas);
+                assert!(
+                    metas.contains(&0) || metas.contains(&5),
+                    "inside/center expected: {:?}",
+                    metas
+                );
+                return;
+            }
+        }
+        panic!("no big mushroom placed");
     }
 }

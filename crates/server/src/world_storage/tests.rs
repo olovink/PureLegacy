@@ -310,10 +310,8 @@ pub(super) fn encoded_chunk_writes_bedrock_records_and_drops_stale_keys() {
                 TAG_FINALIZED_STATE => finalized = Some(value.clone()),
                 _ => {}
             }
-        } else if key.len() == 10 && key[0..8] == chunk_index(1, -2) {
-            if key[8] == TAG_SUBCHUNK {
-                subchunks.insert(key[9] as i8, value.clone());
-            }
+        } else if key.len() == 10 && key[0..8] == chunk_index(1, -2) && key[8] == TAG_SUBCHUNK {
+            subchunks.insert(key[9] as i8, value.clone());
         }
         iter.advance();
     }
@@ -575,5 +573,34 @@ pub(super) fn load_db_skips_corrupt_records_without_panic() {
     }
 
     drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+pub(super) fn flush_and_shutdown_report_success_for_a_healthy_worker() {
+    let dir = std::env::temp_dir().join(format!(
+        "purelegacy-flush-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut opened = open_world(&dir, 1).expect("open world");
+    let _ = opened.load_rx.recv().expect("load data");
+
+    assert!(
+        opened.worker.flush(),
+        "a healthy LevelDB flush must report success"
+    );
+    assert!(
+        opened.worker.shutdown(),
+        "worker shutdown must report success"
+    );
+    assert!(
+        opened.worker.shutdown(),
+        "repeated shutdown must stay successful"
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }

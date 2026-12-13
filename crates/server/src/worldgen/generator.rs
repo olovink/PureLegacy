@@ -435,12 +435,12 @@ impl WorldGenerator {
         biome: Biome,
         random: &mut JavaRandom,
         primer: &mut ChunkPrimer,
-        temp_x: i32,
-        temp_z: i32,
-        local_x: i32,
-        local_z: i32,
+        temp: (i32, i32),
+        local: (i32, i32),
         noise_value: f64,
     ) {
+        let (temp_x, temp_z) = temp;
+        let (local_x, local_z) = local;
         let sea_level = self.settings.sea_level;
         let mut top_block = biome.top_block();
         let mut filler_block = biome.filler_block();
@@ -532,10 +532,8 @@ impl WorldGenerator {
                     biomes[index],
                     random,
                     primer,
-                    chunk_x * 16 + i,
-                    chunk_z * 16 + j,
-                    j,
-                    i,
+                    (chunk_x * 16 + i, chunk_z * 16 + j),
+                    (j, i),
                     depth_buffer[index],
                 );
             }

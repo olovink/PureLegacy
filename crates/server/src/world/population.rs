@@ -27,7 +27,6 @@ impl World {
     }
 
     /// Reap storage acknowledgements without blocking the game tick.
-
     #[cfg(test)]
     pub fn ensure_populated(&mut self, chunk_x: i32, chunk_z: i32) -> bool {
         if !self.world_loaded {
@@ -104,10 +103,11 @@ impl World {
         // Stage 2: reserve the chunk and its 3x3 neighbourhood. Streaming must
         // make forward progress, so bypass the queue-size limit; locks still
         // prevent overlapping 3x3 population passes.
-        let ticket = match {
+        let reserved = {
             let _prof = crate::profiler::scope("world.ensure.reserve_population");
             self.pipeline.begin_population(chunk_x, chunk_z, true)
-        } {
+        };
+        let ticket = match reserved {
             Ok(ticket) => ticket,
             Err(e) => {
                 tracing::debug!(chunk_x, chunk_z, ?e, "Chunk population could not start");
@@ -142,15 +142,14 @@ impl World {
                 biome_source: Arc::clone(&self.generator),
             })
         };
-        if let Err(job) = enqueue_result {
-            self.pipeline.complete_population(job.ticket, false);
+        if let Err(ticket) = enqueue_result {
+            self.pipeline.complete_population(ticket, false);
         }
         false
     }
 
     /// Commit a population result if every chunk it touched is still at the
     /// generation observed when the pass started.
-
     pub(super) fn apply_population(
         &mut self,
         ticket: &PopulationTicket,

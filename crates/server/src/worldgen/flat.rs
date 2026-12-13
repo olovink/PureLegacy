@@ -218,21 +218,17 @@ impl FlatGeneratorInfo {
         s.push(';');
         s.push_str(&self.biome_to_use.to_string());
         s.push(';');
-        let mut k = 0;
-        for (key, map) in &self.world_features {
+        for (k, (key, map)) in self.world_features.iter().enumerate() {
             if k > 0 {
                 s.push(',');
             }
-            k += 1;
             s.push_str(&key.to_lowercase());
             if !map.is_empty() {
                 s.push('(');
-                let mut j = 0;
-                for (mk, mv) in map {
+                for (j, (mk, mv)) in map.iter().enumerate() {
                     if j > 0 {
                         s.push(' ');
                     }
-                    j += 1;
                     s.push_str(mk);
                     s.push('=');
                     s.push_str(mv);
@@ -495,9 +491,7 @@ fn layer_from_string(version: i32, s: &str, accumulated: i32) -> Option<FlatLaye
         } else {
             (bp[0].to_string(), 1usize)
         };
-        let Some(id) = block_from_name(&name) else {
-            return None;
-        };
+        let id = block_from_name(&name)?;
         meta = if bp.len() > name_meta_idx {
             bp[name_meta_idx].trim().parse::<i32>().ok()?
         } else {

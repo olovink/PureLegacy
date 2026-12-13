@@ -76,10 +76,16 @@ Workspace здоровый: чистое разделение на wire-format, 
 - **Где**: `server/packet/handlers/login.rs`, `protocol/packets.rs` (`ServerToClientHandshake`), `net_compress`.
 - **Почему важно**: по умолчанию `encryption=false`, трафик открытый; без валидного client public key сервер продолжает login без шифрования.
 - **Решение**: сохранить текущее поведение как явный «offline/local» режим, но логировать предупреждение при подключении извне; добавить тест AES-256-CFB8 handshake с эталонными векторами.
-- **Статус (2026-12-07)**: не актуально. Encryption удалён из ядра
-  (`ServerToClientHandshake`/`ClientToServerHandshake` — no-op, зависимости
-  aes/cfb8/p384 убраны); AES-тест добавлять некуда. Identity при этом теперь
-  проверяется (см. P1-1).
+- **Статус (2026-12-13)**: актуально. Шифрование реализовано в
+  `protocol::encryption` (ECDH P-384 → SHA-256 → AES-256-CFB8 с checksum) и
+  подключено в сервере: `ServerToClientHandshake` отправляется до включения
+  `Player::cipher`, затем ожидается `ClientToServerHandshake`
+  (`start_encryption_handshake` в `packet/handlers/login.rs`). Зависимости
+  aes/cfb8/p384 присутствуют в `crates/protocol/Cargo.toml`. По умолчанию
+  `encryption=false`; при `true` и валидном client public key соединение
+  шифруется, при непригодном ключе сервер логирует предупреждение и
+  продолжает без шифрования. Эталонных AES-векторов в тестах по-прежнему нет.
+  Identity проверяется отдельно (см. P1-1).
 
 ### P3-1. Секреты и локальное состояние
 

@@ -17,82 +17,11 @@ use super::biome::Biome;
 use super::block_access::{is_liquid, GenWorld};
 use super::java_random::JavaRandom;
 use crate::blocks::ids::*;
+use crate::math::Facing;
 
 const MAX_DISTANCE: i32 = 32;
 const MIN_DISTANCE: i32 = 8;
 const SCATTERED_SALT: i64 = 14_357_617;
-
-/// Horizontal facing. Java's `EnumFacing.Plane.HORIZONTAL` order is
-/// NORTH, EAST, SOUTH, WEST.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Facing {
-    North,
-    East,
-    South,
-    West,
-}
-
-impl Facing {
-    pub(crate) fn horizontal_random(random: &mut JavaRandom) -> Self {
-        match random.next_int_bounded(4) {
-            0 => Self::North,
-            1 => Self::East,
-            2 => Self::South,
-            _ => Self::West,
-        }
-    }
-
-    pub(crate) fn is_z_axis(self) -> bool {
-        matches!(self, Self::North | Self::South)
-    }
-
-    /// `EnumFacing.getFrontOffsetX`.
-    pub(crate) fn offset_x(self) -> i32 {
-        match self {
-            Self::East => 1,
-            Self::West => -1,
-            _ => 0,
-        }
-    }
-
-    /// `EnumFacing.getFrontOffsetZ`.
-    pub(crate) fn offset_z(self) -> i32 {
-        match self {
-            Self::South => 1,
-            Self::North => -1,
-            _ => 0,
-        }
-    }
-
-    /// `EnumFacing.getHorizontalIndex`: SOUTH=0, WEST=1, NORTH=2, EAST=3.
-    pub(crate) fn horizontal_index(self) -> i32 {
-        match self {
-            Self::South => 0,
-            Self::West => 1,
-            Self::North => 2,
-            Self::East => 3,
-        }
-    }
-
-    /// `EnumFacing.rotateY` (clockwise seen from above).
-    pub(crate) fn rotate_y(self) -> Self {
-        match self {
-            Self::North => Self::East,
-            Self::East => Self::South,
-            Self::South => Self::West,
-            Self::West => Self::North,
-        }
-    }
-
-    /// `Mirror.LEFT_RIGHT`.
-    pub(crate) fn mirror_left_right(self) -> Self {
-        match self {
-            Self::East => Self::West,
-            Self::West => Self::East,
-            other => other,
-        }
-    }
-}
 
 /// `StructureBoundingBox`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,7 +133,7 @@ impl PieceBase {
     ) -> Self {
         let (x, y, z) = pos;
         let (size_x, size_y, size_z) = size;
-        let coord = Facing::horizontal_random(random);
+        let coord = Facing::HORIZONTAL[random.next_int_bounded(4) as usize];
         let bbox = if coord.is_z_axis() {
             BoundingBox::new(x, y, z, x + size_x - 1, y + size_y - 1, z + size_z - 1)
         } else {
@@ -462,9 +391,18 @@ impl PieceBase {
         let mut sum = 0i64;
         let mut count = 0i64;
         let average_ground = world.sea_level() + 1;
+        // The sampled area is fixed (the start chunk), so clamp into the loaded
+        // area instead of reading air for columns outside the current pass.
+        let loaded = world.loaded_bounds();
         for z in start_chunk_z * 16..start_chunk_z * 16 + 16 {
             for x in start_chunk_x * 16..start_chunk_x * 16 + 16 {
-                let top = world.precip_height(x, z).max(average_ground);
+                let (sx, sz) = match loaded {
+                    Some(((min_x, min_z), (max_x, max_z))) => {
+                        (x.clamp(min_x, max_x), z.clamp(min_z, max_z))
+                    }
+                    None => (x, z),
+                };
+                let top = world.precip_height(sx, sz).max(average_ground);
                 sum += top as i64;
                 count += 1;
             }
@@ -1875,6 +1813,18 @@ pub fn generate_scattered<W: GenWorld>(
     chunk_z: i32,
 ) -> bool {
     let clip = BoundingBox::post_process(chunk_x, chunk_z, world.world_height());
+    generate_scattered_clipped(world, seed, chunk_x, chunk_z, &clip)
+}
+
+/// Same as [`generate_scattered`] with an explicit clip window, so callers and
+/// tests can assemble a structure from several chunk passes or in one pass.
+fn generate_scattered_clipped<W: GenWorld>(
+    world: &mut W,
+    seed: i64,
+    chunk_x: i32,
+    chunk_z: i32,
+    clip: &BoundingBox,
+) -> bool {
     let region_x = chunk_x.div_euclid(MAX_DISTANCE);
     let region_z = chunk_z.div_euclid(MAX_DISTANCE);
     let mut generated = false;
@@ -1906,8 +1856,8 @@ pub fn generate_scattered<W: GenWorld>(
                 continue;
             };
             for piece in &mut pieces {
-                if piece.bbox().intersects(&clip) {
-                    generated |= piece.generate(world, start_x, start_z, &clip);
+                if piece.bbox().intersects(clip) {
+                    generated |= piece.generate(world, start_x, start_z, clip);
                 }
             }
         }

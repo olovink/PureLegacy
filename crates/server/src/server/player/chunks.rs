@@ -1,6 +1,7 @@
 //! Chunk streaming (`chunk_queue`, `sent_chunks`, view radius) for `Player`.
 
 use super::{Player, MAX_RADIUS};
+use crate::math::{chunk_of, floor_i32};
 
 impl Player {
     /// Rebuild the current view queue (used on radius change / hard resync).
@@ -88,6 +89,6 @@ impl Player {
     }
 
     pub fn chunk_pos(&self) -> (i32, i32) {
-        ((self.x.floor() as i32) >> 4, (self.z.floor() as i32) >> 4)
+        (chunk_of(floor_i32(self.x)), chunk_of(floor_i32(self.z)))
     }
 }

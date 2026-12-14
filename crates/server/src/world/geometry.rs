@@ -1,6 +1,6 @@
 //! Shared block and chunk dimensions for the Bedrock world.
 
-pub const CHUNK_SIZE: i32 = 16;
+pub use crate::math::CHUNK_SIZE;
 pub const CHUNK_AREA: usize = (CHUNK_SIZE as usize) * (CHUNK_SIZE as usize);
 pub const SUBCHUNK_HEIGHT: i32 = 16;
 pub const MAX_SUBCHUNKS: usize = 16;

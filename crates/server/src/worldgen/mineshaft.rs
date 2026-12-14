@@ -8,8 +8,9 @@
 
 use super::block_access::{is_full_block, is_liquid, GenWorld, MinecartSpawn};
 use super::java_random::JavaRandom;
-use super::scattered::{hash_float, hash_u64, map_gen_random, BoundingBox, Facing, PieceBase};
+use super::scattered::{hash_float, hash_u64, map_gen_random, BoundingBox, PieceBase};
 use crate::blocks::ids::*;
+use crate::math::Facing;
 
 const CHANCE: f64 = 0.004;
 /// Vanilla caps recursion depth and corridor drift; ten chunks covers a tree.

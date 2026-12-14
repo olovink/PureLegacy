@@ -1,4 +1,5 @@
 use super::*;
+use crate::math::subchunk_of;
 
 const SAVE_RETRY_BACKOFF_TICKS: u8 = 10;
 const SHUTDOWN_RETRY_ATTEMPTS: u32 = 3;
@@ -47,7 +48,7 @@ impl World {
         }
         let mut layers = [false; crate::world::MAX_SUBCHUNKS];
         for &(_, y, _) in bucket.keys() {
-            let sub = y >> 4;
+            let sub = subchunk_of(y);
             for dy in -1..=1 {
                 let s = sub + dy;
                 if (0..crate::world::MAX_SUBCHUNKS as i32).contains(&s) {

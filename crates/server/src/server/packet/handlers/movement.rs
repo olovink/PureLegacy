@@ -1,6 +1,7 @@
 use protocol::packets;
 use std::net::SocketAddr;
 
+use crate::math::chunk_of;
 use crate::server::player::movement::PendingTeleport;
 use crate::server::Server;
 
@@ -31,7 +32,7 @@ impl Server {
         };
         let bx = x as i32;
         let bz = z as i32;
-        let destination = (bx >> 4, bz >> 4);
+        let destination = (chunk_of(bx), chunk_of(bz));
 
         // Prepare the destination chunks before moving the client, otherwise it
         // can end up stuck inside an unstreamed chunk after /tp.

@@ -9,6 +9,7 @@ use protocol::{packets, types::Item};
 use std::net::SocketAddr;
 use tracing::debug;
 
+use crate::math::{chunk_of, dist_sq};
 use crate::server::{CommandBlockState, Server};
 use crate::world::{BLOCK_AIR, MAX_BLOCK_COORD, WORLD_HEIGHT};
 
@@ -249,7 +250,7 @@ impl Server {
                 0,
                 UPDATE_BLOCK_FLAGS,
             )],
-            (x >> 4, z >> 4),
+            (chunk_of(x), chunk_of(z)),
             None,
         );
         Ok(())
@@ -485,7 +486,7 @@ impl Server {
                 0,
                 UPDATE_BLOCK_FLAGS,
             )],
-            (x >> 4, z >> 4),
+            (chunk_of(x), chunk_of(z)),
             None,
         );
         Ok(())
@@ -593,15 +594,17 @@ impl Server {
             }
             (player.x, player.y, player.z)
         };
-        let dx = px - (x as f32 + BLOCK_CENTER_OFFSET);
-        let dy = py - (y as f32 + BLOCK_CENTER_OFFSET);
-        let dz = pz - (z as f32 + BLOCK_CENTER_OFFSET);
-        if dx * dx + dy * dy + dz * dz > MAX_BLOCK_ENTITY_DISTANCE_SQ {
+        let block = (
+            x as f32 + BLOCK_CENTER_OFFSET,
+            y as f32 + BLOCK_CENTER_OFFSET,
+            z as f32 + BLOCK_CENTER_OFFSET,
+        );
+        if dist_sq((px, py, pz), block) > MAX_BLOCK_ENTITY_DISTANCE_SQ {
             return Ok(());
         }
         let pkt = packets::block_entity_data(x, y, z, &i.named_tag);
         self.block_entities.insert(i.position, i.named_tag);
-        self.broadcast_chunk(&[pkt], (x >> 4, z >> 4), Some(addr));
+        self.broadcast_chunk(&[pkt], (chunk_of(x), chunk_of(z)), Some(addr));
         Ok(())
     }
 

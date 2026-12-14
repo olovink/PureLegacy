@@ -721,6 +721,7 @@ pub enum TreeKind {
     Acacia,
     DarkOak,
     Jungle,
+    JungleBush,
     MegaJungle,
 }
 
@@ -744,7 +745,8 @@ pub fn gen_tree(
         TreeKind::Swamp => gen_swamp(world, random, x, y, z),
         TreeKind::Canopy => gen_canopy(world, random, x, y, z),
         TreeKind::Acacia => gen_acacia(world, random, x, y, z),
-        TreeKind::Jungle => gen_oak(world, random, x, y, z, (LOG, 3), (LEAVES, 3)),
+        TreeKind::Jungle => gen_jungle(world, random, x, y, z),
+        TreeKind::JungleBush => gen_shrub(world, random, x, y, z, (LOG, 3), (LEAVES, 3)),
         TreeKind::MegaJungle => {
             gen_mega_jungle(world, random, (x, y, z), (10, 20), ((LOG, 3), (LEAVES, 3)))
         }
@@ -829,6 +831,128 @@ pub fn gen_oak(
             world.set_block(x, y + j3, z, trunk.0, trunk.1);
         }
     }
+    true
+}
+
+/// Bedrock vine metadata for a vine clinging to a block at `support`.
+fn vine_meta(support: (i32, i32)) -> u8 {
+    match support {
+        (0, -1) => 1, // support to the north
+        (1, 0) => 2,  // support to the east
+        (0, 1) => 4,  // support to the south
+        _ => 8,       // support to the west
+    }
+}
+
+/// Bedrock cocoa metadata: bits 0-1 age, bits 2-3 the side the pod hangs from
+/// (0 = south, 1 = west, 2 = north, 3 = east).
+fn cocoa_meta(support: (i32, i32), age: u8) -> u8 {
+    let dir = match support {
+        (0, 1) => 0,
+        (-1, 0) => 1,
+        (0, -1) => 2,
+        _ => 3,
+    };
+    (dir << 2) | (age & 0x3)
+}
+
+/// Random cocoa pod on one free side of a jungle trunk block.
+fn grow_cocoa(world: &mut impl GenWorld, random: &mut JavaRandom, x: i32, y: i32, z: i32) {
+    if random.next_int_bounded(5) != 0 {
+        return;
+    }
+    let support = [(1, 0), (-1, 0), (0, 1), (0, -1)][random.next_int_bounded(4) as usize];
+    let (bx, bz) = (x + support.0, z + support.1);
+    if world.is_air(bx, y, bz) {
+        let age = random.next_int_bounded(3) as u8;
+        world.set_block(bx, y, bz, COCOA, cocoa_meta(support, age));
+    }
+}
+
+/// Hanging vines on the widest canopy ring, like `WorldGenTrees(vines = true)`.
+fn grow_canopy_vines(
+    world: &mut impl GenWorld,
+    random: &mut JavaRandom,
+    x: i32,
+    y: i32,
+    z: i32,
+    radius: i32,
+) {
+    // One block outside the canopy ring so the vine hangs from the leaf side.
+    let ring = radius + 1;
+    for dx in -ring..=ring {
+        for dz in -ring..=ring {
+            if dx.abs() != ring && dz.abs() != ring {
+                continue;
+            }
+            if random.next_int_bounded(4) != 0 {
+                continue;
+            }
+            // Only faces have a valid vine attachment.
+            let support = (-dx.signum(), -dz.signum());
+            if support.0 != 0 && support.1 != 0 {
+                continue;
+            }
+            let (vx, vz) = (x + dx, z + dz);
+            if !is_leaves(world.id(vx + support.0, y, vz + support.1)) {
+                continue;
+            }
+            let meta = vine_meta(support);
+            let mut vy = y;
+            while vy > 0 && world.is_air(vx, vy, vz) && random.next_int_bounded(6) != 0 {
+                world.set_block(vx, vy, vz, VINE, meta);
+                vy -= 1;
+            }
+        }
+    }
+}
+
+/// `WorldGenTrees` for jungle wood (`vines = true`): a taller trunk than oak,
+/// hanging canopy vines and cocoa pods on the trunk.
+pub fn gen_jungle(
+    world: &mut impl GenWorld,
+    random: &mut JavaRandom,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> bool {
+    let height = 4 + random.next_int_bounded(7);
+    if !can_oak_grow(world, x, y, z, height) {
+        return false;
+    }
+    let below = world.id(x, y - 1, z);
+    if !(below == GRASS || below == DIRT || below == FARMLAND)
+        || y >= world.world_height() - height - 1
+    {
+        return false;
+    }
+    set_dirt_at(world, x, y - 1, z);
+    let leaves = (LEAVES, 3);
+    for i3 in (y + height - 3)..=(y + height) {
+        let i4 = i3 - (y + height);
+        let j1 = 1 - i4 / 2;
+        for k1 in (x - j1)..=(x + j1) {
+            let l1 = k1 - x;
+            for i2 in (z - j1)..=(z + j1) {
+                let j2 = i2 - z;
+                if l1.abs() != j1 || j2.abs() != j1 || (random.next_int_bounded(2) != 0 && i4 != 0)
+                {
+                    place_leaves_if_growable(world, k1, i3, i2, leaves);
+                }
+            }
+        }
+    }
+    for j3 in 0..height {
+        let by = y + j3;
+        let id = world.id(x, by, z);
+        if id == AIR || is_leaves(id) || id == VINE {
+            world.set_block(x, by, z, LOG, 3);
+        }
+        if j3 >= 2 {
+            grow_cocoa(world, random, x, by, z);
+        }
+    }
+    grow_canopy_vines(world, random, x, y + height - 3, z, 2);
     true
 }
 
@@ -1843,7 +1967,8 @@ pub fn gen_vines(
     let mut x = x;
     let mut y = y;
     let mut z = z;
-    while y < 128 {
+    let top = world.world_height().min(128);
+    while y < top {
         if world.is_air(x, y, z) {
             for ((dx, dy, dz), meta) in HORIZONTAL {
                 // `Blocks.VINE.canPlaceBlockOnSide(world, pos, facing)`: solid block on that side.
@@ -2468,6 +2593,10 @@ pub fn gen_mega_jungle(
                 }
             }
         }
+        // Cocoa only lands on free outer faces (inner sides are trunk).
+        if i2 >= 2 && i2 + 2 < i {
+            grow_cocoa(world, random, bx, by, bz);
+        }
     }
     true
 }
@@ -2533,6 +2662,37 @@ mod populator_facing_tests {
         fn biome(&self, _x: i32, _z: i32) -> Biome {
             Biome::OCEAN
         }
+    }
+
+    #[test]
+    fn jungle_tree_grows_tall_with_vines_and_cocoa() {
+        let mut saw_vine = false;
+        let mut saw_cocoa = false;
+        for seed in 0..40i64 {
+            let mut w = MockWorld::default();
+            for x in -4..=4 {
+                for z in -4..=4 {
+                    w.set_block(x, 0, z, GRASS, 0);
+                }
+            }
+            let mut rng = JavaRandom::new(seed);
+            assert!(gen_jungle(&mut w, &mut rng, 0, 1, 0));
+            let trunk_height = (1..=12).take_while(|&y| w.block(0, y, 0).0 == LOG).count();
+            assert!(
+                (4..=10).contains(&trunk_height),
+                "unexpected trunk height {trunk_height}"
+            );
+            assert!(
+                w.blocks
+                    .values()
+                    .any(|&(id, meta)| id == LEAVES && meta == 3),
+                "jungle tree has no jungle leaves"
+            );
+            saw_vine |= w.blocks.values().any(|&(id, _)| id == VINE);
+            saw_cocoa |= w.blocks.values().any(|&(id, _)| id == COCOA);
+        }
+        assert!(saw_vine, "no vines generated on jungle trees");
+        assert!(saw_cocoa, "no cocoa generated on jungle trees");
     }
 
     #[test]

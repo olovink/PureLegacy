@@ -91,13 +91,11 @@ impl World {
             self.pending_chunk_data.remove(&key);
             self.chunk_prev_payload.remove(&key);
             // Light crossed into a neighbour: re-serialize and re-send it.
-            for gi in 0..9 {
-                if gi == 4 || (changed & (1u16 << gi)) == 0 {
+            for (i, (dx, dz)) in crate::math::NEIGHBORS_8.iter().enumerate() {
+                if (changed & (1u16 << crate::math::neighbor_grid_index(i))) == 0 {
                     continue;
                 }
-                let nx = cx + (gi % 3) - 1;
-                let nz = cz + (gi / 3) - 1;
-                self.invalidate_chunk_light(nx, nz);
+                self.invalidate_chunk_light(cx + dx, cz + dz);
             }
             if self.chunk_cache.contains_key(&key) {
                 continue;
@@ -563,8 +561,8 @@ impl World {
         let Some(chunk) = self.modifications.get(&(chunk_x, chunk_z)) else {
             return Vec::new();
         };
-        let base_x = chunk_x * CHUNK_SIZE;
-        let base_z = chunk_z * CHUNK_SIZE;
+        let base_x = crate::math::chunk_origin(chunk_x);
+        let base_z = crate::math::chunk_origin(chunk_z);
         let mut mods = Vec::with_capacity(chunk.len());
         for (&(x, y, z), &(id, meta)) in chunk.iter() {
             if !(0..WORLD_HEIGHT).contains(&y) {
@@ -610,8 +608,8 @@ impl World {
                 );
             }
         } else {
-            let base_x = chunk.cx * CHUNK_SIZE;
-            let base_z = chunk.cz * CHUNK_SIZE;
+            let base_x = crate::math::chunk_origin(chunk.cx);
+            let base_z = crate::math::chunk_origin(chunk.cz);
             for lz in 0..16i32 {
                 for lx in 0..16i32 {
                     let biome = generator.biome_at(base_x + lx, base_z + lz);

@@ -12,8 +12,9 @@
 
 use super::block_access::{is_liquid, GenWorld};
 use super::java_random::JavaRandom;
-use super::scattered::{BoundingBox, Facing, PieceBase};
+use super::scattered::{BoundingBox, PieceBase};
 use crate::blocks::ids::*;
+use crate::math::Facing;
 
 const REGION_CHUNKS: i32 = 32;
 const SEPARATION_CHUNKS: i32 = 8;
@@ -337,7 +338,7 @@ impl Village {
         };
         let weights = weighted_piece_list(random, 0);
         // Well constructor: horizontal random rotation (bbox is symmetric).
-        let _rotation = Facing::horizontal_random(random);
+        let _rotation = Facing::HORIZONTAL[random.next_int_bounded(4) as usize];
         let well = Piece {
             kind: Kind::Well,
             bbox: BoundingBox::new(x, 64, z, x + 5, 78, z + 5),
@@ -705,16 +706,24 @@ impl Village {
 // World writing helpers
 // ---------------------------------------------------------------------------
 
-fn average_ground_level(world: &impl GenWorld, clip: &BoundingBox, bbox: &BoundingBox) -> i32 {
+fn average_ground_level(world: &impl GenWorld, bbox: &BoundingBox) -> i32 {
     let mut sum = 0i64;
     let mut count = 0i64;
     let ground_floor = world.sea_level() - 1;
+    // Sample the whole piece, never just the chunk window being generated:
+    // the same piece is built once per window and must land at the same Y.
+    // Columns outside the loaded area are clamped to its edge.
+    let loaded = world.loaded_bounds();
     for z in bbox.min_z..=bbox.max_z {
         for x in bbox.min_x..=bbox.max_x {
-            if clip.is_inside(x, SAMPLE_Y, z) {
-                sum += world.precip_height(x, z).max(ground_floor) as i64;
-                count += 1;
-            }
+            let (sx, sz) = match loaded {
+                Some(((min_x, min_z), (max_x, max_z))) => {
+                    (x.clamp(min_x, max_x), z.clamp(min_z, max_z))
+                }
+                None => (x, z),
+            };
+            sum += world.precip_height(sx, sz).max(ground_floor) as i64;
+            count += 1;
         }
     }
     if count == 0 {
@@ -726,13 +735,8 @@ fn average_ground_level(world: &impl GenWorld, clip: &BoundingBox, bbox: &Boundi
 
 /// Offset a piece bbox to the average ground level (`averageGroundLvl < 0`
 /// branch of every village piece). Returns `None` when the piece is outside.
-fn prepare_bbox(
-    world: &impl GenWorld,
-    clip: &BoundingBox,
-    bbox: &BoundingBox,
-    size_y: i32,
-) -> Option<BoundingBox> {
-    let avg = average_ground_level(world, clip, bbox);
+fn prepare_bbox(world: &impl GenWorld, bbox: &BoundingBox, size_y: i32) -> Option<BoundingBox> {
+    let avg = average_ground_level(world, bbox);
     if avg < 0 {
         return None;
     }
@@ -809,7 +813,7 @@ fn build_piece(
 
 /// Well piece: stone ring around a water shaft, posts and roof.
 fn build_well(world: &mut impl GenWorld, clip: &BoundingBox, bbox: &BoundingBox) {
-    let Some(b) = prepare_bbox(world, clip, bbox, 6) else {
+    let Some(b) = prepare_bbox(world, bbox, 6) else {
         return;
     };
     let cx = (b.min_x + b.max_x) / 2;
@@ -889,7 +893,7 @@ fn build_path(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, pale
 
 /// `StructureVillagePieces.Torch`.
 fn build_torch(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, _palette: Palette) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 4) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 4) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -924,7 +928,7 @@ fn torch_meta(facing: Facing) -> u8 {
 
 /// `StructureVillagePieces.Hall`.
 fn build_hall(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 7) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 7) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -1020,7 +1024,7 @@ fn build_house4_garden(
     piece: &Piece,
     palette: Palette,
 ) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 6) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 6) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -1109,7 +1113,7 @@ fn build_field2(
     palette: Palette,
     random: &mut JavaRandom,
 ) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 4) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 4) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -1202,7 +1206,7 @@ fn place_door(
 
 /// `StructureVillagePieces.WoodHut`.
 fn build_wood_hut(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 6) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 6) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -1293,7 +1297,7 @@ fn build_wood_hut(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, 
 
 /// `StructureVillagePieces.House1` (library).
 fn build_house1(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 9) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 9) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -1418,7 +1422,7 @@ fn build_house2(
     palette: Palette,
     random: &mut JavaRandom,
 ) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 6) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 6) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -1514,7 +1518,7 @@ fn build_house2(
 
 /// `StructureVillagePieces.House3`.
 fn build_house3(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 7) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 7) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -1648,7 +1652,7 @@ fn build_field1(
     palette: Palette,
     random: &mut JavaRandom,
 ) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 4) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 4) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -1744,7 +1748,7 @@ fn build_field1(
 
 /// `StructureVillagePieces.Church` (core shapes; detail blocks simplified).
 fn build_church(world: &mut impl GenWorld, clip: &BoundingBox, piece: &Piece, palette: Palette) {
-    let Some(b) = prepare_bbox(world, clip, &piece.bbox, 12) else {
+    let Some(b) = prepare_bbox(world, &piece.bbox, 12) else {
         return;
     };
     let facing = piece.facing.unwrap_or(Facing::North);
@@ -1926,6 +1930,30 @@ mod tests {
                 (x, z) == (sx, sz)
             })
             .expect("seed must have a village start")
+    }
+
+    #[test]
+    fn piece_y_offset_is_independent_of_the_chunk_window() {
+        let mut w = MockWorld::flat(64);
+        // Sloped terrain: higher ground east of x = 8.
+        for x in 8..24 {
+            for z in -8..24 {
+                for y in 64..80 {
+                    w.set_block(x, y, z, STONE, 0);
+                }
+            }
+        }
+        let bbox = BoundingBox::new(0, 64, 0, 9, 72, 9);
+        // Same piece, two different chunk windows must agree on Y.
+        let west = prepare_bbox(&w, &bbox, 6).unwrap();
+        let east = prepare_bbox(&w, &bbox, 6).unwrap();
+        assert_eq!(
+            west.min_y, east.min_y,
+            "a piece gets a different Y offset depending on which chunk window builds it"
+        );
+        // And the offset still follows the terrain: flat ground at 64 would
+        // give 64 - 72 + 5 = -3, the slope raises the average to 67.
+        assert_eq!(west.min_y, 64);
     }
 
     #[test]

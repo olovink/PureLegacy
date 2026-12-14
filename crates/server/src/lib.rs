@@ -7,6 +7,7 @@
 pub mod blocks;
 pub mod cli;
 pub mod logging;
+pub mod math;
 pub mod profiler;
 pub mod server;
 pub mod world;

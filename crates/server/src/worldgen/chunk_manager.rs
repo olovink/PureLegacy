@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::BuildHasherDefault;
 use std::sync::Arc;
 
+use crate::math::{chunk_of, chunk_origin, column_index, floor_i32, local_of};
 use crate::world::FxHasher;
 
 type FxHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
@@ -134,8 +135,8 @@ impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
 
     #[inline(always)]
     fn write_bit_idx(&self, x: i32, y: i32, z: i32) -> Option<usize> {
-        let lx = x - (self.center_x * 16 - 16);
-        let lz = z - (self.center_z * 16 - 16);
+        let lx = x - (chunk_origin(self.center_x) - 16);
+        let lz = z - (chunk_origin(self.center_z) - 16);
         let wh = MAX_GEN_HEIGHT as usize;
         if !(0..48).contains(&lx) || !(0..48).contains(&lz) || !(0..wh as i32).contains(&y) {
             return None;
@@ -173,8 +174,8 @@ impl<'a, V: ModificationView> PopulationWorkspace<'a, V> {
         if !(0..MAX_GEN_HEIGHT).contains(&y) {
             return (0, 0);
         }
-        match self.chunk_at(x >> 4, z >> 4) {
-            Some(chunk) => chunk.column(x & 15, z & 15)[y as usize],
+        match self.chunk_at(chunk_of(x), chunk_of(z)) {
+            Some(chunk) => chunk.column(local_of(x), local_of(z))[y as usize],
             None => (0, 0),
         }
     }
@@ -198,6 +199,12 @@ impl<V: ModificationView> GenWorld for PopulationWorkspace<'_, V> {
         MAX_GEN_HEIGHT
     }
 
+    fn loaded_bounds(&self) -> Option<((i32, i32), (i32, i32))> {
+        let min_x = self.center_x * 16 - 16;
+        let min_z = self.center_z * 16 - 16;
+        Some(((min_x, min_z), (min_x + 47, min_z + 47)))
+    }
+
     fn block(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
         if !self.writes.is_empty() && self.has_write_bit(x, y, z) {
             if let Some(write) = self.writes.get(&(x, y, z)) {
@@ -216,7 +223,7 @@ impl<V: ModificationView> GenWorld for PopulationWorkspace<'_, V> {
         if !(0..MAX_GEN_HEIGHT).contains(&y) {
             return;
         }
-        let chunk = (x >> 4, z >> 4);
+        let chunk = (chunk_of(x), chunk_of(z));
         // Like `SimpleChunkManager::setBlockIdAt`, writes outside the loaded
         // neighbourhood are ignored instead of leaking into far chunks.
         if self.chunk_at(chunk.0, chunk.1).is_none() {
@@ -245,21 +252,24 @@ impl<V: ModificationView> GenWorld for PopulationWorkspace<'_, V> {
 
     fn spawn_minecart_chest(&mut self, spawn: MinecartSpawn) {
         // Only keep spawns inside the workspace the pass is allowed to touch.
-        let chunk = (spawn.x.floor() as i32 >> 4, spawn.z.floor() as i32 >> 4);
+        let chunk = (chunk_of(floor_i32(spawn.x)), chunk_of(floor_i32(spawn.z)));
         if self.chunk_at(chunk.0, chunk.1).is_some() {
             self.minecart_spawns.push(spawn);
         }
     }
 
     fn spawn_container(&mut self, spawn: ContainerSpawn) {
-        if self.chunk_at(spawn.x >> 4, spawn.z >> 4).is_some() {
+        if self
+            .chunk_at(chunk_of(spawn.x), chunk_of(spawn.z))
+            .is_some()
+        {
             self.container_spawns.push(spawn);
         }
     }
 
     fn biome(&self, x: i32, z: i32) -> Biome {
-        match self.chunk_at(x >> 4, z >> 4) {
-            Some(chunk) => chunk.biome_at(x & 15, z & 15),
+        match self.chunk_at(chunk_of(x), chunk_of(z)) {
+            Some(chunk) => chunk.biome_at(local_of(x), local_of(z)),
             None => self
                 .biome_source
                 .as_ref()
@@ -285,8 +295,8 @@ impl<V: ModificationView> GenWorld for PopulationWorkspace<'_, V> {
 
     fn column_height(&self, x: i32, z: i32) -> i32 {
         let base_h = self
-            .chunk_at(x >> 4, z >> 4)
-            .map(|c| c.heights[((z & 15) * 16 + (x & 15)) as usize])
+            .chunk_at(chunk_of(x), chunk_of(z))
+            .map(|c| c.heights[column_index(local_of(x), local_of(z))])
             .unwrap_or(0);
         let mut h = base_h.max(0);
         let wh = MAX_GEN_HEIGHT;
@@ -306,8 +316,8 @@ impl<V: ModificationView> GenWorld for PopulationWorkspace<'_, V> {
 
     fn precip_height(&self, x: i32, z: i32) -> i32 {
         let base_h = self
-            .chunk_at(x >> 4, z >> 4)
-            .map(|c| c.heights[((z & 15) * 16 + (x & 15)) as usize])
+            .chunk_at(chunk_of(x), chunk_of(z))
+            .map(|c| c.heights[column_index(local_of(x), local_of(z))])
             .unwrap_or(0);
         let mut h = base_h.max(0);
         let wh = MAX_GEN_HEIGHT;

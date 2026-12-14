@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{Arc, Mutex};
 
+use crate::math::{chunk_of, local_of};
 use crate::worldgen::biome::Biome;
 use crate::worldgen::block_access::GenWorld;
 use crate::worldgen::chunk_manager::{
@@ -136,7 +137,10 @@ pub(crate) struct ModSnapshot {
 impl ModificationView for ModSnapshot {
     #[inline]
     fn modification(&self, x: i32, y: i32, z: i32) -> Option<(u8, u8)> {
-        self.chunks.get(&(x >> 4, z >> 4))?.get(&(x, y, z)).copied()
+        self.chunks
+            .get(&(chunk_of(x), chunk_of(z)))?
+            .get(&(x, y, z))
+            .copied()
     }
 
     #[inline]
@@ -153,7 +157,9 @@ impl ModSnapshot {
 
     #[cfg(test)]
     pub(super) fn get(&self, pos: &(i32, i32, i32)) -> Option<&(u8, u8)> {
-        self.chunks.get(&(pos.0 >> 4, pos.2 >> 4))?.get(pos)
+        self.chunks
+            .get(&(chunk_of(pos.0), chunk_of(pos.2)))?
+            .get(pos)
     }
 }
 
@@ -376,8 +382,8 @@ impl GenWorld for World {
     }
 
     fn biome(&self, x: i32, z: i32) -> Biome {
-        self.generated_chunk(x >> 4, z >> 4)
-            .biome_at(x & 15, z & 15)
+        self.generated_chunk(chunk_of(x), chunk_of(z))
+            .biome_at(local_of(x), local_of(z))
     }
 }
 

@@ -1,6 +1,7 @@
 use protocol::{packets, types::Item};
 use std::net::SocketAddr;
 
+use crate::math::{dist_sq, horiz_delta};
 use crate::server::Server;
 
 const ACTION_SWING_ARM: i32 = 1;
@@ -133,10 +134,7 @@ impl Server {
             INTERACT_RIGHT_CLICK => {
                 // Right-clicking a chest minecart opens its container.
                 if let Some((id, mx, my, mz)) = target_minecart {
-                    let dx = mx - source_eye.0;
-                    let dy = my - source_eye.1;
-                    let dz = mz - source_eye.2;
-                    if dx * dx + dy * dy + dz * dz > MAX_INTERACT_DISTANCE_SQ {
+                    if dist_sq((mx, my, mz), source_eye) > MAX_INTERACT_DISTANCE_SQ {
                         return Ok(());
                     }
                     self.open_minecart_window(addr, id);
@@ -161,10 +159,7 @@ impl Server {
             INTERACT_LEFT_CLICK => {
                 // Attacking a chest minecart destroys it and drops its loot.
                 if let Some((id, mx, my, mz)) = target_minecart {
-                    let dx = mx - source_eye.0;
-                    let dy = my - source_eye.1;
-                    let dz = mz - source_eye.2;
-                    if dx * dx + dy * dy + dz * dz > MAX_INTERACT_DISTANCE_SQ {
+                    if dist_sq((mx, my, mz), source_eye) > MAX_INTERACT_DISTANCE_SQ {
                         return Ok(());
                     }
                     self.destroy_minecart(id);
@@ -185,10 +180,7 @@ impl Server {
                     };
                     (target.x, target.eye_y(), target.z)
                 };
-                let dx = target_eye.0 - source_eye.0;
-                let dy = target_eye.1 - source_eye.1;
-                let dz = target_eye.2 - source_eye.2;
-                if dx * dx + dy * dy + dz * dz > MAX_INTERACT_DISTANCE_SQ {
+                if dist_sq(target_eye, source_eye) > MAX_INTERACT_DISTANCE_SQ {
                     return Ok(());
                 }
                 let damage = melee_damage(&held);
@@ -199,6 +191,7 @@ impl Server {
                 );
                 if did_damage {
                     // Lightweight knockback: horizontal push away from attacker + small lift.
+                    let (dx, dz) = horiz_delta(target_eye, source_eye);
                     let horiz = (dx * dx + dz * dz).sqrt();
                     let (mx, mz) = if horiz > 0.0001 {
                         let scale = 0.4 / horiz;

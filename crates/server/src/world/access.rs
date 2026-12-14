@@ -1,9 +1,10 @@
 use super::*;
+use crate::math::{chunk_of, local_of, NEIGHBORS_8};
 use crate::worldgen::generator::SEA_LEVEL;
 
 impl World {
     pub(super) fn insert_modification(&mut self, pos: (i32, i32, i32), state: (u8, u8)) {
-        let chunk = (pos.0 >> 4, pos.2 >> 4);
+        let chunk = (chunk_of(pos.0), chunk_of(pos.2));
         let bucket = self
             .modifications
             .entry(chunk)
@@ -15,7 +16,7 @@ impl World {
     }
 
     pub(super) fn remove_modification(&mut self, pos: (i32, i32, i32)) -> Option<(u8, u8)> {
-        let chunk = (pos.0 >> 4, pos.2 >> 4);
+        let chunk = (chunk_of(pos.0), chunk_of(pos.2));
         let bucket = self.modifications.get_mut(&chunk)?;
         bucket.get(&pos)?;
         let removed = Arc::make_mut(bucket).remove(&pos)?;
@@ -31,8 +32,8 @@ impl World {
         }
         let x = clamp_block(x);
         let z = clamp_block(z);
-        let chunk = self.generated_chunk(x >> 4, z >> 4);
-        chunk.column(x & 15, z & 15)[y as usize]
+        let chunk = self.generated_chunk(chunk_of(x), chunk_of(z));
+        chunk.column(local_of(x), local_of(z))[y as usize]
     }
 
     pub(super) fn get_block_read(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
@@ -40,7 +41,7 @@ impl World {
         let z = clamp_block(z);
         if let Some(block) = self
             .modifications
-            .get(&(x >> 4, z >> 4))
+            .get(&(chunk_of(x), chunk_of(z)))
             .and_then(|chunk| chunk.get(&(x, y, z)))
         {
             *block
@@ -72,7 +73,7 @@ impl World {
         if old == new {
             return old;
         }
-        let ck = (x >> 4, z >> 4);
+        let ck = (chunk_of(x), chunk_of(z));
         if self.base_block(x, y, z) == new {
             self.remove_modification((x, y, z));
         } else {
@@ -94,12 +95,8 @@ impl World {
             None => {
                 // Nothing cached to diff against: conservatively relight the
                 // whole neighbourhood (light can cross one chunk border).
-                for dz in -1..=1 {
-                    for dx in -1..=1 {
-                        if dx != 0 || dz != 0 {
-                            self.invalidate_chunk_light(ck.0 + dx, ck.1 + dz);
-                        }
-                    }
+                for (dx, dz) in NEIGHBORS_8 {
+                    self.invalidate_chunk_light(ck.0 + dx, ck.1 + dz);
                 }
             }
         }

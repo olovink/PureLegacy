@@ -2,7 +2,7 @@ use protocol::{packets, types::Item};
 use std::net::SocketAddr;
 
 use crate::blocks::ids::{DIRT, DOUBLE_FERN, DOUBLE_GRASS, DOUBLE_PLANT, GRASS};
-use crate::server::player::face_offset;
+use crate::math::{chunk_of, dist_sq, face_offset, FACE_OFFSETS};
 use crate::server::Server;
 use crate::world::BLOCK_AIR;
 
@@ -36,10 +36,13 @@ const ITEM_DROP_VERTICAL_VELOCITY: f32 = 0.15;
 const MAX_INTERACTION_DISTANCE_SQ: f32 = 8.0 * 8.0;
 
 fn block_within_reach(player: &crate::server::player::Player, x: i32, y: i32, z: i32) -> bool {
-    let dx = player.x - (x as f32 + BLOCK_CENTER_OFFSET);
-    let dy = player.eye_y() - (y as f32 + BLOCK_CENTER_OFFSET);
-    let dz = player.z - (z as f32 + BLOCK_CENTER_OFFSET);
-    dx * dx + dy * dy + dz * dz <= MAX_INTERACTION_DISTANCE_SQ
+    let eye = (player.x, player.eye_y(), player.z);
+    let block = (
+        x as f32 + BLOCK_CENTER_OFFSET,
+        y as f32 + BLOCK_CENTER_OFFSET,
+        z as f32 + BLOCK_CENTER_OFFSET,
+    );
+    dist_sq(eye, block) <= MAX_INTERACTION_DISTANCE_SQ
 }
 
 impl Server {
@@ -353,7 +356,7 @@ impl Server {
                 // origin from that block coordinate.
                 x as f32, y as f32, z as f32, old.0, old.1,
             )],
-            (x >> 4, z >> 4),
+            (chunk_of(x), chunk_of(z)),
             None,
         );
         self.broadcast_block_update_with_neighbors(x, y, z);
@@ -364,10 +367,10 @@ impl Server {
 
     /// Re-send `UpdateBlock` for a changed block plus its 6 neighbours with the
     /// current authoritative state (vanilla `FLAG_ALL`), so clients re-render
-    /// and re-evaluate adjacent blocks. `NEIGHBOR_FACES` includes self at (0,0,0).
+    /// and re-evaluate adjacent blocks.
     pub(crate) fn broadcast_block_update_with_neighbors(&mut self, x: i32, y: i32, z: i32) {
-        let mut pkts = Vec::with_capacity(NEIGHBOR_FACES.len());
-        for (dx, dy, dz) in NEIGHBOR_FACES {
+        let mut pkts = Vec::with_capacity(FACE_OFFSETS.len() + 1);
+        for (dx, dy, dz) in std::iter::once((0, 0, 0)).chain(FACE_OFFSETS) {
             let (nx, ny, nz) = (x + dx, y + dy, z + dz);
             let (id, data) = self.world.get_block(nx, ny, nz);
             pkts.push(packets::update_block(
@@ -737,14 +740,3 @@ impl Server {
         Ok(())
     }
 }
-
-// Neighbour faces checked for vanilla UpdateBlock propagation.
-const NEIGHBOR_FACES: [(i32, i32, i32); 7] = [
-    (0, 0, 0),
-    (1, 0, 0),
-    (-1, 0, 0),
-    (0, 1, 0),
-    (0, -1, 0),
-    (0, 0, 1),
-    (0, 0, -1),
-];

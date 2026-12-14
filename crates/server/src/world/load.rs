@@ -1,4 +1,5 @@
 use super::*;
+use crate::math::chunk_of;
 
 type ConvertedChunk = (
     (i32, i32),
@@ -35,7 +36,7 @@ fn prepare_loaded_world(
     let mut modifications = super::ModIndex::new();
     for (pos, state) in loaded.modifications {
         let (x, _, z) = pos;
-        let chunk = (x >> 4, z >> 4);
+        let chunk = (chunk_of(x), chunk_of(z));
         let bucket = modifications
             .entry(chunk)
             .or_insert_with(|| Arc::new(ModMap::default()));
@@ -345,8 +346,8 @@ impl World {
     /// Bounded: `radius` chunks in each direction, at most ~50ms of waiting.
     pub fn prepare_area(&mut self, block_x: i32, block_z: i32, radius: i32) {
         let _prof = crate::profiler::scope("world.prepare_area");
-        let cx = block_x >> 4;
-        let cz = block_z >> 4;
+        let cx = chunk_of(block_x);
+        let cz = chunk_of(block_z);
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
         for dz in -radius..=radius {
             for dx in -radius..=radius {
@@ -378,7 +379,6 @@ impl World {
     /// server startup.
     pub fn initial_world_chunk_load(&mut self) {
         const START_REGION_BLOCKS: i32 = 192;
-        const CHUNK_SIZE: i32 = 16;
         const TOTAL_CHUNKS: usize = 625;
         /// Chunks requested ahead of the one currently being applied. Raster
         /// order keeps their 3x3 neighbourhoods inside the generated cache.
@@ -397,7 +397,7 @@ impl World {
         while lx <= START_REGION_BLOCKS {
             let mut lz = -START_REGION_BLOCKS;
             while lz <= START_REGION_BLOCKS {
-                coords.push(((spawn_x + lx) >> 4, (spawn_z + lz) >> 4));
+                coords.push((chunk_of(spawn_x + lx), chunk_of(spawn_z + lz)));
                 lz += CHUNK_SIZE;
             }
             lx += CHUNK_SIZE;

@@ -17,9 +17,10 @@ pub mod session;
 pub mod stack;
 pub mod vanilla_data;
 
+pub use crate::math::face_offset;
 pub use combat::DamageCause;
 pub use fall::fall_damage;
-pub use geometry::{face_offset, normalize_hotbar};
+pub use geometry::normalize_hotbar;
 pub use inventory::{creative_items, InventoryTransactionResult, PendingInventoryTransaction};
 pub use permissions::default_permissions;
 

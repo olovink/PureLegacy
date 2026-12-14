@@ -11,7 +11,7 @@ define_block_class!(
         true,
         false,
         true,
-        0,
+        7,
         0,
         BlockMaterial::Rock,
         BlockTool::Pickaxe,

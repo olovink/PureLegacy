@@ -10,8 +10,9 @@
 use super::biome::Biome;
 use super::block_access::GenWorld;
 use super::java_random::JavaRandom;
-use super::scattered::{hash_float, BoundingBox, Facing, PieceBase};
+use super::scattered::{hash_float, BoundingBox, PieceBase};
 use crate::blocks::ids::*;
+use crate::math::Facing;
 
 const SPACING: i32 = 32;
 const SEPARATION: i32 = 5;
@@ -2521,7 +2522,7 @@ pub fn generate_ocean_monument<W: GenWorld>(
             rand.set_seed(
                 (start_x as i64).wrapping_mul(i) ^ (start_z as i64).wrapping_mul(j) ^ seed,
             );
-            let facing = Facing::horizontal_random(&mut rand);
+            let facing = Facing::HORIZONTAL[rand.next_int_bounded(4) as usize];
             let mut building = new_building(
                 &mut rand,
                 start_x * 16 + 8 - 29,

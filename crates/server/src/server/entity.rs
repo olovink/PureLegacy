@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use crate::math::{chunk_of, floor_i32};
 use crate::server::Server;
 use crate::world::{World, BLOCK_AIR, WORLD_HEIGHT};
 
@@ -129,7 +130,7 @@ impl Entity {
 
     #[inline]
     pub fn chunk(&self) -> (i32, i32) {
-        ((self.x.floor() as i32) >> 4, (self.z.floor() as i32) >> 4)
+        (chunk_of(floor_i32(self.x)), chunk_of(floor_i32(self.z)))
     }
 
     fn add_packets(&self) -> Vec<Vec<u8>> {
@@ -333,7 +334,7 @@ impl EntityManager {
         if item.is_air() {
             return None;
         }
-        let (cx, cz) = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
+        let (cx, cz) = (chunk_of(floor_i32(x)), chunk_of(floor_i32(z)));
         for dx in -1..=1 {
             for dz in -1..=1 {
                 let Some(ids) = self.by_chunk.get(&(cx + dx, cz + dz)) else {
@@ -821,7 +822,7 @@ impl Server {
             let loot = crate::server::loot::mineshaft_loot(spawn.loot_seed);
             self.entities
                 .spawn_minecart_chest(loot, spawn.x, spawn.y, spawn.z);
-            let chunk = ((spawn.x.floor() as i32) >> 4, (spawn.z.floor() as i32) >> 4);
+            let chunk = (chunk_of(floor_i32(spawn.x)), chunk_of(floor_i32(spawn.z)));
             self.persist_entities_at(chunk.0, chunk.1);
         }
 

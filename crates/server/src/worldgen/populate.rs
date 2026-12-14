@@ -203,6 +203,8 @@ fn gen_big_tree_chance(biome: Biome, random: &mut JavaRandom) -> TreeKind {
             return TreeKind::Jungle;
         } else if biome.id() != 23 && biome.base_id() != 23 && random.next_int_bounded(3) == 0 {
             return TreeKind::MegaJungle;
+        } else if random.next_int_bounded(3) == 0 {
+            return TreeKind::JungleBush;
         }
         return TreeKind::Jungle;
     }
@@ -294,22 +296,22 @@ fn pick_random_flower(
         let d0 = grass_noise
             .unwrap()
             .get_value(x as f64 / 200.0, z as f64 / 200.0);
-        if d0 < -0.8 {
+        return if d0 < -0.8 {
             match random.next_int_bounded(4) {
-                0 => return (POPPY, FLOWER_ORANGE_TULIP),
-                1 => return (POPPY, FLOWER_RED_TULIP),
-                2 => return (POPPY, FLOWER_PINK_TULIP),
-                _ => return (POPPY, FLOWER_WHITE_TULIP),
+                0 => (POPPY, FLOWER_ORANGE_TULIP),
+                1 => (POPPY, FLOWER_RED_TULIP),
+                2 => (POPPY, FLOWER_PINK_TULIP),
+                _ => (POPPY, FLOWER_WHITE_TULIP),
             }
         } else if random.next_int_bounded(3) > 0 {
             match random.next_int_bounded(3) {
-                0 => return (POPPY, FLOWER_POPPY),
-                1 => return (POPPY, FLOWER_AZURE_BLUET),
-                _ => return (POPPY, FLOWER_OXEYE_DAISY),
+                0 => (POPPY, FLOWER_POPPY),
+                1 => (POPPY, FLOWER_AZURE_BLUET),
+                _ => (POPPY, FLOWER_OXEYE_DAISY),
             }
         } else {
-            return (DANDELION, 0);
-        }
+            (DANDELION, 0)
+        };
     }
     if random.next_int_bounded(3) > 0 {
         (DANDELION, 0)
@@ -670,7 +672,9 @@ pub fn decorate_biome(
         for _ in 0..50 {
             let x = random.next_int_bounded(16) + 8;
             let z = random.next_int_bounded(16) + 8;
-            gen_vines(world, random, i + x, world.world_height() - 1, j + z);
+            // Start at the surface: `WorldGenVines` climbs upward from here.
+            let start = get_height(world, i + x, j + z).clamp(1, world.world_height() - 1);
+            gen_vines(world, random, i + x, start, j + z);
         }
     }
 }

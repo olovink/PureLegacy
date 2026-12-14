@@ -11,7 +11,7 @@ define_block_class!(
         true,
         true,
         true,
-        7,
+        0,
         0,
         BlockMaterial::Other,
         BlockTool::None,

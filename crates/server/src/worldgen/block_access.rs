@@ -4,6 +4,7 @@ use super::biome::Biome;
 use super::java_random::JavaRandom;
 use super::noise112::NoiseGeneratorPerlin;
 use crate::blocks::ids::*;
+use crate::math::Facing;
 
 /// Loot table a generated container uses. Rolls happen on the game thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +42,16 @@ pub trait GenWorld {
     /// worker and cannot touch entities directly; the population result carries
     /// the request and the server spawns it when the chunk is applied.
     fn spawn_minecart_chest(&mut self, _spawn: MinecartSpawn) {}
+
+    /// Horizontal bounds of the terrain this world can answer for, as
+    /// `((min_x, min_z), (max_x, max_z))`, or `None` when unbounded.
+    ///
+    /// Structures sample terrain heights while being built, and the same piece
+    /// is built once per chunk window. Sampling must not depend on which window
+    /// is being generated, so callers clamp their samples into these bounds.
+    fn loaded_bounds(&self) -> Option<((i32, i32), (i32, i32))> {
+        None
+    }
 
     /// Batched biome query used by structure placement.
     fn biomes_in_area(&self, x: i32, z: i32, width: i32, height: i32) -> Vec<Biome> {
@@ -246,7 +257,8 @@ pub fn can_place_cactus(world: &impl GenWorld, x: i32, y: i32, z: i32) -> bool {
     {
         return false;
     }
-    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+    for facing in Facing::HORIZONTAL {
+        let (dx, dz) = facing.offset();
         if !world.is_air(x + dx, y, z + dz) {
             return false;
         }

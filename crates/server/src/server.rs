@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, info, warn};
 
+use crate::math::{chunk_of, floor_i32};
+
 const TICKS_PER_SECOND: i64 = 20;
 /// Length of one Minecraft day in ticks.
 pub(crate) const DAY_LENGTH_TICKS: i32 = 24_000;
@@ -272,7 +274,7 @@ impl Server {
         if !self.spawn_prewarmed && self.world.is_world_loaded() {
             self.spawn_prewarmed = true;
             let (sx, _sy, sz) = self.world.spawn_point();
-            let (cx, cz) = ((sx.floor() as i32) >> 4, (sz.floor() as i32) >> 4);
+            let (cx, cz) = (chunk_of(floor_i32(sx)), chunk_of(floor_i32(sz)));
             let r = self.config.chunk_sending_spawn_radius;
             self.spawn_prewarm_pending = crate::server::player::build_chunk_queue(cx, cz, r);
         }

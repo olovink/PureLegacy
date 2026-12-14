@@ -23,6 +23,34 @@
     }
 
     #[test]
+    fn emissive_blocks_match_vanilla_light_levels() {
+        use crate::blocks::ids::*;
+        // Emitters.
+        assert_eq!(block_info(GLOWSTONE).light_level, 15);
+        assert_eq!(block_info(TORCH).light_level, 14);
+        assert_eq!(block_info(LAVA).light_level, 15);
+        assert_eq!(block_info(FIRE).light_level, 15);
+        assert_eq!(block_info(LIT_PUMPKIN).light_level, 15);
+        assert_eq!(block_info(SEA_LANTERN).light_level, 15);
+        assert_eq!(block_info(BEACON).light_level, 15);
+        assert_eq!(block_info(END_PORTAL).light_level, 15);
+        assert_eq!(block_info(END_GATEWAY).light_level, 15);
+        assert_eq!(block_info(LIT_REDSTONE_LAMP).light_level, 15);
+        assert_eq!(block_info(LIT_FURNACE).light_level, 13);
+        assert_eq!(block_info(LIT_REDSTONE_ORE).light_level, 9);
+        assert_eq!(block_info(REDSTONE_TORCH).light_level, 7);
+        assert_eq!(block_info(PORTAL).light_level, 11);
+        assert_eq!(block_info(END_ROD).light_level, 14);
+        assert_eq!(block_info(MAGMA).light_level, 3);
+        assert_eq!(block_info(ENDER_CHEST).light_level, 7);
+        // Non-emitters that must stay dark.
+        assert_eq!(block_info(FURNACE).light_level, 0);
+        assert_eq!(block_info(UNLIT_REDSTONE_TORCH).light_level, 0);
+        assert_eq!(block_info(REDSTONE_LAMP).light_level, 0);
+        assert_eq!(block_info(REDSTONE_ORE).light_level, 0);
+    }
+
+    #[test]
     fn known_blocks_have_expected_metadata() {
         let stone = block_info(1);
         assert_eq!(stone.name, "stone");

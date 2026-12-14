@@ -371,11 +371,18 @@ impl World {
     /// Prepare spawn-area chunks before enabling the server (rockstar-style
     /// `Preparing spawn area`). Vanilla preloads 25x25 chunks around spawn
     /// (-192..=192 blocks, 16-block steps = 625 chunks).
-    #[allow(dead_code)]
+    ///
+    /// A window of chunks stays in flight so generation, population and payload
+    /// builds overlap. Waiting for one chunk at a time left the pipeline mostly
+    /// idle (population is serialised by its 3x3 locks anyway) and dominated
+    /// server startup.
     pub fn initial_world_chunk_load(&mut self) {
         const START_REGION_BLOCKS: i32 = 192;
         const CHUNK_SIZE: i32 = 16;
         const TOTAL_CHUNKS: usize = 625;
+        /// Chunks requested ahead of the one currently being applied. Raster
+        /// order keeps their 3x3 neighbourhoods inside the generated cache.
+        const WINDOW: usize = 16;
 
         let (sx, _sy, sz) = self.spawn_point();
         let spawn_x = sx.floor() as i32;
@@ -385,47 +392,73 @@ impl World {
         tracing::info!("Preparing start region for level 0");
         tracing::info!("Preparing spawn area 0%");
 
-        let mut done = 0usize;
-        let mut last_report = started;
+        let mut coords = Vec::with_capacity(TOTAL_CHUNKS);
         let mut lx = -START_REGION_BLOCKS;
         while lx <= START_REGION_BLOCKS {
             let mut lz = -START_REGION_BLOCKS;
             while lz <= START_REGION_BLOCKS {
-                let cx = (spawn_x + lx) >> 4;
-                let cz = (spawn_z + lz) >> 4;
-
-                // `provideChunk` in rockstar/vanilla; prepare synchronously
-                // enough by draining workers until ready.
-                let mut spins = 0usize;
-                while !self.ensure_populated_after_poll(cx, cz) {
-                    self.poll_chunk_workers();
-                    self.poll_population();
-                    spins += 1;
-                    if spins > 10_000 {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-                self.poll_chunk_workers();
-                self.poll_population();
-                self.prefetch_chunk_data(cx, cz);
-
-                done += 1;
-                if last_report.elapsed() >= std::time::Duration::from_millis(1000) {
-                    tracing::info!(
-                        "Preparing spawn area {}%",
-                        (done * 100 / TOTAL_CHUNKS).min(100)
-                    );
-                    last_report = std::time::Instant::now();
-                }
-
+                coords.push(((spawn_x + lx) >> 4, (spawn_z + lz) >> 4));
                 lz += CHUNK_SIZE;
             }
             lx += CHUNK_SIZE;
         }
 
+        let mut next = 0usize;
+        let mut pending: std::collections::VecDeque<(i32, i32)> = std::collections::VecDeque::new();
+        let mut done = 0usize;
+        let mut last_report = started;
+        let mut idle = 0u32;
+        while done < coords.len() {
+            // Keep the pipeline fed with requests.
+            while pending.len() < WINDOW && next < coords.len() {
+                let (cx, cz) = coords[next];
+                next += 1;
+                if self.ensure_populated_after_poll(cx, cz) {
+                    self.prefetch_chunk_data(cx, cz);
+                    done += 1;
+                } else {
+                    pending.push_back((cx, cz));
+                }
+            }
+
+            // Collect finished ones without waiting on any single chunk.
+            let mut progress = false;
+            let count = pending.len();
+            for _ in 0..count {
+                let Some((cx, cz)) = pending.pop_front() else {
+                    break;
+                };
+                if self.ensure_populated_after_poll(cx, cz) {
+                    self.prefetch_chunk_data(cx, cz);
+                    done += 1;
+                    progress = true;
+                } else {
+                    pending.push_back((cx, cz));
+                }
+            }
+
+            if progress {
+                idle = 0;
+            } else {
+                self.poll_chunk_workers();
+                idle += 1;
+                if idle.is_multiple_of(4) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                } else {
+                    std::thread::yield_now();
+                }
+            }
+
+            if last_report.elapsed() >= std::time::Duration::from_millis(1000) {
+                tracing::info!(
+                    "Preparing spawn area {}%",
+                    (done * 100 / coords.len()).min(100)
+                );
+                last_report = std::time::Instant::now();
+            }
+        }
+
         self.poll_chunk_workers();
-        self.poll_population();
         tracing::info!(
             "Preparing spawn area 100% ({} chunks in {:?})",
             done,

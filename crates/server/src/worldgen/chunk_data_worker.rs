@@ -30,6 +30,22 @@ fn pad_index(px: usize, y: usize, pz: usize) -> usize {
     (pz * PAD + px) * WH + y
 }
 
+/// Manhattan distance from a padded column to the center chunk. Light loses at
+/// least one level per step, so a cell with `level <= distance` can never reach
+/// the center chunk and its flood-fill branch can be dropped.
+#[inline]
+fn distance_to_center(px: usize, pz: usize) -> usize {
+    #[inline]
+    fn axis(v: usize) -> usize {
+        if v < LIGHT_MARGIN {
+            LIGHT_MARGIN - v
+        } else {
+            v.saturating_sub(LIGHT_MARGIN + 15)
+        }
+    }
+    axis(px) + axis(pz)
+}
+
 /// Precomputed per-block-id lighting properties.
 ///
 /// `BlockInfo` is large and `block_info()` is called in the inner loops, so the
@@ -113,10 +129,16 @@ fn relax(
         return;
     }
     let next = propagated(level, table.opacity(nid), downward);
-    if next > light[nidx] {
-        light[nidx] = next;
-        queue.push_back(nidx);
+    if next <= light[nidx] {
+        return;
     }
+    // Only keep branches that can still reach the center chunk.
+    let col = nidx / WH;
+    if next as usize <= distance_to_center(col % PAD, col / PAD) {
+        return;
+    }
+    light[nidx] = next;
+    queue.push_back(nidx);
 }
 
 /// Flood fill over the padded volume: seeds are cells whose level is already
@@ -168,11 +190,17 @@ fn can_gain(
     downward: bool,
     table: &LightTable,
 ) -> bool {
+    // Fast reject: propagation never raises a neighbour above our own level,
+    // and open-sky cells are all 15, so most checks stop here.
+    let current = light[nidx];
+    if current >= level {
+        return false;
+    }
     let nid = ids[nidx];
     if table.opaque(nid) {
         return false;
     }
-    propagated(level, table.opacity(nid), downward) > light[nidx]
+    propagated(level, table.opacity(nid), downward) > current
 }
 
 /// Seed the sky flood fill only from cells at a shadow boundary.
@@ -180,12 +208,12 @@ fn can_gain(
 /// Every open-sky cell is already at 15 after the direct column pass, so
 /// pushing all of them into the BFS would be pure overhead. Only cells that can
 /// actually brighten a neighbour need to be queued.
-fn sky_seeds(sky: &[u8], ids: &[u8], table: &LightTable) -> Vec<usize> {
+fn sky_seeds(sky: &[u8], ids: &[u8], table: &LightTable, scan_top: usize) -> Vec<usize> {
     let mut seeds = Vec::new();
     for pz in 0..PAD {
         for px in 0..PAD {
             let base = (pz * PAD + px) * WH;
-            for y in 0..WH {
+            for y in 0..scan_top.min(WH) {
                 let idx = base + y;
                 let level = sky[idx];
                 if level <= 1 {
@@ -210,7 +238,7 @@ fn sky_seeds(sky: &[u8], ids: &[u8], table: &LightTable) -> Vec<usize> {
                 if !push && pz + 1 < PAD {
                     push = can_gain(sky, ids, idx + PAD * WH, level, false, table);
                 }
-                if push {
+                if push && level as usize > distance_to_center(px, pz) {
                     seeds.push(idx);
                 }
             }
@@ -509,9 +537,17 @@ pub fn build_chunk_payload_with_neighbors(
         }
     }
 
-    // Padded block id volume: local coordinates run from -LIGHT_MARGIN to
-    // 15 + LIGHT_MARGIN relative to the center chunk.
+    // Padded block id volume (local coordinates run from -LIGHT_MARGIN to
+    // 15 + LIGHT_MARGIN relative to the center chunk) fused with the direct
+    // sky-light pass, so each column is read only once.
     let mut ids = vec![PAD_VOID; PAD_VOLUME];
+    let mut sky = vec![0u8; PAD_VOLUME];
+    let mut block = vec![0u8; PAD_VOLUME];
+    let mut block_seeds: Vec<usize> = Vec::new();
+    // Highest cell whose direct sky level is not 15. Above it every cell (and
+    // every neighbour) is fully lit, so no shadow boundary can exist there.
+    let mut last_nonfull = 0usize;
+    let mut max_block_seed = 0usize;
     for pz in 0..PAD {
         let oz = pz as i32 - LIGHT_MARGIN as i32;
         let gz = oz.div_euclid(16);
@@ -521,46 +557,45 @@ pub fn build_chunk_payload_with_neighbors(
             let gx = ox.div_euclid(16);
             let lx = ox.rem_euclid(16) as usize;
             let gi = ((gz + 1) * 3 + (gx + 1)) as usize;
+            // Missing chunks leave their padding as opaque void (sky 0).
             let Some(blocks) = sources[gi].as_deref() else {
                 continue;
             };
             let col = lz * 16 + lx;
             let column = &blocks[col * WH..(col + 1) * WH];
             let start = pad_index(px, 0, pz);
-            for (y, &(id, _)) in column.iter().enumerate() {
-                ids[start + y] = id;
-            }
-        }
-    }
-
-    // Direct sky light: a vertical pass per column, stopping at opaque blocks.
-    // Block light is seeded by emissive blocks anywhere in the padded volume.
-    let mut sky = vec![0u8; PAD_VOLUME];
-    let mut block = vec![0u8; PAD_VOLUME];
-    let mut block_seeds: Vec<usize> = Vec::new();
-    for pz in 0..PAD {
-        for px in 0..PAD {
-            let start = pad_index(px, 0, pz);
             let mut level = 15u8;
-            for y in (0..WH).rev() {
+            for (y, &(id, _)) in column.iter().enumerate().rev() {
                 let idx = start + y;
-                let id = ids[idx];
+                ids[idx] = id;
+                if id == BLOCK_AIR {
+                    // Fast path: air neither attenuates nor emits.
+                    sky[idx] = level;
+                    continue;
+                }
                 if light_table.opaque(id) {
                     level = 0;
                 } else {
                     level = level.saturating_sub(light_table.opacity(id));
                     sky[idx] = level;
                 }
+                if level != 15 && y > last_nonfull {
+                    last_nonfull = y;
+                }
                 let emission = light_table.emission(id);
                 if emission > 0 {
                     block[idx] = emission;
                     block_seeds.push(idx);
+                    if y > max_block_seed {
+                        max_block_seed = y;
+                    }
                 }
             }
         }
     }
 
-    let sky_seed_list = sky_seeds(&sky, &ids, light_table);
+    let sky_seed_list = sky_seeds(&sky, &ids, light_table, last_nonfull + 2);
+
     flood_light(&mut sky, &ids, &sky_seed_list, true, light_table);
     flood_light(&mut block, &ids, &block_seeds, false, light_table);
 
@@ -569,10 +604,17 @@ pub fn build_chunk_payload_with_neighbors(
     // "sky 15 / block 0", so extend the cut to cover any cell that differs.
     let mut subchunk_count = (((max_y / 16) + 1) as usize).clamp(1, MAX_SUBCHUNKS);
     if subchunk_count < MAX_SUBCHUNKS {
+        // Nothing can differ from the implicit "sky 15 / block 0" above the
+        // highest shadow boundary or block-light source plus its 15 reach.
+        let scan_top = (max_y
+            .max(last_nonfull as i32)
+            .max(max_block_seed as i32)
+            .saturating_add(15) as usize)
+            .min(WH);
         let mut lit_max_y = max_y;
         for lz in 0..16usize {
             for lx in 0..16usize {
-                for y in ((max_y + 1) as usize)..WH {
+                for y in ((max_y + 1) as usize)..scan_top {
                     let vol = pad_index(lx + LIGHT_MARGIN, y, lz + LIGHT_MARGIN);
                     if sky[vol] != 15 || block[vol] != 0 {
                         lit_max_y = y as i32;

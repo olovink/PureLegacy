@@ -264,6 +264,82 @@ fn lazy_loading_keeps_lru_bounded_and_persists_edits() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Manual join-cost benchmark; run with
+/// `cargo test --release -p purelegacy-server bench_streaming_pipeline -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn bench_streaming_pipeline() {
+    use std::time::{Duration, Instant};
+
+    crate::profiler::set_enabled(true);
+    crate::profiler::reset();
+    let mut world = World::new(12345);
+    let radius = 4i32;
+    let started = Instant::now();
+    for dz in -radius..=radius {
+        for dx in -radius..=radius {
+            loop {
+                if world.ensure_populated_after_poll(dx, dz) {
+                    break;
+                }
+                world.poll_chunk_workers();
+                std::thread::yield_now();
+            }
+        }
+    }
+    let populated = started.elapsed();
+
+    let started = Instant::now();
+    loop {
+        for dz in -radius..=radius {
+            for dx in -radius..=radius {
+                if world.try_cached_chunk_data(dx, dz).is_none() {
+                    world.prefetch_chunk_data(dx, dz);
+                }
+            }
+        }
+        world.poll_chunk_workers();
+        let mut sent = 0;
+        for dz in -radius..=radius {
+            for dx in -radius..=radius {
+                if world.try_cached_chunk_data(dx, dz).is_some() {
+                    sent += 1;
+                }
+            }
+        }
+        if sent == (2 * radius + 1).pow(2) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let payloads = started.elapsed();
+    let chunks = (2 * radius + 1).pow(2);
+    println!(
+        "pipeline benchmark: {chunks} chunks, populate={populated:?}, payloads={payloads:?}, per_chunk_populate={:?}",
+        populated / chunks as u32
+    );
+    for row in crate::profiler::snapshot_rows().iter().take(20) {
+        println!(
+            "  prof {}: count={} total={:.1}ms avg={:.3}ms max={:.3}ms",
+            row.name, row.count, row.total_ms, row.avg_ms, row.max_ms
+        );
+    }
+
+    crate::profiler::reset();
+    let mut spawn_world = World::new(12345);
+    let started = Instant::now();
+    spawn_world.initial_world_chunk_load();
+    println!("spawn prepare: {:?}", started.elapsed());
+    for row in crate::profiler::snapshot_rows().iter().take(12) {
+        println!(
+            "  prof {}: count={} total={:.1}ms avg={:.3}ms max={:.3}ms",
+            row.name, row.count, row.total_ms, row.avg_ms, row.max_ms
+        );
+    }
+    crate::profiler::set_enabled(false);
+    crate::profiler::reset();
+}
+
 #[test]
 fn extreme_coordinates_are_safe() {
     let mut world = World::new(1);

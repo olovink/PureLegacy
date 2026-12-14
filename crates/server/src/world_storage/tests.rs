@@ -161,6 +161,145 @@ pub(super) fn copy_dir(src: &Path, dst: &Path) {
     }
 }
 
+/// Terrain-like network payload so compression numbers are representative.
+fn realistic_chunk_payload(count: usize, seed: u8) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.push(count as u8);
+    for sub in 0..count {
+        payload.push(SUBCHUNK_CLASSIC_VERSION);
+        let mut ids = vec![0u8; 4096];
+        let mut meta = vec![0u8; 2048];
+        let base = sub * 16;
+        for y in 0..16usize {
+            let world_y = base + y;
+            for i in 0..256usize {
+                let surface = 60 + i % 6;
+                ids[(i << 4) | y] = if world_y < surface {
+                    if world_y + 4 > surface {
+                        3 // dirt
+                    } else {
+                        1 // stone
+                    }
+                } else if world_y < 63 {
+                    9 // water
+                } else {
+                    0
+                };
+            }
+        }
+        for k in 0..96 {
+            ids[(seed as usize * 977 + sub * 131 + k * 37) % 4096] = 16; // coal-ish
+        }
+        for (k, m) in meta.iter_mut().enumerate() {
+            *m = ((k * 7 + seed as usize) % 16) as u8;
+        }
+        payload.extend_from_slice(&ids);
+        payload.extend_from_slice(&meta);
+        payload.extend_from_slice(&vec![0xffu8; 2048]);
+        payload.extend_from_slice(&vec![0u8; 2048]);
+    }
+    payload.extend_from_slice(&[7u8; 512]);
+    payload.extend_from_slice(&[9u8; 256]);
+    payload.extend_from_slice(&[0, 0]);
+    payload
+}
+
+fn dir_size(path: &Path) -> u64 {
+    let mut total = 0;
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                total += dir_size(&p);
+            } else if let Ok(meta) = entry.metadata() {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+fn bench_save_into(label: &str, options: Options, payload: &Arc<[u8]>, chunks: i32) {
+    let dir = std::env::temp_dir().join(format!(
+        "purelegacy-save-{}-{}-{}",
+        label,
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let db_path = dir.join("db");
+    std::fs::create_dir_all(&db_path).unwrap();
+    let mut db = DB::open(&db_path, options).unwrap();
+
+    let mut write_times = Vec::new();
+    let started = Instant::now();
+    for start in (0..chunks).step_by(MAX_SAVE_BATCH) {
+        let mut batch = WriteBatch::default();
+        for i in start..(start + MAX_SAVE_BATCH as i32).min(chunks) {
+            let snap = ChunkSnapshot {
+                cx: i % 50,
+                cz: i / 50,
+                populated: true,
+                generation: 0,
+                data: Arc::clone(payload),
+                changed_subchunks: None,
+            };
+            encode_chunk(&mut db, &snap, &mut batch).unwrap();
+        }
+        let t = Instant::now();
+        db.write(batch, false).unwrap();
+        write_times.push(t.elapsed());
+    }
+    db.flush().unwrap();
+    let total = started.elapsed();
+    drop(db);
+
+    // Reopen with the production options: old uncompressed blocks must still
+    // read back (each block records its own compression id).
+    let mut db = DB::open(&db_path, storage_options()).unwrap();
+    let parsed = parse_chunk_payload(payload).unwrap();
+    let stored = db.get(&subchunk_key(0, 0, 0)).expect("subchunk 0 stored");
+    assert_eq!(
+        stored.as_slice(),
+        &parsed.subchunks[0][..DISK_SUBCHUNK_SIZE]
+    );
+    let size = dir_size(&dir);
+    drop(db);
+
+    write_times.sort_unstable();
+    let p = |q: f64| write_times[((write_times.len() - 1) as f64 * q) as usize];
+    eprintln!(
+        "[{label}] {chunks} chunks in {total:?}: db.write p50={:?} p95={:?} max={:?}, db={} kiB",
+        p(0.5),
+        p(0.95),
+        p(1.0),
+        size / 1024
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "manual storage write benchmark"]
+pub(super) fn bench_chunk_saves() {
+    let payload: Arc<[u8]> = Arc::from(realistic_chunk_payload(8, 3));
+    // Pre-tuning configuration, kept for comparison.
+    let mut compressors = rusty_leveldb::CompressorList::new();
+    compressors.set(rusty_leveldb::compressor::NoneCompressor);
+    compressors.set(rusty_leveldb::compressor::SnappyCompressor);
+    compressors.set(ZlibRawCompressor);
+    let baseline = Options {
+        create_if_missing: true,
+        compressor: 0,
+        compressor_list: Rc::new(compressors),
+        ..Options::default()
+    };
+    const CHUNKS: i32 = 2000;
+    bench_save_into("baseline", baseline, &payload, CHUNKS);
+    bench_save_into("tuned", storage_options(), &payload, CHUNKS);
+}
+
 #[test]
 #[ignore = "synthetic legacy startup benchmark"]
 pub(super) fn bench_legacy_load() {

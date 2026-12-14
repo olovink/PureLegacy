@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rusty_leveldb::compressor;
+use rusty_leveldb::compressor::{self, CompressorId};
 use rusty_leveldb::{CompressorList, LdbIterator, Options, WriteBatch, DB};
 use tracing::{info, warn};
 
@@ -339,6 +339,34 @@ pub struct OpenedWorld {
     pub load_rx: Receiver<LoadedWorldData>,
 }
 
+/// LevelDB options for the chunk store.
+///
+/// Chunk values are large and highly repetitive (4096-byte block id arrays that
+/// are mostly stone/air), so Snappy compression cuts the bytes written and
+/// compacted several times over; old uncompressed blocks stay readable because
+/// every block records its own compression id and all ids are registered here.
+///
+/// `rusty-leveldb` runs compaction synchronously inside `DB::write`, so the
+/// memtable/file sizes are deliberately large: fewer L0 files means fewer (and
+/// amortised) compaction stalls on the storage thread.
+pub(super) fn storage_options() -> Options {
+    let mut compressors = CompressorList::new();
+    compressors.set(compressor::NoneCompressor);
+    compressors.set(compressor::SnappyCompressor);
+    compressors.set(level_dat::ZlibRawCompressor);
+    Options {
+        create_if_missing: true,
+        compressor: compressor::SnappyCompressor::ID,
+        compressor_list: Rc::new(compressors),
+        write_buffer_size: 32 * 1024 * 1024,
+        max_file_size: 32 * 1024 * 1024,
+        block_size: 16 * 1024,
+        block_cache_capacity_bytes: 128 * 1024 * 1024,
+        max_open_files: 2048,
+        ..Options::default()
+    }
+}
+
 /// Open the database and start background scan + write-behind worker.
 /// Returns quickly; world data arrives via `OpenedWorld::load_rx`.
 #[allow(dead_code)]
@@ -360,16 +388,7 @@ pub fn open_world_named(
     let db_path = dir.join("db");
     std::fs::create_dir_all(&db_path).map_err(|e| e.to_string())?;
 
-    let mut compressors = CompressorList::new();
-    compressors.set(compressor::NoneCompressor);
-    compressors.set(compressor::SnappyCompressor);
-    compressors.set(level_dat::ZlibRawCompressor);
-    let options = Options {
-        create_if_missing: true,
-        compressor: 0,
-        compressor_list: Rc::new(compressors),
-        ..Options::default()
-    };
+    let options = storage_options();
 
     let db_started = Instant::now();
     let db = DB::open(&db_path, options).map_err(|e| format!("{e:?}"))?;

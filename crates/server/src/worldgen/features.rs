@@ -834,13 +834,46 @@ pub fn gen_oak(
     true
 }
 
-/// Bedrock vine metadata for a vine clinging to a block at `support`.
+/// Bedrock/Java legacy vine metadata: the bit names the side the support is on
+/// (1 = south, 2 = west, 4 = north, 8 = east), i.e. `BlockVine` properties.
 fn vine_meta(support: (i32, i32)) -> u8 {
     match support {
-        (0, -1) => 1, // support to the north
-        (1, 0) => 2,  // support to the east
-        (0, 1) => 4,  // support to the south
-        _ => 8,       // support to the west
+        (0, 1) => 1,  // support to the south
+        (-1, 0) => 2, // support to the west
+        (0, -1) => 4, // support to the north
+        _ => 8,       // support to the east
+    }
+}
+
+/// Blocks a vine can cling to: full cubes and leaves (a leaf block has a full
+/// collision face, which is what `BlockVine.canAttachTo` checks).
+fn can_hold_vine(id: u8) -> bool {
+    is_full_block(id) || is_leaves(id)
+}
+
+/// Place one vine block plus a hanging tail of up to `len` blocks below it.
+///
+/// Nothing is placed unless the target is air and the block on the `support`
+/// side can hold the vine, so vines never float.
+fn place_vine_strand(
+    world: &mut impl GenWorld,
+    x: i32,
+    y: i32,
+    z: i32,
+    support: (i32, i32),
+    len: i32,
+) {
+    if !world.is_air(x, y, z) || !can_hold_vine(world.id(x + support.0, y, z + support.1)) {
+        return;
+    }
+    let meta = vine_meta(support);
+    world.set_block(x, y, z, VINE, meta);
+    let mut left = len;
+    let mut by = y - 1;
+    while left > 0 && world.is_air(x, by, z) {
+        world.set_block(x, by, z, VINE, meta);
+        by -= 1;
+        left -= 1;
     }
 }
 
@@ -893,16 +926,8 @@ fn grow_canopy_vines(
             if support.0 != 0 && support.1 != 0 {
                 continue;
             }
-            let (vx, vz) = (x + dx, z + dz);
-            if !is_leaves(world.id(vx + support.0, y, vz + support.1)) {
-                continue;
-            }
-            let meta = vine_meta(support);
-            let mut vy = y;
-            while vy > 0 && world.is_air(vx, vy, vz) && random.next_int_bounded(6) != 0 {
-                world.set_block(vx, vy, vz, VINE, meta);
-                vy -= 1;
-            }
+            let len = random.next_int_bounded(7);
+            place_vine_strand(world, x + dx, y, z + dz, support, len);
         }
     }
 }
@@ -1280,35 +1305,23 @@ fn gen_swamp(world: &mut impl GenWorld, random: &mut JavaRandom, x: i32, y: i32,
         for l4 in (x - k4)..=(x + k4) {
             for i5 in (z - k4)..=(z + k4) {
                 if is_leaves(world.id(l4, k3, i5)) {
-                    if random.next_int_bounded(4) == 0 && world.is_air(l4 - 1, k3, i5) {
-                        add_vine(world, l4 - 1, k3, i5, 8);
+                    if random.next_int_bounded(4) == 0 {
+                        place_vine_strand(world, l4 - 1, k3, i5, (1, 0), 4);
                     }
-                    if random.next_int_bounded(4) == 0 && world.is_air(l4 + 1, k3, i5) {
-                        add_vine(world, l4 + 1, k3, i5, 2);
+                    if random.next_int_bounded(4) == 0 {
+                        place_vine_strand(world, l4 + 1, k3, i5, (-1, 0), 4);
                     }
-                    if random.next_int_bounded(4) == 0 && world.is_air(l4, k3, i5 - 1) {
-                        add_vine(world, l4, k3, i5 - 1, 1);
+                    if random.next_int_bounded(4) == 0 {
+                        place_vine_strand(world, l4, k3, i5 - 1, (0, 1), 4);
                     }
-                    if random.next_int_bounded(4) == 0 && world.is_air(l4, k3, i5 + 1) {
-                        add_vine(world, l4, k3, i5 + 1, 4);
+                    if random.next_int_bounded(4) == 0 {
+                        place_vine_strand(world, l4, k3, i5 + 1, (0, -1), 4);
                     }
                 }
             }
         }
     }
     true
-}
-
-/// `WorldGenSwamp.addVine`: place vine + up to 4 hanging blocks below.
-fn add_vine(world: &mut impl GenWorld, x: i32, y: i32, z: i32, meta: u8) {
-    world.set_block(x, y, z, VINE, meta);
-    let mut left = 4;
-    let mut by = y - 1;
-    while world.is_air(x, by, z) && left > 0 {
-        world.set_block(x, by, z, VINE, meta);
-        by -= 1;
-        left -= 1;
-    }
 }
 
 fn gen_canopy(world: &mut impl GenWorld, random: &mut JavaRandom, x: i32, y: i32, z: i32) -> bool {
@@ -1957,12 +1970,13 @@ pub fn gen_vines(
     y: i32,
     z: i32,
 ) -> bool {
-    // `EnumFacing.Plane.HORIZONTAL` ordering (N, S, W, E).
+    // `EnumFacing.Plane.HORIZONTAL` ordering (N, S, W, E): support offset and
+    // the matching vine metadata bit.
     const HORIZONTAL: [((i32, i32, i32), u8); 4] = [
-        ((0, 0, -1), 1), // NORTH -> SOUTH vine prop (meta 1)
-        ((0, 0, 1), 4),  // SOUTH -> NORTH vine prop (meta 4)
-        ((-1, 0, 0), 8), // WEST -> EAST vine prop (meta 8)
-        ((1, 0, 0), 2),  // EAST -> WEST vine prop (meta 2)
+        ((0, 0, -1), 4), // support north
+        ((0, 0, 1), 1),  // support south
+        ((-1, 0, 0), 2), // support west
+        ((1, 0, 0), 8),  // support east
     ];
     let mut x = x;
     let mut y = y;
@@ -1971,9 +1985,9 @@ pub fn gen_vines(
     while y < top {
         if world.is_air(x, y, z) {
             for ((dx, dy, dz), meta) in HORIZONTAL {
-                // `Blocks.VINE.canPlaceBlockOnSide(world, pos, facing)`: solid block on that side.
+                // `Blocks.VINE.canPlaceBlockOnSide(world, pos, facing)`.
                 let (sx, sy, sz) = (x + dx, y + dy, z + dz);
-                if is_full_block(world.id(sx, sy, sz)) {
+                if can_hold_vine(world.id(sx, sy, sz)) {
                     world.set_block(x, y, z, VINE, meta);
                     break;
                 }
@@ -2563,8 +2577,8 @@ pub fn gen_mega_jungle(
         if can_grow_into(world.id(bx, by, bz)) {
             world.set_block(bx, by, bz, wood.0, wood.1);
             if i2 > 0 {
-                place_vine(world, random, bx - 1, by, bz, 8);
-                place_vine(world, random, bx, by, bz - 1, 1);
+                place_vine(world, random, bx - 1, by, bz, (1, 0));
+                place_vine(world, random, bx, by, bz - 1, (0, 1));
             }
         }
         if i2 < i - 1 {
@@ -2572,24 +2586,24 @@ pub fn gen_mega_jungle(
             if can_grow_into(world.id(ex, by, ez)) {
                 world.set_block(ex, by, ez, wood.0, wood.1);
                 if i2 > 0 {
-                    place_vine(world, random, ex + 1, by, ez, 2);
-                    place_vine(world, random, ex, by, ez - 1, 1);
+                    place_vine(world, random, ex + 1, by, ez, (-1, 0));
+                    place_vine(world, random, ex, by, ez - 1, (0, 1));
                 }
             }
             let (ex, ez) = (bx + 1, bz + 1);
             if can_grow_into(world.id(ex, by, ez)) {
                 world.set_block(ex, by, ez, wood.0, wood.1);
                 if i2 > 0 {
-                    place_vine(world, random, ex + 1, by, ez, 2);
-                    place_vine(world, random, ex, by, ez + 1, 4);
+                    place_vine(world, random, ex + 1, by, ez, (-1, 0));
+                    place_vine(world, random, ex, by, ez + 1, (0, -1));
                 }
             }
             let (ex, ez) = (bx, bz + 1);
             if can_grow_into(world.id(ex, by, ez)) {
                 world.set_block(ex, by, ez, wood.0, wood.1);
                 if i2 > 0 {
-                    place_vine(world, random, ex - 1, by, ez, 8);
-                    place_vine(world, random, ex, by, ez + 1, 4);
+                    place_vine(world, random, ex - 1, by, ez, (1, 0));
+                    place_vine(world, random, ex, by, ez + 1, (0, -1));
                 }
             }
         }
@@ -2601,16 +2615,17 @@ pub fn gen_mega_jungle(
     true
 }
 
+/// Vanilla-ish vine chance for huge jungle trunks.
 fn place_vine(
     world: &mut impl GenWorld,
     random: &mut JavaRandom,
     x: i32,
     y: i32,
     z: i32,
-    meta: u8,
+    support: (i32, i32),
 ) {
-    if random.next_int_bounded(3) > 0 && world.is_air(x, y, z) {
-        world.set_block(x, y, z, VINE, meta);
+    if random.next_int_bounded(3) > 0 {
+        place_vine_strand(world, x, y, z, support, 3);
     }
 }
 
@@ -2662,6 +2677,38 @@ mod populator_facing_tests {
         fn biome(&self, _x: i32, _z: i32) -> Biome {
             Biome::OCEAN
         }
+    }
+
+    #[test]
+    fn vines_attach_to_a_support_and_hang_down() {
+        // Metadata bit names the support side (Java `BlockVine` properties).
+        assert_eq!(vine_meta((0, 1)), 1);
+        assert_eq!(vine_meta((-1, 0)), 2);
+        assert_eq!(vine_meta((0, -1)), 4);
+        assert_eq!(vine_meta((1, 0)), 8);
+
+        let mut w = MockWorld::default();
+        for y in 0..=20 {
+            for z in -2..=2 {
+                w.set_block(1, y, z, STONE, 0);
+            }
+        }
+        place_vine_strand(&mut w, 0, 10, 0, (1, 0), 3);
+        assert_eq!(w.block(0, 10, 0), (VINE, 8));
+        for y in 7..=9 {
+            assert_eq!(w.block(0, y, 0), (VINE, 8), "vine missing at y {y}");
+        }
+        assert_eq!(w.block(0, 6, 0), (AIR, 0), "vine tail too long");
+
+        // A non-air cell stops the tail.
+        w.set_block(0, 8, 0, STONE, 0);
+        place_vine_strand(&mut w, 0, 12, 0, (1, 0), 4);
+        assert_eq!(w.block(0, 9, 0), (VINE, 8));
+        assert_eq!(w.block(0, 8, 0), (STONE, 0));
+
+        // No support: nothing is placed.
+        place_vine_strand(&mut w, -5, 10, 0, (1, 0), 3);
+        assert_eq!(w.block(-5, 10, 0), (AIR, 0));
     }
 
     #[test]

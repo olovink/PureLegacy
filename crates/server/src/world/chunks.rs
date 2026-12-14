@@ -76,7 +76,7 @@ impl World {
     }
 
     pub(super) fn poll_chunk_data(&mut self) {
-        for (cx, cz, ver, data) in self
+        for (cx, cz, ver, data, changed) in self
             .chunk_data_worker
             .drain_completed(WORKER_RESULTS_PER_POLL)
         {
@@ -89,6 +89,16 @@ impl World {
                 continue;
             }
             self.pending_chunk_data.remove(&key);
+            self.chunk_prev_payload.remove(&key);
+            // Light crossed into a neighbour: re-serialize and re-send it.
+            for gi in 0..9 {
+                if gi == 4 || (changed & (1u16 << gi)) == 0 {
+                    continue;
+                }
+                let nx = cx + (gi % 3) - 1;
+                let nz = cz + (gi / 3) - 1;
+                self.invalidate_chunk_light(nx, nz);
+            }
             if self.chunk_cache.contains_key(&key) {
                 continue;
             }
@@ -392,10 +402,15 @@ impl World {
                 None => return,
             }
         };
+        let (neighbors, complete) = self.neighbor_chunks_for_light(chunk_x, chunk_z);
+        if !complete {
+            // Neighbour block data is still generating/loading: retry next
+            // tick instead of serializing a dark border.
+            return;
+        }
         let ver = self.chunk_data_ver.get(&key).copied().unwrap_or(0);
         let mods = self.collect_chunk_mods(chunk_x, chunk_z);
-        let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
-        let neighbor_payloads = self.neighbor_payloads_for_light(chunk_x, chunk_z);
+        let base = self.chunk_prev_payload.get(&key).cloned();
         self.pending_chunk_data.insert(key);
         if !self
             .chunk_data_worker
@@ -406,7 +421,7 @@ impl World {
                 chunk,
                 mods,
                 neighbors,
-                neighbor_payloads,
+                base,
             })
         {
             self.pending_chunk_data.remove(&key);
@@ -438,11 +453,14 @@ impl World {
             return None;
         }
         let chunk = self.try_ready_generated_chunk(chunk_x, chunk_z)?;
+        let (neighbors, complete) = self.neighbor_chunks_for_light(chunk_x, chunk_z);
+        if !complete {
+            return None;
+        }
         crate::profiler::count("chunks.requested");
         let ver = self.chunk_data_ver.get(&key).copied().unwrap_or(0);
         let mods = self.collect_chunk_mods(chunk_x, chunk_z);
-        let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
-        let neighbor_payloads = self.neighbor_payloads_for_light(chunk_x, chunk_z);
+        let base = self.chunk_prev_payload.get(&key).cloned();
         self.pending_chunk_data.insert(key);
         if !self
             .chunk_data_worker
@@ -453,7 +471,7 @@ impl World {
                 chunk,
                 mods,
                 neighbors,
-                neighbor_payloads,
+                base,
             })
         {
             self.pending_chunk_data.remove(&key);
@@ -480,23 +498,18 @@ impl World {
 
         let chunk = self.generated_chunk(chunk_x, chunk_z);
         let mods = self.collect_chunk_mods(chunk_x, chunk_z);
-        let neighbors = self.neighbor_chunks_for_light(chunk_x, chunk_z);
-        let nrefs: [Option<&crate::worldgen::generator::GeneratedChunk>; 4] = [
-            neighbors[0].as_deref(),
-            neighbors[1].as_deref(),
-            neighbors[2].as_deref(),
-            neighbors[3].as_deref(),
-        ];
-        let np = self.neighbor_payloads_for_light(chunk_x, chunk_z);
-        let nprefs: [Option<&[u8]>; 4] = [
-            np[0].as_deref(),
-            np[1].as_deref(),
-            np[2].as_deref(),
-            np[3].as_deref(),
-        ];
-        let data = crate::worldgen::chunk_data_worker::build_chunk_payload_with_neighbors(
-            chunk_x, chunk_z, &chunk, &mods, nrefs, nprefs,
-        );
+        // Synchronous path (save/tests): take whatever neighbours are ready.
+        let (neighbors, _complete) = self.neighbor_chunks_for_light(chunk_x, chunk_z);
+        let base = self.chunk_prev_payload.get(&(chunk_x, chunk_z)).cloned();
+        let (data, _changed) =
+            crate::worldgen::chunk_data_worker::build_chunk_payload_with_neighbors(
+                chunk_x,
+                chunk_z,
+                &chunk,
+                &mods,
+                &neighbors,
+                base.as_deref(),
+            );
         // Bound the rebuildable output cache; generated chunks/modifications
         // are the source of truth, so clearing is always safe.
         self.evict_chunk_cache_if_needed();
@@ -505,47 +518,45 @@ impl World {
         data
     }
 
-    fn neighbor_chunks_for_light(&self, cx: i32, cz: i32) -> [Option<Arc<GeneratedChunk>>; 4] {
-        let coords = [
-            (clamp_chunk(cx - 1), clamp_chunk(cz)),
-            (clamp_chunk(cx + 1), clamp_chunk(cz)),
-            (clamp_chunk(cx), clamp_chunk(cz - 1)),
-            (clamp_chunk(cx), clamp_chunk(cz + 1)),
-        ];
-        let mut out: [Option<Arc<GeneratedChunk>>; 4] = [None, None, None, None];
-        let mut need_cache = false;
-        for (i, key) in coords.iter().copied().enumerate() {
-            if let Some(c) = self.stored_get(key) {
-                out[i] = Some(c);
-            } else {
-                need_cache = true;
-            }
-        }
-        if need_cache {
-            let cache = self
-                .generated_cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            for (i, key) in coords.iter().copied().enumerate() {
-                if out[i].is_none() {
-                    out[i] = cache.get(&key).cloned();
+    /// 3x3 block neighbourhood for exact cross-chunk lighting, indexed
+    /// `(dz + 1) * 3 + (dx + 1)`; the center (index 4) is left empty.
+    ///
+    /// Missing neighbours are requested through the normal generation pipeline
+    /// (never generated inline). The returned flag is false while any of them
+    /// is still unavailable, so the caller can retry instead of baking a dark
+    /// border into the payload.
+    fn neighbor_chunks_for_light(
+        &mut self,
+        cx: i32,
+        cz: i32,
+    ) -> (
+        [Option<crate::worldgen::chunk_data_worker::LightNeighbor>; 9],
+        bool,
+    ) {
+        use crate::worldgen::chunk_data_worker::LightNeighbor;
+        let center = (clamp_chunk(cx), clamp_chunk(cz));
+        let mut out: [Option<LightNeighbor>; 9] = std::array::from_fn(|_| None);
+        let mut complete = true;
+        for dz in -1..=1i32 {
+            for dx in -1..=1i32 {
+                if dx == 0 && dz == 0 {
+                    continue;
+                }
+                let key = (clamp_chunk(cx + dx), clamp_chunk(cz + dz));
+                if key == center {
+                    continue;
+                }
+                match self.try_ready_generated_chunk(key.0, key.1) {
+                    Some(chunk) => {
+                        let mods = self.collect_chunk_mods(key.0, key.1);
+                        out[((dz + 1) * 3 + (dx + 1)) as usize] =
+                            Some(LightNeighbor { chunk, mods });
+                    }
+                    None => complete = false,
                 }
             }
         }
-        out
-    }
-
-    fn neighbor_payloads_for_light(&self, cx: i32, cz: i32) -> [Option<Arc<[u8]>>; 4] {
-        let get = |x: i32, z: i32| -> Option<Arc<[u8]>> {
-            let key = (clamp_chunk(x), clamp_chunk(z));
-            self.chunk_cache.get(&key).cloned()
-        };
-        [
-            get(cx - 1, cz),
-            get(cx + 1, cz),
-            get(cx, cz - 1),
-            get(cx, cz + 1),
-        ]
+        (out, complete)
     }
 
     pub(super) fn collect_chunk_mods(&self, chunk_x: i32, chunk_z: i32) -> Vec<(u16, u8, u8)> {

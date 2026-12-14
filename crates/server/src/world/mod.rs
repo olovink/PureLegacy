@@ -200,6 +200,9 @@ pub struct World {
     pending_generation: std::collections::HashSet<(i32, i32)>,
     pending_chunk_data: std::collections::HashSet<(i32, i32)>,
     chunk_data_ver: HashMap<(i32, i32), u64>,
+    /// Last payload cached for a chunk before an edit, kept until the rebuilt
+    /// payload arrives so its light can be diffed against the neighbours.
+    chunk_prev_payload: HashMap<(i32, i32), Arc<[u8]>>,
     chunk_worker: ChunkGenWorker,
     chunk_data_worker: crate::worldgen::chunk_data_worker::ChunkDataWorker,
     pop_worker: PopulationWorker,
@@ -285,6 +288,7 @@ impl World {
             pending_generation: std::collections::HashSet::new(),
             pending_chunk_data: std::collections::HashSet::new(),
             chunk_data_ver: HashMap::new(),
+            chunk_prev_payload: HashMap::new(),
             pipeline: ChunkPipeline::new(POPULATION_QUEUE_SIZE),
             load_rx,
             load_prepare_rx: None,

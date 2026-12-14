@@ -11,12 +11,23 @@ use crate::world::{BLOCK_AIR, CHUNK_SIZE, MAX_SUBCHUNKS, WORLD_HEIGHT};
 
 const WH: usize = WORLD_HEIGHT as usize;
 const AREA: usize = 16 * 16;
-const VOLUME: usize = AREA * WH;
 const CHUNK_DATA_QUEUE_BOUND: usize = 512;
 
+/// Maximum light level. Propagated light can cross at most this many blocks,
+/// so exact cross-chunk lighting only needs a padded margin of this width.
+const LIGHT_MARGIN: usize = 15;
+/// Padded horizontal size: the center chunk plus `LIGHT_MARGIN` on each side.
+const PAD: usize = 16 + 2 * LIGHT_MARGIN;
+const PAD_VOLUME: usize = PAD * PAD * WH;
+const SUBCHUNK_STRIDE: usize = 1 + 4096 + 2048 + 2048 + 2048;
+
+/// Sentinel for padding that belongs to a chunk which is not loaded.
+/// It is opaque and non-emissive, so light never leaks in from unknown terrain.
+const PAD_VOID: u8 = u8::MAX;
+
 #[inline]
-fn volume_index(lx: usize, y: usize, lz: usize) -> usize {
-    (lz * 16 + lx) * WH + y
+fn pad_index(px: usize, y: usize, pz: usize) -> usize {
+    (pz * PAD + px) * WH + y
 }
 
 /// Precomputed per-block-id lighting properties.
@@ -60,42 +71,60 @@ impl LightTable {
 
     #[inline]
     fn opaque(&self, id: u8) -> bool {
-        self.opaque[id as usize]
+        id == PAD_VOID || self.opaque[id as usize]
+    }
+
+    #[inline]
+    fn emission(&self, id: u8) -> u8 {
+        if id == PAD_VOID {
+            0
+        } else {
+            self.emission[id as usize]
+        }
+    }
+}
+
+/// Light level a cell at `level` gives to a neighbour with `opacity`.
+///
+/// Vanilla sky light keeps its full strength when it travels straight down
+/// through fully transparent blocks, which is why open shafts are lit all the
+/// way to the bottom. Every other step decays by at least one.
+#[inline]
+fn propagated(level: u8, opacity: u8, downward: bool) -> u8 {
+    if downward && level == 15 && opacity == 0 {
+        15
+    } else {
+        level.saturating_sub(opacity.max(1))
     }
 }
 
 #[inline]
-fn relax_neighbor(
-    nidx: usize,
-    nid: u8,
-    level: u8,
+fn relax(
     light: &mut [u8],
+    ids: &[u8],
+    nidx: usize,
+    level: u8,
+    downward: bool,
     queue: &mut VecDeque<usize>,
     table: &LightTable,
 ) {
+    let nid = ids[nidx];
     if table.opaque(nid) {
         return;
     }
-    let decay = table.opacity(nid).max(1);
-    let next = level.saturating_sub(decay);
+    let next = propagated(level, table.opacity(nid), downward);
     if next > light[nidx] {
         light[nidx] = next;
         queue.push_back(nidx);
     }
 }
 
-/// Simple per-chunk flood fill: seeds are `(volume index, level)` pairs.
-/// Light spreads through transparent blocks and decays with their opacity.
-fn flood_light(light: &mut [u8], columns: &[(u8, u8)], seeds: &[(usize, u8)], table: &LightTable) {
+/// Flood fill over the padded volume: seeds are cells whose level is already
+/// written into `light`. `is_sky` enables the vanilla no-decay downward rule.
+fn flood_light(light: &mut [u8], ids: &[u8], seeds: &[usize], is_sky: bool, table: &LightTable) {
     let mut queue = VecDeque::with_capacity(seeds.len().max(256));
-    for &(idx, level) in seeds {
-        let level = level.min(15);
-        // Direct column light is already written into `light` before flooding,
-        // so `level == light[idx]` must still seed the queue: otherwise the
-        // flood fill never runs for sky light and everything below an overhang
-        // (caves, under trees) stays black.
-        if level > 1 && level >= light[idx] {
-            light[idx] = level;
+    for &idx in seeds {
+        if light[idx] > 1 {
             queue.push_back(idx);
         }
     }
@@ -104,71 +133,96 @@ fn flood_light(light: &mut [u8], columns: &[(u8, u8)], seeds: &[(usize, u8)], ta
         if level <= 1 {
             continue;
         }
-        let col = idx / WH;
         let y = idx % WH;
-        let lx = col % 16;
-        let lz = col / 16;
-        if lx > 0 {
-            relax_neighbor(
-                volume_index(lx - 1, y, lz),
-                columns[(lz * 16 + lx - 1) * WH + y].0,
-                level,
-                light,
-                &mut queue,
-                table,
-            );
-        }
-        if lx < 15 {
-            relax_neighbor(
-                volume_index(lx + 1, y, lz),
-                columns[(lz * 16 + lx + 1) * WH + y].0,
-                level,
-                light,
-                &mut queue,
-                table,
-            );
-        }
-        if lz > 0 {
-            relax_neighbor(
-                volume_index(lx, y, lz - 1),
-                columns[((lz - 1) * 16 + lx) * WH + y].0,
-                level,
-                light,
-                &mut queue,
-                table,
-            );
-        }
-        if lz < 15 {
-            relax_neighbor(
-                volume_index(lx, y, lz + 1),
-                columns[((lz + 1) * 16 + lx) * WH + y].0,
-                level,
-                light,
-                &mut queue,
-                table,
-            );
-        }
+        let col = idx / WH;
+        let px = col % PAD;
+        let pz = col / PAD;
         if y > 0 {
-            relax_neighbor(
-                volume_index(lx, y - 1, lz),
-                columns[col * WH + y - 1].0,
-                level,
-                light,
-                &mut queue,
-                table,
-            );
+            relax(light, ids, idx - 1, level, is_sky, &mut queue, table);
         }
         if y + 1 < WH {
-            relax_neighbor(
-                volume_index(lx, y + 1, lz),
-                columns[col * WH + y + 1].0,
-                level,
-                light,
-                &mut queue,
-                table,
-            );
+            relax(light, ids, idx + 1, level, false, &mut queue, table);
+        }
+        if px > 0 {
+            relax(light, ids, idx - WH, level, false, &mut queue, table);
+        }
+        if px + 1 < PAD {
+            relax(light, ids, idx + WH, level, false, &mut queue, table);
+        }
+        if pz > 0 {
+            relax(light, ids, idx - PAD * WH, level, false, &mut queue, table);
+        }
+        if pz + 1 < PAD {
+            relax(light, ids, idx + PAD * WH, level, false, &mut queue, table);
         }
     }
+}
+
+/// Could a non-opaque neighbour gain sky light from a cell at `level`?
+#[inline]
+fn can_gain(
+    light: &[u8],
+    ids: &[u8],
+    nidx: usize,
+    level: u8,
+    downward: bool,
+    table: &LightTable,
+) -> bool {
+    let nid = ids[nidx];
+    if table.opaque(nid) {
+        return false;
+    }
+    propagated(level, table.opacity(nid), downward) > light[nidx]
+}
+
+/// Seed the sky flood fill only from cells at a shadow boundary.
+///
+/// Every open-sky cell is already at 15 after the direct column pass, so
+/// pushing all of them into the BFS would be pure overhead. Only cells that can
+/// actually brighten a neighbour need to be queued.
+fn sky_seeds(sky: &[u8], ids: &[u8], table: &LightTable) -> Vec<usize> {
+    let mut seeds = Vec::new();
+    for pz in 0..PAD {
+        for px in 0..PAD {
+            let base = (pz * PAD + px) * WH;
+            for y in 0..WH {
+                let idx = base + y;
+                let level = sky[idx];
+                if level <= 1 {
+                    continue;
+                }
+                let mut push = false;
+                if y > 0 {
+                    push = can_gain(sky, ids, idx - 1, level, true, table);
+                }
+                if !push && y + 1 < WH {
+                    push = can_gain(sky, ids, idx + 1, level, false, table);
+                }
+                if !push && px > 0 {
+                    push = can_gain(sky, ids, idx - WH, level, false, table);
+                }
+                if !push && px + 1 < PAD {
+                    push = can_gain(sky, ids, idx + WH, level, false, table);
+                }
+                if !push && pz > 0 {
+                    push = can_gain(sky, ids, idx - PAD * WH, level, false, table);
+                }
+                if !push && pz + 1 < PAD {
+                    push = can_gain(sky, ids, idx + PAD * WH, level, false, table);
+                }
+                if push {
+                    seeds.push(idx);
+                }
+            }
+        }
+    }
+    seeds
+}
+
+/// One neighbour chunk used as lighting input, with its pending block edits.
+pub struct LightNeighbor {
+    pub chunk: Arc<GeneratedChunk>,
+    pub mods: Vec<(u16, u8, u8)>,
 }
 
 /// One serialized-chunk build request.
@@ -178,10 +232,18 @@ pub struct ChunkDataJob {
     pub ver: u64,
     pub chunk: Arc<GeneratedChunk>,
     pub mods: Vec<(u16, u8, u8)>,
-    pub neighbors: [Option<Arc<GeneratedChunk>>; 4],
-    pub neighbor_payloads: [Option<Arc<[u8]>>; 4],
+    /// 3x3 neighbourhood indexed `(dz + 1) * 3 + (dx + 1)`; index 4 is unused.
+    pub neighbors: [Option<LightNeighbor>; 9],
+    /// Payload cached for this chunk before the edit, used to detect which
+    /// neighbours really need relighting. `None` when nothing was cached.
+    pub base: Option<Arc<[u8]>>,
 }
-pub type ChunkDataResult = (i32, i32, u64, Arc<[u8]>);
+
+/// `(cx, cz, ver, payload, changed-neighbour mask)`.
+///
+/// The mask uses the same 3x3 indexing as [`ChunkDataJob::neighbors`]; bit 4 is
+/// never set.
+pub type ChunkDataResult = (i32, i32, u64, Arc<[u8]>, u16);
 
 pub struct ChunkDataWorker {
     tx: Option<SyncSender<ChunkDataJob>>,
@@ -266,22 +328,11 @@ fn worker_loop(job_rx: Arc<Mutex<Receiver<ChunkDataJob>>>, res_tx: SyncSender<Ch
             chunk,
             mods,
             neighbors,
-            neighbor_payloads,
+            base,
         } = job;
-        let nrefs: [Option<&GeneratedChunk>; 4] = [
-            neighbors[0].as_deref(),
-            neighbors[1].as_deref(),
-            neighbors[2].as_deref(),
-            neighbors[3].as_deref(),
-        ];
-        let nprefs: [Option<&[u8]>; 4] = [
-            neighbor_payloads[0].as_deref(),
-            neighbor_payloads[1].as_deref(),
-            neighbor_payloads[2].as_deref(),
-            neighbor_payloads[3].as_deref(),
-        ];
-        let data = build_chunk_payload_with_neighbors(cx, cz, &chunk, &mods, nrefs, nprefs);
-        if res_tx.send((cx, cz, ver, data)).is_err() {
+        let (data, changed) =
+            build_chunk_payload_with_neighbors(cx, cz, &chunk, &mods, &neighbors, base.as_deref());
+        if res_tx.send((cx, cz, ver, data, changed)).is_err() {
             return;
         }
     }
@@ -294,36 +345,33 @@ pub fn build_chunk_payload(
     chunk: &GeneratedChunk,
     mods: &[(u16, u8, u8)],
 ) -> Arc<[u8]> {
-    build_chunk_payload_with_neighbors(
-        cx,
-        cz,
-        chunk,
-        mods,
-        [None, None, None, None],
-        [None, None, None, None],
-    )
+    let neighbors: [Option<LightNeighbor>; 9] = std::array::from_fn(|_| None);
+    build_chunk_payload_with_neighbors(cx, cz, chunk, mods, &neighbors, None).0
 }
 
-fn payload_nibble(
+#[inline]
+fn payload_subchunks(payload: &[u8]) -> usize {
+    payload.first().copied().unwrap_or(0) as usize
+}
+
+#[inline]
+fn payload_light(
     payload: &[u8],
-    subchunk_count: usize,
+    subchunks: usize,
     is_block_light: bool,
     lx: usize,
     y: usize,
     lz: usize,
 ) -> u8 {
     let sub = y / 16;
-    if sub >= subchunk_count {
+    if sub >= subchunks {
         return if is_block_light { 0 } else { 15 };
     }
     let local_y = y % 16;
-    let subchunk_stride = 1 + 4096 + 2048 + 2048 + 2048;
-    let sub_base = 1 + sub * subchunk_stride;
-    let sky = sub_base + 1 + 4096 + 2048;
-    let block = sky + 2048;
-    let offset = if is_block_light { block } else { sky };
-    let idx = (lx << 7) | (lz << 3) | (local_y >> 1);
-    let b = payload.get(offset + idx).copied().unwrap_or(0);
+    let index = (lx << 7) | (lz << 3) | (local_y >> 1);
+    let offset =
+        1 + sub * SUBCHUNK_STRIDE + 1 + 4096 + 2048 + if is_block_light { 2048 } else { 0 };
+    let b = payload.get(offset + index).copied().unwrap_or(0);
     if local_y & 1 == 0 {
         b & 0x0f
     } else {
@@ -331,38 +379,106 @@ fn payload_nibble(
     }
 }
 
+/// Which neighbours had a visible light change in the region that can influence
+/// them? Only those need to be re-serialized and re-sent.
+///
+/// For a neighbour in direction `(gx, gz)`, a cell at Manhattan distance `d`
+/// from that neighbour can only affect it when its light exceeds `d`.
+fn changed_neighbor_mask(base: &[u8], new: &[u8]) -> u16 {
+    let base_sub = payload_subchunks(base);
+    let new_sub = payload_subchunks(new);
+    let y_max = (base_sub.max(new_sub) * 16).min(WH);
+    let mut mask = 0u16;
+    for gz in 0..3usize {
+        for gx in 0..3usize {
+            if gx == 1 && gz == 1 {
+                continue;
+            }
+            let (x0, x1) = match gx {
+                0 => (0, 15),
+                1 => (0, 16),
+                _ => (1, 16),
+            };
+            let (z0, z1) = match gz {
+                0 => (0, 15),
+                1 => (0, 16),
+                _ => (1, 16),
+            };
+            'neighbor: for lz in z0..z1 {
+                for lx in x0..x1 {
+                    let dist = match gx {
+                        0 => lx + 1,
+                        2 => 16 - lx,
+                        _ => 0,
+                    } + match gz {
+                        0 => lz + 1,
+                        2 => 16 - lz,
+                        _ => 0,
+                    };
+                    for y in 0..y_max {
+                        let old_sky = payload_light(base, base_sub, false, lx, y, lz);
+                        let new_sky = payload_light(new, new_sub, false, lx, y, lz);
+                        if old_sky != new_sky && old_sky.max(new_sky) as usize > dist {
+                            mask |= 1u16 << (gz * 3 + gx);
+                            break 'neighbor;
+                        }
+                        let old_block = payload_light(base, base_sub, true, lx, y, lz);
+                        let new_block = payload_light(new, new_sub, true, lx, y, lz);
+                        if old_block != new_block && old_block.max(new_block) as usize > dist {
+                            mask |= 1u16 << (gz * 3 + gx);
+                            break 'neighbor;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mask
+}
+
+/// Column store of one chunk in the 3x3 neighbourhood, with edits applied.
+type ColumnSource<'a> = Option<Cow<'a, [(u8, u8)]>>;
+
+/// Apply block edits to a chunk's column store, borrowing it when unchanged.
+fn edited_columns<'a>(chunk: &'a GeneratedChunk, mods: &[(u16, u8, u8)]) -> Cow<'a, [(u8, u8)]> {
+    if mods.is_empty() {
+        return Cow::Borrowed(&chunk.blocks);
+    }
+    let mut columns = chunk.blocks.clone();
+    for &(idx, id, meta) in mods {
+        if let Some(slot) = columns.get_mut(idx as usize) {
+            *slot = (id, meta & 0x0f);
+        }
+    }
+    Cow::Owned(columns)
+}
+
+/// Build the network payload for one chunk.
+///
+/// Sky and block light are computed over the chunk plus a `LIGHT_MARGIN` ring
+/// sampled from the 3x3 neighbourhood, so light crossing chunk borders is
+/// exact instead of approximated from edge columns. Only the center chunk is
+/// serialized.
+///
+/// When `base` is the previously cached payload, the returned mask reports
+/// which neighbours must be rebuilt because their light can have changed.
 pub fn build_chunk_payload_with_neighbors(
     cx: i32,
     cz: i32,
     chunk: &GeneratedChunk,
     mods: &[(u16, u8, u8)],
-    neighbors: [Option<&GeneratedChunk>; 4], // -x, +x, -z, +z
-    neighbor_payloads: [Option<&[u8]>; 4],
-) -> Arc<[u8]> {
+    neighbors: &[Option<LightNeighbor>; 9],
+    base: Option<&[u8]>,
+) -> (Arc<[u8]>, u16) {
     let _prof = crate::profiler::scope("world.chunk_data.build");
     let base_x = cx * CHUNK_SIZE;
     let base_z = cz * CHUNK_SIZE;
 
-    // Most chunks have no post-generation block edits. Borrow their AoS block
-    // storage directly and allocate a modified copy only for edited chunks.
-    let mut columns: Cow<'_, [(u8, u8)]> = if mods.is_empty() {
-        Cow::Borrowed(&chunk.blocks)
-    } else {
-        Cow::Owned(chunk.blocks.clone())
-    };
-    if !mods.is_empty() {
-        let columns = columns.to_mut();
-        for &(idx, id, meta) in mods {
-            let i = idx as usize;
-            if i < columns.len() {
-                columns[i] = (id, meta & 0x0f);
-            }
-        }
-    }
+    let center_columns = edited_columns(chunk, mods);
 
     let mut max_y = 0i32;
     for col in 0..AREA {
-        let column = &columns[col * WH..(col + 1) * WH];
+        let column = &center_columns[col * WH..(col + 1) * WH];
         for y in (0..WORLD_HEIGHT).rev() {
             let id = column[y as usize].0;
             // Subchunk coverage must include liquids. The heightmap below
@@ -377,265 +493,126 @@ pub fn build_chunk_payload_with_neighbors(
         }
     }
 
-    // Basic lighting pass: direct sky light decays through transparent
-    // blocks, then a flood fill spreads it sideways/under overhangs. Block
-    // light is seeded by emissive blocks (lava, glowstone, torches, ...).
-    let mut sky_volume = [0u8; VOLUME];
-    let mut block_volume = [0u8; VOLUME];
-    let mut sky_seeds: Vec<(usize, u8)> = Vec::with_capacity(VOLUME / 8);
-    let mut block_seeds: Vec<(usize, u8)> = Vec::new();
     static LIGHT_TABLE: OnceLock<LightTable> = OnceLock::new();
     let light_table = LIGHT_TABLE.get_or_init(LightTable::new);
 
-    for lz in 0..16usize {
-        for lx in 0..16usize {
+    // Resolve the 3x3 neighbourhood into column stores. Missing chunks stay
+    // `None` and their padding is treated as opaque void.
+    let mut sources: [ColumnSource<'_>; 9] = std::array::from_fn(|_| None);
+    sources[4] = Some(Cow::Borrowed(center_columns.as_ref()));
+    for (gi, neighbor) in neighbors.iter().enumerate() {
+        if gi == 4 {
+            continue;
+        }
+        if let Some(n) = neighbor {
+            sources[gi] = Some(edited_columns(&n.chunk, &n.mods));
+        }
+    }
+
+    // Padded block id volume: local coordinates run from -LIGHT_MARGIN to
+    // 15 + LIGHT_MARGIN relative to the center chunk.
+    let mut ids = vec![PAD_VOID; PAD_VOLUME];
+    for pz in 0..PAD {
+        let oz = pz as i32 - LIGHT_MARGIN as i32;
+        let gz = oz.div_euclid(16);
+        let lz = oz.rem_euclid(16) as usize;
+        for px in 0..PAD {
+            let ox = px as i32 - LIGHT_MARGIN as i32;
+            let gx = ox.div_euclid(16);
+            let lx = ox.rem_euclid(16) as usize;
+            let gi = ((gz + 1) * 3 + (gx + 1)) as usize;
+            let Some(blocks) = sources[gi].as_deref() else {
+                continue;
+            };
             let col = lz * 16 + lx;
-            let column = &columns[col * WH..(col + 1) * WH];
+            let column = &blocks[col * WH..(col + 1) * WH];
+            let start = pad_index(px, 0, pz);
+            for (y, &(id, _)) in column.iter().enumerate() {
+                ids[start + y] = id;
+            }
+        }
+    }
+
+    // Direct sky light: a vertical pass per column, stopping at opaque blocks.
+    // Block light is seeded by emissive blocks anywhere in the padded volume.
+    let mut sky = vec![0u8; PAD_VOLUME];
+    let mut block = vec![0u8; PAD_VOLUME];
+    let mut block_seeds: Vec<usize> = Vec::new();
+    for pz in 0..PAD {
+        for px in 0..PAD {
+            let start = pad_index(px, 0, pz);
             let mut level = 15u8;
             for y in (0..WH).rev() {
-                let id = column[y].0;
-                let idx = volume_index(lx, y, lz);
+                let idx = start + y;
+                let id = ids[idx];
                 if light_table.opaque(id) {
                     level = 0;
                 } else {
                     level = level.saturating_sub(light_table.opacity(id));
-                    sky_volume[idx] = level;
-                    if level > 1 {
-                        sky_seeds.push((idx, level));
-                    }
+                    sky[idx] = level;
                 }
-                if id != BLOCK_AIR {
-                    let emission = light_table.emission[id as usize];
-                    if emission > 0 {
-                        block_seeds.push((idx, emission));
-                    }
+                let emission = light_table.emission(id);
+                if emission > 0 {
+                    block[idx] = emission;
+                    block_seeds.push(idx);
                 }
             }
-        }
-    }
-    // Border seeding from neighbors: prefer real propagated light from a
-    // neighbor payload (if already built), otherwise approximate from the
-    // neighbor's edge column. This softens chunk-border shadows.
-    let mut cross_sky: Vec<(usize, u8)> = Vec::new();
-    let mut cross_block: Vec<(usize, u8)> = Vec::new();
-    let mut push_cross = |idx: usize, sky: u8, block: u8| {
-        if sky > 1 {
-            cross_sky.push((idx, sky));
-        }
-        if block > 0 {
-            cross_block.push((idx, block));
-        }
-    };
-    let neighbor_edges: [(usize, i32, i32); 4] = [(0, -1, 0), (1, 1, 0), (2, 0, -1), (3, 0, 1)];
-    for (ni, _dx, _dz) in neighbor_edges {
-        let np = neighbor_payloads[ni];
-        let nsub = np.and_then(|p| p.first().copied()).unwrap_or(0) as usize;
-        let has_payload = np.is_some() && nsub > 0;
-        let Some(nchunk) = neighbors[ni] else {
-            continue;
-        };
-        match ni {
-            0 => {
-                // neighbor -x, its lx=15 touches our lx=0
-                for lz in 0..16usize {
-                    let ncol = &nchunk.blocks[(lz * 16 + 15) * WH..(lz * 16 + 15 + 1) * WH];
-                    let mut level = 15u8;
-                    for y in (0..WH).rev() {
-                        let id = ncol[y].0;
-                        if light_table.opaque(id) {
-                            level = 0;
-                        } else {
-                            level = level.saturating_sub(light_table.opacity(id));
-                        }
-                        let emission = if id != BLOCK_AIR {
-                            light_table.emission[id as usize]
-                        } else {
-                            0
-                        };
-                        let (sky_in, blk_in) = if has_payload {
-                            let p = np.unwrap();
-                            (
-                                payload_nibble(p, nsub, false, 15, y, lz).saturating_sub(1),
-                                payload_nibble(p, nsub, true, 15, y, lz).saturating_sub(1),
-                            )
-                        } else {
-                            (
-                                if level > 0 {
-                                    level.saturating_sub(1)
-                                } else {
-                                    0
-                                },
-                                emission.saturating_sub(1),
-                            )
-                        };
-                        push_cross(volume_index(0, y, lz), sky_in, blk_in);
-                    }
-                }
-            }
-            1 => {
-                // neighbor +x, its lx=0 touches our lx=15
-                for lz in 0..16usize {
-                    let col = lz * 16;
-                    let ncol = &nchunk.blocks[col * WH..(col + 1) * WH];
-                    let mut level = 15u8;
-                    for y in (0..WH).rev() {
-                        let id = ncol[y].0;
-                        if light_table.opaque(id) {
-                            level = 0;
-                        } else {
-                            level = level.saturating_sub(light_table.opacity(id));
-                        }
-                        let emission = if id != BLOCK_AIR {
-                            light_table.emission[id as usize]
-                        } else {
-                            0
-                        };
-                        let (sky_in, blk_in) = if has_payload {
-                            let p = np.unwrap();
-                            (
-                                payload_nibble(p, nsub, false, 0, y, lz).saturating_sub(1),
-                                payload_nibble(p, nsub, true, 0, y, lz).saturating_sub(1),
-                            )
-                        } else {
-                            (
-                                if level > 0 {
-                                    level.saturating_sub(1)
-                                } else {
-                                    0
-                                },
-                                emission.saturating_sub(1),
-                            )
-                        };
-                        push_cross(volume_index(15, y, lz), sky_in, blk_in);
-                    }
-                }
-            }
-            2 => {
-                // neighbor -z, its lz=15 touches our lz=0
-                for lx in 0..16usize {
-                    let ncol = &nchunk.blocks[(15 * 16 + lx) * WH..(15 * 16 + lx + 1) * WH];
-                    let mut level = 15u8;
-                    for y in (0..WH).rev() {
-                        let id = ncol[y].0;
-                        if light_table.opaque(id) {
-                            level = 0;
-                        } else {
-                            level = level.saturating_sub(light_table.opacity(id));
-                        }
-                        let emission = if id != BLOCK_AIR {
-                            light_table.emission[id as usize]
-                        } else {
-                            0
-                        };
-                        let (sky_in, blk_in) = if has_payload {
-                            let p = np.unwrap();
-                            (
-                                payload_nibble(p, nsub, false, lx, y, 15).saturating_sub(1),
-                                payload_nibble(p, nsub, true, lx, y, 15).saturating_sub(1),
-                            )
-                        } else {
-                            (
-                                if level > 0 {
-                                    level.saturating_sub(1)
-                                } else {
-                                    0
-                                },
-                                emission.saturating_sub(1),
-                            )
-                        };
-                        push_cross(volume_index(lx, y, 0), sky_in, blk_in);
-                    }
-                }
-            }
-            3 => {
-                // neighbor +z, its lz=0 touches our lz=15
-                for lx in 0..16usize {
-                    // Neighbour column at lz = 0.
-                    let ncol = &nchunk.blocks[lx * WH..(lx + 1) * WH];
-                    let mut level = 15u8;
-                    for y in (0..WH).rev() {
-                        let id = ncol[y].0;
-                        if light_table.opaque(id) {
-                            level = 0;
-                        } else {
-                            level = level.saturating_sub(light_table.opacity(id));
-                        }
-                        let emission = if id != BLOCK_AIR {
-                            light_table.emission[id as usize]
-                        } else {
-                            0
-                        };
-                        let (sky_in, blk_in) = if has_payload {
-                            let p = np.unwrap();
-                            (
-                                payload_nibble(p, nsub, false, lx, y, 0).saturating_sub(1),
-                                payload_nibble(p, nsub, true, lx, y, 0).saturating_sub(1),
-                            )
-                        } else {
-                            (
-                                if level > 0 {
-                                    level.saturating_sub(1)
-                                } else {
-                                    0
-                                },
-                                emission.saturating_sub(1),
-                            )
-                        };
-                        push_cross(volume_index(lx, y, 15), sky_in, blk_in);
-                    }
-                }
-            }
-            _ => {}
         }
     }
 
-    flood_light(&mut sky_volume, columns.as_ref(), &sky_seeds, light_table);
-    if !cross_sky.is_empty() {
-        flood_light(&mut sky_volume, columns.as_ref(), &cross_sky, light_table);
-    }
-    flood_light(
-        &mut block_volume,
-        columns.as_ref(),
-        &block_seeds,
-        light_table,
-    );
-    if !cross_block.is_empty() {
-        flood_light(
-            &mut block_volume,
-            columns.as_ref(),
-            &cross_block,
-            light_table,
-        );
-    }
+    let sky_seed_list = sky_seeds(&sky, &ids, light_table);
+    flood_light(&mut sky, &ids, &sky_seed_list, true, light_table);
+    flood_light(&mut block, &ids, &block_seeds, false, light_table);
 
-    let subchunk_count = (((max_y / 16) + 1) as usize).clamp(1, MAX_SUBCHUNKS);
+    // Neighbour terrain can shadow our open air above `max_y` (a tall wall next
+    // door) or light it up (a torch). Every subchunk above the cut is implicit
+    // "sky 15 / block 0", so extend the cut to cover any cell that differs.
+    let mut subchunk_count = (((max_y / 16) + 1) as usize).clamp(1, MAX_SUBCHUNKS);
+    if subchunk_count < MAX_SUBCHUNKS {
+        let mut lit_max_y = max_y;
+        for lz in 0..16usize {
+            for lx in 0..16usize {
+                for y in ((max_y + 1) as usize)..WH {
+                    let vol = pad_index(lx + LIGHT_MARGIN, y, lz + LIGHT_MARGIN);
+                    if sky[vol] != 15 || block[vol] != 0 {
+                        lit_max_y = y as i32;
+                    }
+                }
+            }
+        }
+        subchunk_count = (((lit_max_y / 16) + 1) as usize).clamp(1, MAX_SUBCHUNKS);
+    }
     let mut out = Vec::with_capacity(1 + subchunk_count * 10241 + 770);
     out.push(subchunk_count as u8);
 
     for sub in 0..subchunk_count {
         let base_y = (sub as i32) * 16;
-        let mut ids = [0u8; 4096];
+        let mut ids_out = [0u8; 4096];
         let mut data = [0u8; 2048];
-        let mut sky = [0u8; 2048];
+        let mut sky_out = [0u8; 2048];
         let mut light = [0u8; 2048];
         for lz in 0..16i32 {
             for lx in 0..16i32 {
                 let col = (lz * 16 + lx) as usize;
-                let column = &columns[col * WH..(col + 1) * WH];
+                let column = &center_columns[col * WH..(col + 1) * WH];
                 for y in 0..16i32 {
                     let gy = base_y + y;
                     if gy >= WORLD_HEIGHT {
                         continue;
                     }
-                    let vol = volume_index(lx as usize, gy as usize, lz as usize);
+                    let vol = pad_index(
+                        lx as usize + LIGHT_MARGIN,
+                        gy as usize,
+                        lz as usize + LIGHT_MARGIN,
+                    );
                     let data_index = ((lx << 7) | (lz << 3) | (y >> 1)) as usize;
-                    let s = sky_volume[vol] & 0x0f;
-                    let b = block_volume[vol] & 0x0f;
+                    let s = sky[vol] & 0x0f;
+                    let b = block[vol] & 0x0f;
                     if y & 1 == 0 {
-                        sky[data_index] |= s;
+                        sky_out[data_index] |= s;
                         light[data_index] |= b;
                     } else {
-                        sky[data_index] |= s << 4;
+                        sky_out[data_index] |= s << 4;
                         light[data_index] |= b << 4;
                     }
                     let (id, meta) = column[gy as usize];
@@ -643,7 +620,7 @@ pub fn build_chunk_payload_with_neighbors(
                         continue;
                     }
                     let index = ((lx << 8) | (lz << 4) | y) as usize;
-                    ids[index] = id;
+                    ids_out[index] = id;
                     if y & 1 == 0 {
                         data[data_index] |= meta & 0x0f;
                     } else {
@@ -653,9 +630,9 @@ pub fn build_chunk_payload_with_neighbors(
             }
         }
         out.push(0x00);
-        out.extend_from_slice(&ids);
+        out.extend_from_slice(&ids_out);
         out.extend_from_slice(&data);
-        out.extend_from_slice(&sky);
+        out.extend_from_slice(&sky_out);
         out.extend_from_slice(&light);
     }
 
@@ -664,7 +641,7 @@ pub fn build_chunk_payload_with_neighbors(
     for lz in 0..16i32 {
         for lx in 0..16i32 {
             let col = (lz * 16 + lx) as usize;
-            let column = &columns[col * WH..(col + 1) * WH];
+            let column = &center_columns[col * WH..(col + 1) * WH];
             let mut height = 0u16;
             for y in (0..height_scan).rev() {
                 let id = column[y as usize].0;
@@ -683,7 +660,12 @@ pub fn build_chunk_payload_with_neighbors(
     out.push(0);
     out.push(0);
     let _ = (base_x, base_z);
-    out.into()
+    let payload: Arc<[u8]> = out.into();
+    let changed = match base {
+        Some(base) => changed_neighbor_mask(base, &payload),
+        None => 0,
+    };
+    (payload, changed)
 }
 
 #[cfg(test)]
@@ -702,6 +684,13 @@ mod tests {
             biomes: vec![1u8; 256],
             heights: vec![0i32; 256],
         }
+    }
+
+    fn neighbor(chunk: GeneratedChunk) -> Option<LightNeighbor> {
+        Some(LightNeighbor {
+            chunk: Arc::new(chunk),
+            mods: Vec::new(),
+        })
     }
 
     fn nibble(data: &[u8], offset: usize, lx: usize, y: usize, lz: usize) -> u8 {
@@ -770,6 +759,84 @@ mod tests {
             (8..=10).contains(&far),
             "unexpected sky light {far} six blocks under the roof"
         );
+    }
+
+    #[test]
+    fn block_light_crosses_the_chunk_border() {
+        // Glowstone in the +x neighbour, one block in from the shared border.
+        let east = chunk_with(&[(1, 10, 8, 89)]);
+        let mut neighbors: [Option<LightNeighbor>; 9] = std::array::from_fn(|_| None);
+        neighbors[5] = neighbor(east);
+        let center = chunk_with(&[]);
+        let (payload, _) = build_chunk_payload_with_neighbors(0, 0, &center, &[], &neighbors, None);
+        let sub = 1;
+        let block = sub + 1 + 4096 + 2048 + 2048;
+        // Glowstone (15) -> neighbour edge 14 -> our edge 13.
+        assert_eq!(nibble(&payload, block, 15, 10, 8), 13);
+        assert_eq!(nibble(&payload, block, 14, 10, 8), 12);
+    }
+
+    #[test]
+    fn neighbour_light_extends_subchunk_coverage() {
+        // Our chunk is empty (max_y = 0), but a glowstone high up in the
+        // neighbour lights it, so a second subchunk must be serialized.
+        let east = chunk_with(&[(1, 20, 8, 89)]);
+        let mut neighbors: [Option<LightNeighbor>; 9] = std::array::from_fn(|_| None);
+        neighbors[5] = neighbor(east);
+        let center = chunk_with(&[]);
+        let (payload, _) = build_chunk_payload_with_neighbors(0, 0, &center, &[], &neighbors, None);
+        assert!(payload[0] >= 2, "subchunk with neighbour light is missing");
+        let block = 1 + SUBCHUNK_STRIDE + 1 + 4096 + 2048 + 2048;
+        assert_eq!(nibble(&payload, block, 15, 4, 8), 13);
+    }
+
+    #[test]
+    fn sky_light_crosses_the_chunk_border() {
+        // Both chunks are roofed at y=64; the neighbour has an opening at its
+        // west edge, so sky light must spill into our eastern edge under it.
+        let mut center_blocks = Vec::new();
+        let mut east_blocks = Vec::new();
+        for x in 0..16 {
+            for z in 0..16 {
+                center_blocks.push((x, 64, z, 1));
+                if !(x == 0 && z == 8) {
+                    east_blocks.push((x, 64, z, 1));
+                }
+            }
+        }
+        let mut neighbors: [Option<LightNeighbor>; 9] = std::array::from_fn(|_| None);
+        neighbors[5] = neighbor(chunk_with(&east_blocks));
+        let center = chunk_with(&center_blocks);
+        let (payload, _) = build_chunk_payload_with_neighbors(0, 0, &center, &[], &neighbors, None);
+
+        let sub = 1 + 3 * 10241;
+        let sky = sub + 1 + 4096 + 2048;
+        assert_eq!(
+            nibble(&payload, sky, 15, 15, 8),
+            14,
+            "sky light from the neighbour's opening did not cross the border"
+        );
+    }
+
+    #[test]
+    fn changed_neighbor_mask_only_flags_reachable_light() {
+        let base_chunk = chunk_with(&[]);
+        let base = build_chunk_payload(0, 0, &base_chunk, &[]);
+        // A torch at our west edge lights the -x neighbour, not the +x one.
+        let edited = chunk_with(&[(0, 10, 8, 50)]);
+        let (new, mask) = build_chunk_payload_with_neighbors(
+            0,
+            0,
+            &edited,
+            &[],
+            &[None, None, None, None, None, None, None, None, None],
+            Some(&base),
+        );
+        let west = 3; // gz=1, gx=0
+        let east = 5; // gz=1, gx=2
+        assert_ne!(mask & (1u16 << west), 0, "west neighbour should be relit");
+        assert_eq!(mask & (1u16 << east), 0, "east neighbour is out of range");
+        assert_eq!(payload_subchunks(&new), payload_subchunks(&base));
     }
 
     #[test]

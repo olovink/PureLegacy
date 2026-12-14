@@ -78,29 +78,34 @@ impl World {
         } else {
             self.insert_modification((x, y, z), new);
         }
-        self.chunk_cache.remove(&ck);
+        // Keep the last payload as the base for a light diff: when the rebuilt
+        // payload arrives, only neighbours whose light really changed are
+        // re-serialized and re-sent.
+        // Payloads are large, so the stash is capped; dropping it only costs a
+        // conservative relight, never correctness.
+        const MAX_PREV_PAYLOADS: usize = 128;
+        match self.chunk_cache.remove(&ck) {
+            Some(old_payload) => {
+                if self.chunk_prev_payload.len() >= MAX_PREV_PAYLOADS {
+                    self.chunk_prev_payload.clear();
+                }
+                self.chunk_prev_payload.entry(ck).or_insert(old_payload);
+            }
+            None => {
+                // Nothing cached to diff against: conservatively relight the
+                // whole neighbourhood (light can cross one chunk border).
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        if dx != 0 || dz != 0 {
+                            self.invalidate_chunk_light(ck.0 + dx, ck.1 + dz);
+                        }
+                    }
+                }
+            }
+        }
         self.bump_chunk_data_ver(ck);
         self.dirty_chunks.insert(ck);
         self.mark_save_dirty(ck.0, ck.1);
-
-        // Border block changes affect neighbor chunk lighting/rendering.
-        // Invalidate neighbors within a small border margin so light updates
-        // (especially emissive blocks / sky openings) propagate across chunks.
-        let lx = x & 15;
-        let lz = z & 15;
-        const LIGHT_BORDER: i32 = 1;
-        if lx <= LIGHT_BORDER {
-            self.invalidate_chunk_light(ck.0 - 1, ck.1);
-        }
-        if lx >= 15 - LIGHT_BORDER {
-            self.invalidate_chunk_light(ck.0 + 1, ck.1);
-        }
-        if lz <= LIGHT_BORDER {
-            self.invalidate_chunk_light(ck.0, ck.1 - 1);
-        }
-        if lz >= 15 - LIGHT_BORDER {
-            self.invalidate_chunk_light(ck.0, ck.1 + 1);
-        }
         old
     }
 

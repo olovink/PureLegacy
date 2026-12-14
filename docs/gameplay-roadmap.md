@@ -16,7 +16,8 @@ protocol 113 (новые поля, палитры и Data3D не использ�
 - Асинхронные worker'ы: генерация, population, сборка network payload,
   write-behind сохранение.
 - Network chunk payload: реальные block ids/meta, heightmap, биомы,
-  **базовый sky/block light** (прямой свет + flood fill внутри чанка).
+  **sky/block light** с сэмплированием 3x3 соседних чанков (свет корректен на
+  границах чанков, соседи пересобираются только при реальном изменении света).
 - Bedrock LevelDB: `0x2f`, `0x2d`, `0x76` v4, `0x36` FinalizedState;
   runtime-правки хранятся как mod-записи поверх сгенерированной базы.
 

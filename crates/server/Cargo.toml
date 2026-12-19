@@ -23,5 +23,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde_json = "1"
 rusty-leveldb = "3"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# Lua 5.4 runtime for server plugins.
+mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # Bedrock encryption removed from core; no aes/cfb8/p384.
-libloading = "0.8"

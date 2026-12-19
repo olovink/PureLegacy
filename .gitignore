@@ -1,7 +1,6 @@
 ﻿/target/
 target/
 debug/
-/plugins_src/*/target/
 /logs/
 /world/
 *.log
@@ -14,11 +13,6 @@ server.properties
 /examples/
 /book/
 ops.txt
-
-# Built plugin binaries (shared through GitHub Releases, not git)
-/plugins/*.dll
-/plugins/*.so
-/plugins/*.dylib
 
 # cargo-fuzz build output and crash artifacts (the corpus is committed)
 /fuzz/target/

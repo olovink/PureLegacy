@@ -3,7 +3,7 @@
 **Ядро сервера Minecraft: Bedrock Edition 1.1.5 (протокол 113) на Rust.**
 
 > Проект ориентирован на простую и быструю базу для классического Bedrock 1.1.5:
-> сеть, генерация мира, базовый геймплей и нативные плагины.
+> сеть, генерация мира и базовый геймплей.
 >
 > Тип проекта: ядро / выделенный сервер (server core), платформы Windows, Linux и macOS.
 > Минимальная поддерживаемая версия Rust (MSRV) — 1.88.
@@ -17,8 +17,9 @@
   расчёт sky/block light.
 - **Геймплей** — движение/телепорт/respawn, блоки и инвентарь, entity core +
   dropped items, здоровье/урон/смерть, команды, permissions, query, RCON.
-- **Плагины** — нативные `.dll`/`.so`/`.dylib` через C ABI, lifecycle
-  `on_load`/`on_enable`/`on_disable`/`on_tick`, host API.
+- **Lua-плагины** — загрузка `.lua` из `plugins/`, lifecycle
+  `on_load`/`on_enable`/`on_tick`/`on_disable`, host API с метриками и рассылкой
+  сообщений.
 
 ## Быстрый старт
 
@@ -33,7 +34,7 @@ cargo run -p purelegacy-server
   payload и кодеки.
 - [Roadmap по геймплею](gameplay-roadmap.md) — состояние gameplay-слоя и порядок
   работ.
-- [Нативные плагины](plugins.md) — ABI и lifecycle.
+- [Lua-плагины](plugins.md) — формат плагина, lifecycle и host API.
 - [Архитектурный аудит](architecture-audit.md) — находки по сети, workers и
   хранилищу.
 - [Архитектурный обзор и план развития](architecture-review.md) — метрики,

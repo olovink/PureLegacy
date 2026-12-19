@@ -77,7 +77,7 @@ pub struct Config {
     /// `0..=9`, default 6 (LiteCore). `0` = stored zlib; small batches below the
     /// 256-byte threshold are always stored. Forwarded to `protocol::batch`.
     pub compression_level: u8,
-    /// Directory to load dynamic plugins from.
+    /// Directory to load Lua plugins from.
     pub plugins_dir: String,
     /// UI language for server messages. `None` = follow the OS locale.
     pub language: Option<Language>,

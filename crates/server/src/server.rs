@@ -313,6 +313,7 @@ impl Server {
         if self.tick % MOTD_REFRESH_INTERVAL_TICKS == 0 {
             self.rak.set_motd(self.motd());
         }
+        self.tick_metrics();
         self.tick_plugins();
         // Periodic storage metrics (every ~30s).
         if self.tick % STORAGE_METRICS_INTERVAL_TICKS == 0 {
@@ -340,7 +341,7 @@ impl Server {
         window.push_back(work_ms);
     }
 
-    fn tick_plugins(&mut self) {
+    fn tick_metrics(&mut self) {
         let tps = self.tps();
         let mspt = self.mspt();
 
@@ -361,7 +362,6 @@ impl Server {
         };
 
         let online_players = self.players.values().filter(|p| p.completed_login).count() as u32;
-        let max_players = self.config.max_players;
 
         // Feed the strong profiler.
         crate::profiler::gauge("net.avg_ping_ms", avg_ping_ms);
@@ -384,20 +384,18 @@ impl Server {
         crate::profiler::gauge("tps", tps);
         crate::profiler::gauge("mspt", mspt);
 
-        {
-            let state = self.plugins.host_state_mut();
-            state.online_players = online_players;
-            state.max_players = max_players;
-            state.avg_ping_ms = avg_ping_ms;
-            state.tps = tps;
-            state.mspt = mspt;
-            state.tick = self.tick as u64;
-        }
+        self.plugins.set_host_metrics(
+            online_players,
+            self.config.max_players,
+            avg_ping_ms,
+            tps,
+            mspt,
+            self.tick as u64,
+        );
+    }
 
+    fn tick_plugins(&mut self) {
         let (tips, popups, chats) = self.plugins.tick();
-        if tips.is_empty() && popups.is_empty() && chats.is_empty() {
-            return;
-        }
         for msg in tips {
             let pkt = packets::text_tip(&msg);
             self.broadcast(&[pkt], None);
@@ -873,7 +871,6 @@ impl Server {
             } else {
                 "off".to_string()
             },
-            plugins: self.plugins.query_plugins_string(),
             players: self
                 .players
                 .values()

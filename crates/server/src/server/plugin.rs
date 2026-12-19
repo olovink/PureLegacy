@@ -1,345 +1,71 @@
-// Plugin ABI surface is consumed dynamically by loaded plugins.
-#![allow(dead_code)]
+//! Lua plugin loader.
+//!
+//! Each plugin is a `.lua` file in the plugins directory. The file must return
+//! a table with optional `name`/`version` fields and optional lifecycle
+//! functions: `on_load(host)`, `on_enable(host)`, `on_tick(host)` and
+//! `on_disable(host)`.
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use tracing::{error, info, warn};
+use mlua::{Function, Lua, Table, Value};
+use tracing::{debug, error, info, warn};
 
-/// Current host plugin ABI version.
-pub const PLUGIN_API_VERSION: u32 = 1;
-
-#[repr(u32)]
-#[derive(Clone, Copy, Debug)]
-pub enum PluginLogLevel {
-    Error = 1,
-    Warn = 2,
-    Info = 3,
-    Debug = 4,
-}
-
-unsafe extern "C" fn host_log(level: u32, msg: *const c_char) {
-    if msg.is_null() {
-        return;
-    }
-    let text = unsafe { CStr::from_ptr(msg) }
-        .to_string_lossy()
-        .into_owned();
-    match level {
-        x if x == PluginLogLevel::Error as u32 => error!(target: "purelegacy::plugin", "{text}"),
-        x if x == PluginLogLevel::Warn as u32 => warn!(target: "purelegacy::plugin", "{text}"),
-        x if x == PluginLogLevel::Debug as u32 => {
-            tracing::debug!(target: "purelegacy::plugin", "{text}")
-        }
-        _ => info!(target: "purelegacy::plugin", "{text}"),
-    }
-}
-
-unsafe extern "C" fn host_get_online_players(ctx: *mut c_void) -> u32 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
-        return 0;
-    };
-    state.online_players
-}
-
-unsafe extern "C" fn host_get_max_players(ctx: *mut c_void) -> u32 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
-        return 0;
-    };
-    state.max_players
-}
-
-unsafe extern "C" fn host_get_tps(ctx: *mut c_void) -> f64 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
-        return 0.0;
-    };
-    state.tps
-}
-
-unsafe extern "C" fn host_get_mspt(ctx: *mut c_void) -> f64 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
-        return 0.0;
-    };
-    state.mspt
-}
-
-unsafe extern "C" fn host_get_avg_ping_ms(ctx: *mut c_void) -> f64 {
-    let Some(state) = (unsafe { HostState::from_ctx(ctx) }) else {
-        return 0.0;
-    };
-    state.avg_ping_ms
-}
-
-unsafe extern "C" fn host_broadcast_tip(ctx: *mut c_void, msg: *const c_char) {
-    if msg.is_null() {
-        return;
-    }
-    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else {
-        return;
-    };
-    let text = unsafe { CStr::from_ptr(msg) }
-        .to_string_lossy()
-        .into_owned();
-    state.tip_queue.push(text);
-}
-
-unsafe extern "C" fn host_broadcast_popup(ctx: *mut c_void, msg: *const c_char) {
-    if msg.is_null() {
-        return;
-    }
-    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else {
-        return;
-    };
-    let text = unsafe { CStr::from_ptr(msg) }
-        .to_string_lossy()
-        .into_owned();
-    state.popup_queue.push(text);
-}
-
-unsafe extern "C" fn host_broadcast_chat(ctx: *mut c_void, msg: *const c_char) {
-    if msg.is_null() {
-        return;
-    }
-    let Some(state) = (unsafe { HostState::from_ctx_mut(ctx) }) else {
-        return;
-    };
-    let text = unsafe { CStr::from_ptr(msg) }
-        .to_string_lossy()
-        .into_owned();
-    state.chat_queue.push(text);
-}
-
-static HOST_API: HostApi = HostApi {
-    api_version: PLUGIN_API_VERSION,
-    log: host_log,
-    get_online_players: host_get_online_players,
-    get_max_players: host_get_max_players,
-    get_tps: host_get_tps,
-    get_mspt: host_get_mspt,
-    get_avg_ping_ms: host_get_avg_ping_ms,
-    broadcast_tip: host_broadcast_tip,
-    broadcast_popup: host_broadcast_popup,
-    broadcast_chat: host_broadcast_chat,
-};
-
-/// Host API passed to plugins. Function pointers are C ABI.
-#[repr(C)]
-pub struct HostApi {
-    pub api_version: u32,
-    pub log: unsafe extern "C" fn(level: u32, msg: *const c_char),
-    pub get_online_players: unsafe extern "C" fn(ctx: *mut c_void) -> u32,
-    pub get_max_players: unsafe extern "C" fn(ctx: *mut c_void) -> u32,
-    pub get_tps: unsafe extern "C" fn(ctx: *mut c_void) -> f64,
-    pub get_mspt: unsafe extern "C" fn(ctx: *mut c_void) -> f64,
-    pub get_avg_ping_ms: unsafe extern "C" fn(ctx: *mut c_void) -> f64,
-    pub broadcast_tip: unsafe extern "C" fn(ctx: *mut c_void, msg: *const c_char),
-    pub broadcast_popup: unsafe extern "C" fn(ctx: *mut c_void, msg: *const c_char),
-    // ABI v1 extension (appended for backward compat; old plugins don't read past this).
-    pub broadcast_chat: unsafe extern "C" fn(ctx: *mut c_void, msg: *const c_char),
-}
-
-/// Plugin metadata returned by the plugin.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct PluginInfo {
-    pub api_version: u32,
-    pub name: *const c_char,
-    pub version: *const c_char,
-    /// Optional human-readable description. May be null.
-    pub description: *const c_char,
-}
-
-/// Plugin descriptor exported by a dynamic library.
-///
-/// The pointer returned by `purelegacy_plugin()` must remain valid until the
-/// library is unloaded (i.e. after `on_disable` returns).
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct PluginApi {
-    pub info: PluginInfo,
-    /// Called after the library is loaded. Return 0 for success.
-    pub on_load: Option<unsafe extern "C" fn(host: *const HostApi, ctx: *mut c_void) -> i32>,
-    /// Called after all plugins are loaded. Return 0 for success.
-    pub on_enable: Option<unsafe extern "C" fn(host: *const HostApi, ctx: *mut c_void) -> i32>,
-    /// Called during server shutdown / plugin unload.
-    pub on_disable: Option<unsafe extern "C" fn(host: *const HostApi, ctx: *mut c_void)>,
-    /// Called every server tick (20 TPS target). Optional.
-    pub on_tick: Option<unsafe extern "C" fn(host: *const HostApi, ctx: *mut c_void)>,
-}
-
-/// Mutable state exposed to plugin host callbacks.
+/// State shared between the server and the host functions exposed to Lua.
 #[derive(Default)]
 pub struct HostState {
-    pub online_players: u32,
-    pub max_players: u32,
-    pub avg_ping_ms: f64,
-    pub tps: f64,
-    pub mspt: f64,
-    pub tick: u64,
-    pub tip_queue: Vec<String>,
-    pub popup_queue: Vec<String>,
-    pub chat_queue: Vec<String>,
+    online_players: u32,
+    max_players: u32,
+    avg_ping_ms: f64,
+    tps: f64,
+    mspt: f64,
+    tick: u64,
+    tips: Vec<String>,
+    popups: Vec<String>,
+    chats: Vec<String>,
 }
 
 impl HostState {
-    unsafe fn from_ctx<'a>(ctx: *mut c_void) -> Option<&'a Self> {
-        if ctx.is_null() {
-            return None;
-        }
-        Some(&*(ctx as *const HostState))
-    }
-
-    unsafe fn from_ctx_mut<'a>(ctx: *mut c_void) -> Option<&'a mut Self> {
-        if ctx.is_null() {
-            return None;
-        }
-        Some(&mut *(ctx as *mut HostState))
-    }
-
-    pub fn drain_tips(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.tip_queue)
-    }
-
-    pub fn drain_popups(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.popup_queue)
-    }
-
-    pub fn drain_chat(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.chat_queue)
+    fn take_messages(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
+        (
+            std::mem::take(&mut self.tips),
+            std::mem::take(&mut self.popups),
+            std::mem::take(&mut self.chats),
+        )
     }
 }
 
 pub struct LoadedPlugin {
-    pub name: String,
-    pub version: String,
-    pub description: String,
-    pub path: PathBuf,
-    api: PluginApi,
+    name: String,
+    version: String,
     enabled: bool,
-    // Library must be dropped last.
-    _lib: libloading::Library,
+    host: Table,
+    on_enable: Option<Function>,
+    on_tick: Option<Function>,
+    on_disable: Option<Function>,
+    // Keep the Lua state alive for as long as any of its handles above exist.
+    _lua: Lua,
 }
 
 impl LoadedPlugin {
     pub fn name(&self) -> &str {
         &self.name
     }
+
     pub fn version(&self) -> &str {
         &self.version
     }
-    pub fn description(&self) -> &str {
-        &self.description
-    }
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
+
     pub fn enabled(&self) -> bool {
         self.enabled
-    }
-
-    fn call_load(&mut self, ctx: *mut c_void) -> bool {
-        let Some(on_load) = self.api.on_load else {
-            return true;
-        };
-        let result = unsafe { on_load(&HOST_API as *const HostApi, ctx) };
-        if result == 0 {
-            true
-        } else {
-            error!(
-                target: "purelegacy::plugin",
-                plugin = %self.name,
-                code = result,
-                "Plugin on_load failed"
-            );
-            false
-        }
-    }
-
-    fn call_enable(&mut self, ctx: *mut c_void) -> bool {
-        if self.enabled {
-            return true;
-        }
-        let Some(on_enable) = self.api.on_enable else {
-            self.enabled = true;
-            return true;
-        };
-        let result = unsafe { on_enable(&HOST_API as *const HostApi, ctx) };
-        if result == 0 {
-            self.enabled = true;
-            true
-        } else {
-            error!(
-                target: "purelegacy::plugin",
-                plugin = %self.name,
-                code = result,
-                "Plugin on_enable failed"
-            );
-            false
-        }
-    }
-
-    fn call_disable(&mut self, ctx: *mut c_void) {
-        if !self.enabled {
-            return;
-        }
-        if let Some(on_disable) = self.api.on_disable {
-            unsafe { on_disable(&HOST_API as *const HostApi, ctx) };
-        }
-        self.enabled = false;
-    }
-
-    fn call_tick(&mut self, ctx: *mut c_void) {
-        if !self.enabled {
-            return;
-        }
-        let Some(on_tick) = self.api.on_tick else {
-            return;
-        };
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-            on_tick(&HOST_API as *const HostApi, ctx)
-        }));
-        if result.is_err() {
-            self.enabled = false;
-            error!(
-                target: "purelegacy::plugin",
-                plugin = %self.name,
-                "Plugin panicked during on_tick; plugin disabled"
-            );
-        }
-    }
-}
-
-impl Drop for LoadedPlugin {
-    fn drop(&mut self) {
-        if self.enabled {
-            if let Some(on_disable) = self.api.on_disable {
-                // No host context during drop; pass null.
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-                    on_disable(&HOST_API as *const HostApi, std::ptr::null_mut())
-                }));
-                if result.is_err() {
-                    error!(
-                        target: "purelegacy::plugin",
-                        plugin = %self.name,
-                        "Plugin panicked during on_disable"
-                    );
-                }
-            }
-            self.enabled = false;
-        }
     }
 }
 
 pub struct PluginManager {
     plugins: Vec<LoadedPlugin>,
     plugins_dir: PathBuf,
-    host_state: Box<HostState>,
-}
-
-impl Default for PluginManager {
-    fn default() -> Self {
-        Self::new("plugins")
-    }
+    host_state: Rc<RefCell<HostState>>,
 }
 
 impl PluginManager {
@@ -347,7 +73,7 @@ impl PluginManager {
         Self {
             plugins: Vec::new(),
             plugins_dir: plugins_dir.into(),
-            host_state: Box::new(HostState::default()),
+            host_state: Rc::new(RefCell::new(HostState::default())),
         }
     }
 
@@ -359,7 +85,7 @@ impl PluginManager {
         &self.plugins
     }
 
-    pub fn loaded_count(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.plugins.len()
     }
 
@@ -367,28 +93,26 @@ impl PluginManager {
         self.plugins.iter().filter(|p| p.enabled).count()
     }
 
-    pub fn query_plugins_string(&self) -> String {
-        if self.plugins.is_empty() {
-            return "PureLegacy".to_string();
-        }
-        let names = self
-            .plugins
-            .iter()
-            .map(|p| format!("{} {}", p.name, p.version))
-            .collect::<Vec<_>>()
-            .join("; ");
-        format!("PureLegacy; {names}")
+    /// Publish the current server metrics to the host functions.
+    pub fn set_host_metrics(
+        &mut self,
+        online_players: u32,
+        max_players: u32,
+        avg_ping_ms: f64,
+        tps: f64,
+        mspt: f64,
+        tick: u64,
+    ) {
+        let mut state = self.host_state.borrow_mut();
+        state.online_players = online_players;
+        state.max_players = max_players;
+        state.avg_ping_ms = avg_ping_ms;
+        state.tps = tps;
+        state.mspt = mspt;
+        state.tick = tick;
     }
 
-    fn host_ctx(&mut self) -> *mut c_void {
-        (&mut *self.host_state) as *mut HostState as *mut c_void
-    }
-
-    pub fn host_state_mut(&mut self) -> &mut HostState {
-        &mut self.host_state
-    }
-
-    /// Load and enable all plugins from the plugins directory.
+    /// Load every `.lua` file from the plugins directory and enable it.
     pub fn load_all(&mut self) {
         if let Err(e) = std::fs::create_dir_all(&self.plugins_dir) {
             warn!(
@@ -399,8 +123,12 @@ impl PluginManager {
             return;
         }
 
-        let mut entries = match std::fs::read_dir(&self.plugins_dir) {
-            Ok(e) => e.filter_map(|e| e.ok()).collect::<Vec<_>>(),
+        let mut paths: Vec<PathBuf> = match std::fs::read_dir(&self.plugins_dir) {
+            Ok(entries) => entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "lua"))
+                .collect(),
             Err(e) => {
                 warn!(
                     target: "purelegacy::plugin",
@@ -410,43 +138,28 @@ impl PluginManager {
                 return;
             }
         };
-        entries.sort_by_key(|e| e.path());
+        paths.sort();
 
-        for entry in entries {
-            let path = entry.path();
-            if !is_plugin_library(&path) {
-                continue;
-            }
+        for path in paths {
             match self.load_plugin(&path) {
-                Ok(name) => {
-                    info!(target: "purelegacy::plugin", plugin = %name, path = %path.display(), "Loaded plugin");
-                }
-                Err(e) => {
-                    error!(
-                        target: "purelegacy::plugin",
-                        path = %path.display(),
-                        "Failed to load plugin: {e}"
-                    );
-                }
+                Ok(name) => info!(
+                    target: "purelegacy::plugin",
+                    plugin = %name,
+                    path = %path.display(),
+                    "Loaded plugin"
+                ),
+                Err(e) => warn!(
+                    target: "purelegacy::plugin",
+                    path = %path.display(),
+                    "Failed to load plugin: {e}"
+                ),
             }
         }
 
-        let ctx = self.host_ctx();
-        let mut i = 0;
-        while i < self.plugins.len() {
-            let name = self.plugins[i].name.clone();
-            let ok = self.plugins[i].call_enable(ctx);
-            if ok {
-                info!(target: "purelegacy::plugin", plugin = %name, "Enabled plugin");
-            } else {
-                warn!(target: "purelegacy::plugin", plugin = %name, "Plugin remained disabled due to on_enable failure");
-            }
-            i += 1;
-        }
-
+        self.enable_all();
         info!(
             target: "purelegacy::plugin",
-            loaded = self.loaded_count(),
+            loaded = self.count(),
             enabled = self.enabled_count(),
             dir = %self.plugins_dir.display(),
             "Plugin loading complete"
@@ -454,140 +167,287 @@ impl PluginManager {
     }
 
     fn load_plugin(&mut self, path: &Path) -> Result<String, String> {
-        unsafe {
-            let lib =
-                libloading::Library::new(path).map_err(|e| format!("library load error: {e}"))?;
+        let source = std::fs::read_to_string(path)
+            .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        let lua = Lua::new();
+        let chunk_name = path.to_string_lossy();
+        let value: Value = lua
+            .load(&source)
+            .set_name(chunk_name.as_ref())
+            .eval()
+            .map_err(|e| format!("Lua error: {e}"))?;
+        let table = value
+            .as_table()
+            .ok_or_else(|| "plugin must return a table".to_string())?
+            .clone();
 
-            let entry: libloading::Symbol<unsafe extern "C" fn() -> *const PluginApi> = lib
-                .get(b"purelegacy_plugin\0")
-                .map_err(|e| format!("missing purelegacy_plugin symbol: {e}"))?;
+        let fallback_name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("unnamed")
+            .to_string();
+        let name: String = table
+            .get::<Option<String>>("name")
+            .map_err(|e| format!("invalid plugin name: {e}"))?
+            .unwrap_or(fallback_name);
+        let version: String = table
+            .get::<Option<String>>("version")
+            .map_err(|e| format!("invalid plugin version: {e}"))?
+            .unwrap_or_else(|| "0.0.0".to_string());
 
-            let api_ptr = entry();
-            if api_ptr.is_null() {
-                return Err("purelegacy_plugin() returned null".to_string());
+        if self.plugins.iter().any(|p| p.name == name) {
+            return Err(format!("duplicate plugin name '{name}'"));
+        }
+
+        let host = host_table(&lua, self.host_state.clone(), &name)
+            .map_err(|e| format!("could not create host API: {e}"))?;
+        lua.globals()
+            .set("host", &host)
+            .map_err(|e| format!("could not expose host API: {e}"))?;
+
+        let on_load: Option<Function> = table
+            .get("on_load")
+            .map_err(|e| format!("invalid on_load: {e}"))?;
+        let on_enable: Option<Function> = table
+            .get("on_enable")
+            .map_err(|e| format!("invalid on_enable: {e}"))?;
+        let on_tick: Option<Function> = table
+            .get("on_tick")
+            .map_err(|e| format!("invalid on_tick: {e}"))?;
+        let on_disable: Option<Function> = table
+            .get("on_disable")
+            .map_err(|e| format!("invalid on_disable: {e}"))?;
+
+        if let Some(f) = &on_load {
+            call_lifecycle(f, &host).map_err(|e| format!("on_load failed: {e}"))?;
+        }
+
+        self.plugins.push(LoadedPlugin {
+            name: name.clone(),
+            version,
+            enabled: false,
+            host,
+            on_enable,
+            on_tick,
+            on_disable,
+            _lua: lua,
+        });
+        Ok(name)
+    }
+
+    fn enable_all(&mut self) {
+        for plugin in &mut self.plugins {
+            match &plugin.on_enable {
+                Some(f) => match call_lifecycle(f, &plugin.host) {
+                    Ok(()) => {
+                        plugin.enabled = true;
+                        info!(target: "purelegacy::plugin", plugin = %plugin.name, "Enabled plugin");
+                    }
+                    Err(e) => warn!(
+                        target: "purelegacy::plugin",
+                        plugin = %plugin.name,
+                        "on_enable failed: {e}; plugin remains disabled"
+                    ),
+                },
+                None => plugin.enabled = true,
             }
-            let api = *api_ptr;
-            let info = api.info;
-
-            if info.api_version != PLUGIN_API_VERSION {
-                return Err(format!(
-                    "unsupported plugin ABI version {} (host supports {})",
-                    info.api_version, PLUGIN_API_VERSION
-                ));
-            }
-
-            let name = cstr_required(info.name, "name")?;
-            let version = cstr_required(info.version, "version")?;
-            let description = cstr_optional(info.description);
-
-            if name.trim().is_empty() {
-                return Err("plugin name is empty".to_string());
-            }
-
-            if self
-                .plugins
-                .iter()
-                .any(|p| p.name.eq_ignore_ascii_case(&name))
-            {
-                return Err(format!("duplicate plugin name '{name}'"));
-            }
-
-            let mut loaded = LoadedPlugin {
-                name: name.clone(),
-                version,
-                description,
-                path: path.to_path_buf(),
-                api,
-                enabled: false,
-                _lib: lib,
-            };
-
-            let ctx = self.host_ctx();
-            if !loaded.call_load(ctx) {
-                return Err("on_load returned failure".to_string());
-            }
-
-            self.plugins.push(loaded);
-            Ok(name)
         }
     }
 
-    /// Tick all enabled plugins and return queued messages.
+    /// Tick enabled plugins and return queued tip/popup/chat messages.
     pub fn tick(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let ctx = self.host_ctx();
-        for plugin in self.plugins.iter_mut() {
-            plugin.call_tick(ctx);
+        for plugin in &mut self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let Some(f) = &plugin.on_tick else {
+                continue;
+            };
+            if let Err(e) = call_lifecycle(f, &plugin.host) {
+                warn!(
+                    target: "purelegacy::plugin",
+                    plugin = %plugin.name,
+                    "on_tick failed: {e}; plugin disabled"
+                );
+                plugin.enabled = false;
+            }
         }
-        (
-            self.host_state.drain_tips(),
-            self.host_state.drain_popups(),
-            self.host_state.drain_chat(),
-        )
+        self.host_state.borrow_mut().take_messages()
     }
 
     /// Disable and unload all plugins in reverse load order.
     pub fn shutdown(&mut self) {
-        let ctx = self.host_ctx();
         for plugin in self.plugins.iter_mut().rev() {
-            let name = plugin.name.clone();
-            let was_enabled = plugin.enabled;
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                plugin.call_disable(ctx);
-            }));
-            match result {
-                Ok(()) => {
-                    if was_enabled {
-                        info!(target: "purelegacy::plugin", plugin = %name, "Disabled plugin");
-                    }
-                }
-                Err(_) => {
-                    error!(target: "purelegacy::plugin", plugin = %name, "Plugin panicked during disable");
+            if !plugin.enabled {
+                continue;
+            }
+            if let Some(f) = &plugin.on_disable {
+                if let Err(e) = call_lifecycle(f, &plugin.host) {
+                    warn!(
+                        target: "purelegacy::plugin",
+                        plugin = %plugin.name,
+                        "on_disable failed: {e}"
+                    );
                 }
             }
         }
-        while let Some(plugin) = self.plugins.pop() {
-            let name = plugin.name.clone();
-            let path = plugin.path.clone();
-            drop(plugin);
-            info!(target: "purelegacy::plugin", plugin = %name, path = %path.display(), "Unloaded plugin");
-        }
+        self.plugins.clear();
     }
 }
 
-impl Drop for PluginManager {
-    fn drop(&mut self) {
-        if !self.plugins.is_empty() {
-            self.shutdown();
-        }
+fn call_lifecycle(f: &Function, host: &Table) -> Result<(), String> {
+    let value: Value = f.call(host).map_err(|e| e.to_string())?;
+    match value {
+        Value::Nil | Value::Boolean(true) => Ok(()),
+        Value::Boolean(false) => Err("returned false".to_string()),
+        Value::String(s) => Err(s.to_string_lossy()),
+        _ => Ok(()),
     }
 }
 
-fn is_plugin_library(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    matches!(ext.to_ascii_lowercase().as_str(), "dll" | "so" | "dylib")
+fn host_table(lua: &Lua, state: Rc<RefCell<HostState>>, plugin_name: &str) -> mlua::Result<Table> {
+    let host = lua.create_table()?;
+
+    let s = state.clone();
+    host.set(
+        "online_players",
+        lua.create_function(move |_, ()| Ok(s.borrow().online_players))?,
+    )?;
+
+    let s = state.clone();
+    host.set(
+        "max_players",
+        lua.create_function(move |_, ()| Ok(s.borrow().max_players))?,
+    )?;
+
+    let s = state.clone();
+    host.set(
+        "avg_ping_ms",
+        lua.create_function(move |_, ()| Ok(s.borrow().avg_ping_ms))?,
+    )?;
+
+    let s = state.clone();
+    host.set("tps", lua.create_function(move |_, ()| Ok(s.borrow().tps))?)?;
+
+    let s = state.clone();
+    host.set(
+        "mspt",
+        lua.create_function(move |_, ()| Ok(s.borrow().mspt))?,
+    )?;
+
+    let s = state.clone();
+    host.set(
+        "tick",
+        lua.create_function(move |_, ()| Ok(s.borrow().tick))?,
+    )?;
+
+    let name = plugin_name.to_string();
+    host.set(
+        "log",
+        lua.create_function(move |_, (level, message): (u32, String)| {
+            match level {
+                0 => error!(target: "purelegacy::plugin", plugin = %name, "{message}"),
+                1 => warn!(target: "purelegacy::plugin", plugin = %name, "{message}"),
+                2 => debug!(target: "purelegacy::plugin", plugin = %name, "{message}"),
+                _ => info!(target: "purelegacy::plugin", plugin = %name, "{message}"),
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let s = state.clone();
+    host.set(
+        "broadcast_tip",
+        lua.create_function(move |_, message: String| {
+            s.borrow_mut().tips.push(message);
+            Ok(())
+        })?,
+    )?;
+
+    let s = state.clone();
+    host.set(
+        "broadcast_popup",
+        lua.create_function(move |_, message: String| {
+            s.borrow_mut().popups.push(message);
+            Ok(())
+        })?,
+    )?;
+
+    let s = state;
+    host.set(
+        "broadcast_chat",
+        lua.create_function(move |_, message: String| {
+            s.borrow_mut().chats.push(message);
+            Ok(())
+        })?,
+    )?;
+
+    Ok(host)
 }
 
-unsafe fn cstr_required(ptr: *const c_char, field: &str) -> Result<String, String> {
-    if ptr.is_null() {
-        return Err(format!("plugin {field} is null"));
-    }
-    Ok(CStr::from_ptr(ptr).to_string_lossy().into_owned())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-unsafe fn cstr_optional(ptr: *const c_char) -> String {
-    if ptr.is_null() {
-        return String::new();
+    fn temp_plugin_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("purelegacy-lua-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
-    CStr::from_ptr(ptr).to_string_lossy().into_owned()
-}
 
-/// Helper for plugin authors: leak a C string for static plugin metadata.
-pub fn leak_c_string(s: impl Into<String>) -> *const c_char {
-    let c = CString::new(s.into().replace('\0', "")).unwrap_or_else(|_| CString::new("").unwrap());
-    c.into_raw() as *const c_char
+    #[test]
+    fn loads_and_ticks_lua_plugin() {
+        let dir = temp_plugin_dir("tick");
+        std::fs::write(
+            dir.join("hello.lua"),
+            r#"
+            local plugin = { name = "hello", version = "1.0.0" }
+            function plugin.on_tick(host)
+                host.broadcast_chat("tick " .. host.tick())
+            end
+            return plugin
+            "#,
+        )
+        .unwrap();
+
+        let mut manager = PluginManager::new(&dir);
+        manager.load_all();
+        assert_eq!(manager.count(), 1);
+        assert_eq!(manager.enabled_count(), 1);
+
+        manager.set_host_metrics(3, 20, 12.5, 20.0, 1.5, 42);
+        let (tips, popups, chats) = manager.tick();
+        assert!(tips.is_empty());
+        assert!(popups.is_empty());
+        assert_eq!(chats, vec!["tick 42".to_string()]);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failing_tick_disables_plugin() {
+        let dir = temp_plugin_dir("failure");
+        std::fs::write(
+            dir.join("bad.lua"),
+            r#"
+            local plugin = { name = "bad" }
+            function plugin.on_tick()
+                error("boom")
+            end
+            return plugin
+            "#,
+        )
+        .unwrap();
+
+        let mut manager = PluginManager::new(&dir);
+        manager.load_all();
+        assert_eq!(manager.enabled_count(), 1);
+
+        manager.tick();
+        assert_eq!(manager.enabled_count(), 0);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

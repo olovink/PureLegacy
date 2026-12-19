@@ -19,7 +19,6 @@ pub struct QueryInfo {
     pub version: String,
     pub server_engine: String,
     pub whitelist: String,
-    pub plugins: String,
     pub players: Vec<String>,
 }
 
@@ -143,7 +142,6 @@ fn build_long(info: &QueryInfo) -> Vec<u8> {
         ("game_id", "MINECRAFTPE".to_string()),
         ("version", info.version.clone()),
         ("server_engine", info.server_engine.clone()),
-        ("plugins", info.plugins.clone()),
         ("map", info.map.clone()),
         ("numplayers", info.num_players.to_string()),
         ("maxplayers", info.max_players.to_string()),

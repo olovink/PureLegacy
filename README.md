@@ -1,36 +1,12 @@
-<p align="center">
-  <img src="theme/favicon.svg" width="80" height="80" alt="PureLegacy">
-</p>
+# PureLegacy
 
-<h1 align="center">PureLegacy</h1>
+[![CI](https://github.com/olovink/PureLegacy/actions/workflows/ci.yml/badge.svg)](https://github.com/olovink/PureLegacy/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![Minecraft: Bedrock Edition 1.1.5](https://img.shields.io/badge/Minecraft-Bedrock%201.1.5-62B47A?logo=minecraft&logoColor=white)
+![Protocol 113](https://img.shields.io/badge/protocol-113-blue)
+![Rust 1.88+](https://img.shields.io/badge/Rust-1.88%2B-orange?logo=rust&logoColor=white)
 
-<p align="center">
-  <strong>Ядро сервера Minecraft: Bedrock Edition 1.1.5 (протокол 113) на Rust.</strong>
-</p>
-
-<p align="center">
-  <a href="https://github.com/olovink/PureLegacy/actions/workflows/ci.yml"><img src="https://github.com/olovink/PureLegacy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/Minecraft-Bedrock%201.1.5-62B47A?logo=minecraft&logoColor=white" alt="Minecraft: Bedrock Edition 1.1.5">
-  <img src="https://img.shields.io/badge/protocol-113-blue" alt="Protocol 113">
-  <img src="https://img.shields.io/badge/Rust-1.88%2B-orange?logo=rust&logoColor=white" alt="Rust 1.88+">
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows, Linux, macOS">
-</p>
-
-Лёгкий сервер **Minecraft: Bedrock Edition 1.1.5** (протокол **113**) на Rust.
-
-> Проект ориентирован на простую и быструю базу для классического Bedrock 1.1.5: сеть, генерация мира, базовый геймплей и нативные плагины.
-
-## О проекте
-
-| | |
-|---|---|
-| **Игра** | Minecraft: Bedrock Edition **1.1.5** |
-| **Протокол** | **113** (RakNet 6 + MCPE) |
-| **Тип** | Ядро / выделенный сервер (server core) |
-| **Язык** | Rust, MSRV **1.88** |
-| **Платформы** | Windows, Linux, macOS |
-| **Плагины** | Нативные `.dll` / `.so` / `.dylib` через C ABI |
+**Ядро сервера Minecraft: Bedrock Edition 1.1.5 (протокол 113) на Rust.** Лёгкая и быстрая база для классического Bedrock 1.1.5: сеть, генерация мира и базовый геймплей.
 
 ## Возможности
 
@@ -53,24 +29,19 @@
 - **Администрирование**
   - `/op`, `/deop`, `/perm`, `/ban`, `/pardon`, `/ban-ip`, `/pardon-ip`, `/banlist`, `/whitelist`
   - Профилирование: `PURELEGACY_PROFILE=1` и команда `/profiler`
-- **Плагины**
-  - Нативная загрузка плагинов (`.dll`/`.so`/`.dylib`) через C ABI
-  - Lifecycle: `on_load` / `on_enable` / `on_disable` / `on_tick`
-  - Host API: логирование, онлайн/TPS/MSPT/пинг, broadcast tip/popup
+- **Lua-плагины**
+  - Загрузка `.lua` плагинов из `plugins/`
+  - Lifecycle: `on_load` / `on_enable` / `on_tick` / `on_disable`
+  - Host API: логи, метрики, broadcast tip/popup/chat
 
 ## Быстрый старт
 
 ### Требования
 
-- Rust 1.88+ (MSRV; указан в `rust-version` в `Cargo.toml`)
+- Rust 1.88+ (MSRV, указан в `rust-version` в `Cargo.toml`)
 - Windows/Linux/macOS
 
-MSRV можно проверить с помощью [cargo-msrv](https://github.com/foresterre/cargo-msrv):
-
-```powershell
-cargo install cargo-msrv --locked
-cargo msrv verify
-```
+MSRV проверяется через [`cargo-msrv`](https://github.com/foresterre/cargo-msrv): `cargo msrv verify`.
 
 ### Сборка и запуск
 
@@ -106,32 +77,24 @@ cargo build --profile release-fast -p purelegacy-server
 
 Переменная окружения `RUST_LOG` также поддерживается.
 
-## Плагины
+## Плагины (Lua)
 
-Папка по умолчанию: `plugins/` (настраивается через `plugins.directory` / `plugins-directory`).
+Сервер загружает `.lua` плагины из `plugins/` (настраивается через `plugins.directory` / `plugins-directory`).
+Каждый плагин работает в отдельном состоянии Lua 5.4.
 
-Документация по ABI и lifecycle: [`docs/plugins.md`](docs/plugins.md)
+```lua
+local plugin = { name = "hello", version = "0.1.0" }
 
-### Пример: StatusTip
+function plugin.on_tick(host)
+    if host.tick() % 600 == 0 then
+        host.broadcast_tip("Hello from Lua!")
+    end
+end
 
-В репозитории есть пример плагина-скорборда в виде tipboard (hotbar tip):
-- исходники: `plugins_src/status_tip/`
-- собранный Windows DLL: `plugins/purelegacy_status_tip.dll`
-
-Что показывает:
-- онлайн / максимум
-- средний пинг
-- TPS
-- нагрузку сервера (MSPT / 50ms)
-
-Сборка примера:
-
-```powershell
-cd plugins_src/status_tip
-cargo build --release
+return plugin
 ```
 
-После сборки скопируйте библиотеку в `plugins/`.
+Подробнее: [`docs/plugins.md`](docs/plugins.md).
 
 ## Структура проекта
 
@@ -140,9 +103,8 @@ crates/
   protocol/   # MCPE protocol 113 (packets/types/reader/writer)
   raknet/     # RakNet implementation
   server/     # Сервер, мир, геймплей, команды, плагины
-docs/         # Документация по протоколу/геймплею/плагинам
-plugins_src/  # Исходники плагинов (пример StatusTip)
-plugins/      # Плагины для загрузки сервером
+docs/         # Документация по протоколу и геймплею
+plugins/      # Lua-плагины
 ```
 
 ## Документация
@@ -151,7 +113,7 @@ plugins/      # Плагины для загрузки сервером
 
 - [`docs/protocol-113.md`](docs/protocol-113.md) — протокол 113: каталог всех пакетов, payload и кодеки
 - [`docs/gameplay-roadmap.md`](docs/gameplay-roadmap.md) — roadmap по геймплею
-- [`docs/plugins.md`](docs/plugins.md) — нативные плагины (C ABI)
+- [`docs/plugins.md`](docs/plugins.md) — Lua-плагины: lifecycle и host API
 - [`docs/architecture-audit.md`](docs/architecture-audit.md) — архитектурный аудит
 - [`docs/architecture-review.md`](docs/architecture-review.md) — обзор проблем и план развития
 

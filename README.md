@@ -1,11 +1,36 @@
-# PureLegacy
+<p align="center">
+  <img src="theme/favicon.svg" width="80" height="80" alt="PureLegacy">
+</p>
 
-[![CI](https://github.com/olovink/PureLegacy/actions/workflows/ci.yml/badge.svg)](https://github.com/olovink/PureLegacy/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+<h1 align="center">PureLegacy</h1>
+
+<p align="center">
+  <strong>Ядро сервера Minecraft: Bedrock Edition 1.1.5 (протокол 113) на Rust.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/olovink/PureLegacy/actions/workflows/ci.yml"><img src="https://github.com/olovink/PureLegacy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/Minecraft-Bedrock%201.1.5-62B47A?logo=minecraft&logoColor=white" alt="Minecraft: Bedrock Edition 1.1.5">
+  <img src="https://img.shields.io/badge/protocol-113-blue" alt="Protocol 113">
+  <img src="https://img.shields.io/badge/Rust-1.88%2B-orange?logo=rust&logoColor=white" alt="Rust 1.88+">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows, Linux, macOS">
+</p>
 
 Лёгкий сервер **Minecraft: Bedrock Edition 1.1.5** (протокол **113**) на Rust.
 
 > Проект ориентирован на простую и быструю базу для классического Bedrock 1.1.5: сеть, генерация мира, базовый геймплей и нативные плагины.
+
+## О проекте
+
+| | |
+|---|---|
+| **Игра** | Minecraft: Bedrock Edition **1.1.5** |
+| **Протокол** | **113** (RakNet 6 + MCPE) |
+| **Тип** | Ядро / выделенный сервер (server core) |
+| **Язык** | Rust, MSRV **1.88** |
+| **Платформы** | Windows, Linux, macOS |
+| **Плагины** | Нативные `.dll` / `.so` / `.dylib` через C ABI |
 
 ## Возможности
 

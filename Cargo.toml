@@ -11,6 +11,8 @@ exclude = ["fuzz"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+# Minimum Supported Rust Version (MSRV). Verified with `cargo msrv verify`.
+rust-version = "1.88"
 license = "MIT"
 
 [profile.release]

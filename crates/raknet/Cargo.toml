@@ -2,6 +2,7 @@
 name = "raknet"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "RakNet protocol 6 (Minecraft Bedrock 1.1.5) session layer"
 

@@ -37,8 +37,15 @@
 
 ### Требования
 
-- Rust toolchain (stable, edition 2021)
+- Rust 1.88+ (MSRV; указан в `rust-version` в `Cargo.toml`)
 - Windows/Linux/macOS
+
+MSRV можно проверить с помощью [cargo-msrv](https://github.com/foresterre/cargo-msrv):
+
+```powershell
+cargo install cargo-msrv --locked
+cargo msrv verify
+```
 
 ### Сборка и запуск
 

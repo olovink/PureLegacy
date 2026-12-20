@@ -362,6 +362,29 @@ impl Server {
         };
 
         let online_players = self.players.values().filter(|p| p.completed_login).count() as u32;
+        let mut player_infos = Vec::with_capacity(online_players as usize);
+        for (addr, p) in &self.players {
+            if !p.completed_login {
+                continue;
+            }
+            let ping_ms = sessions
+                .iter()
+                .find(|s| s.addr == *addr)
+                .map(|s| s.srtt_ms)
+                .unwrap_or(0.0);
+            player_infos.push(crate::server::plugin::PlayerInfo {
+                name: p.name.clone(),
+                display_name: p.name.clone(),
+                x: p.x,
+                y: p.y,
+                z: p.z,
+                yaw: p.yaw,
+                pitch: p.pitch,
+                health: p.health,
+                gamemode: p.gamemode,
+                ping_ms,
+            });
+        }
 
         // Feed the strong profiler.
         crate::profiler::gauge("net.avg_ping_ms", avg_ping_ms);
@@ -391,23 +414,94 @@ impl Server {
             tps,
             mspt,
             self.tick as u64,
+            player_infos,
         );
     }
 
     fn tick_plugins(&mut self) {
-        let (tips, popups, chats) = self.plugins.tick();
-        for msg in tips {
+        let out = self.plugins.tick();
+        self.apply_plugin_output(out);
+    }
+
+    fn apply_plugin_output(&mut self, out: crate::server::plugin::PluginOutput) {
+        for msg in out.tips {
             let pkt = packets::text_tip(&msg);
             self.broadcast(&[pkt], None);
         }
-        for msg in popups {
+        for msg in out.popups {
             let pkt = packets::text_popup("", &msg);
             self.broadcast(&[pkt], None);
         }
-        for msg in chats {
+        for msg in out.chats {
             let pkt = packets::text_raw(&msg);
             self.broadcast(&[pkt], None);
         }
+        for action in out.actions {
+            match action {
+                crate::server::plugin::PluginAction::SendMessage { player, message } => {
+                    if let Some(addr) = self.find_player_addr(&player) {
+                        self.send_mcpe_one(addr, packets::text_system(&message));
+                    }
+                }
+                crate::server::plugin::PluginAction::Kick { player, reason } => {
+                    if let Some(addr) = self.find_player_addr(&player) {
+                        self.send_mcpe_one(addr, packets::disconnect(&reason));
+                        self.on_disconnect(addr, &format!("kicked by plugin: {reason}"));
+                    }
+                }
+                crate::server::plugin::PluginAction::RunCommand { command } => {
+                    info!(
+                        target: "purelegacy::plugin",
+                        "Plugin requested console command: {command}"
+                    );
+                    let (out, stop) = crate::server::command::execute_console(self, &command);
+                    if !out.trim().is_empty() {
+                        info!(
+                            target: "purelegacy::plugin",
+                            "Plugin command result: {}",
+                            out.trim()
+                        );
+                    }
+                    if stop {
+                        self.stop_requested = true;
+                    }
+                }
+            }
+        }
+    }
+
+    fn find_player_addr(&self, name: &str) -> Option<SocketAddr> {
+        let needle = name.to_ascii_lowercase();
+        self.players
+            .iter()
+            .find(|(_, p)| p.completed_login && p.name.to_ascii_lowercase() == needle)
+            .map(|(addr, _)| *addr)
+    }
+
+    pub(crate) fn player_info_snapshot(
+        &self,
+        addr: SocketAddr,
+    ) -> Option<crate::server::plugin::PlayerInfo> {
+        let p = self.players.get(&addr)?;
+        let ping_ms = self
+            .rak
+            .session_stats()
+            .into_iter()
+            .find(|s| s.addr == addr)
+            .map(|s| s.srtt_ms)
+            .unwrap_or(0.0);
+        Some(crate::server::plugin::PlayerInfo {
+            name: p.name.clone(),
+            display_name: p.name.clone(),
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            yaw: p.yaw,
+            pitch: p.pitch,
+            health: p.health,
+            gamemode: p.gamemode,
+            ping_ms,
+        })
     }
 
     pub(crate) fn flush_outboxes(&mut self) {
@@ -814,6 +908,18 @@ impl Server {
         if !player.completed_login {
             return;
         }
+        let plugin_info = crate::server::plugin::PlayerInfo {
+            name: player.name.clone(),
+            display_name: player.name.clone(),
+            x: player.x,
+            y: player.y,
+            z: player.z,
+            yaw: player.yaw,
+            pitch: player.pitch,
+            health: player.health,
+            gamemode: player.gamemode,
+            ping_ms: 0.0,
+        };
         self.world.save_player(&player);
         info!("{} left the game ({})", player.name, reason);
         let left = self.tf("server.player_left", &[&player.name]);
@@ -825,6 +931,9 @@ impl Server {
             ],
             None,
         );
+
+        let out = self.plugins.fire_player_quit(plugin_info, reason);
+        self.apply_plugin_output(out);
     }
 
     pub fn shutdown(&mut self, reason: &str) {

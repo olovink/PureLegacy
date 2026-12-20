@@ -1,51 +1,82 @@
-//! Lua plugin loader.
-//!
-//! Each plugin is a `.lua` file in the plugins directory. The file must return
-//! a table with optional `name`/`version` fields and optional lifecycle
-//! functions: `on_load(host)`, `on_enable(host)`, `on_tick(host)` and
-//! `on_disable(host)`.
-
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Function, Lua, MultiValue, Table, Value};
 use tracing::{debug, error, info, warn};
+
+/// Snapshot of an online player exposed to Lua plugins.
+#[derive(Clone, Debug)]
+pub struct PlayerInfo {
+    pub name: String,
+    pub display_name: String,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub health: i32,
+    pub gamemode: i32,
+    pub ping_ms: f64,
+}
+
+/// Action requested by a plugin, executed by the server after the plugin tick/event.
+#[derive(Clone, Debug)]
+pub enum PluginAction {
+    SendMessage { player: String, message: String },
+    Kick { player: String, reason: String },
+    RunCommand { command: String },
+}
 
 /// State shared between the server and the host functions exposed to Lua.
 #[derive(Default)]
 pub struct HostState {
-    online_players: u32,
-    max_players: u32,
-    avg_ping_ms: f64,
-    tps: f64,
-    mspt: f64,
-    tick: u64,
-    tips: Vec<String>,
-    popups: Vec<String>,
-    chats: Vec<String>,
+    pub online_players: u32,
+    pub max_players: u32,
+    pub avg_ping_ms: f64,
+    pub tps: f64,
+    pub mspt: f64,
+    pub tick: u64,
+    pub players: Vec<PlayerInfo>,
+    pub tips: Vec<String>,
+    pub popups: Vec<String>,
+    pub chats: Vec<String>,
+    pub actions: Vec<PluginAction>,
 }
 
 impl HostState {
-    fn take_messages(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
-        (
-            std::mem::take(&mut self.tips),
-            std::mem::take(&mut self.popups),
-            std::mem::take(&mut self.chats),
-        )
+    fn take_messages(&mut self) -> PluginOutput {
+        PluginOutput {
+            tips: std::mem::take(&mut self.tips),
+            popups: std::mem::take(&mut self.popups),
+            chats: std::mem::take(&mut self.chats),
+            actions: std::mem::take(&mut self.actions),
+        }
     }
+}
+
+#[derive(Default)]
+pub struct PluginOutput {
+    pub tips: Vec<String>,
+    pub popups: Vec<String>,
+    pub chats: Vec<String>,
+    pub actions: Vec<PluginAction>,
 }
 
 pub struct LoadedPlugin {
     name: String,
     version: String,
+    description: String,
     enabled: bool,
     host: Table,
     on_enable: Option<Function>,
     on_tick: Option<Function>,
     on_disable: Option<Function>,
+    on_player_join: Option<Function>,
+    on_player_quit: Option<Function>,
+    on_player_chat: Option<Function>,
     // Keep the Lua state alive for as long as any of its handles above exist.
-    _lua: Lua,
+    lua: Lua,
 }
 
 impl LoadedPlugin {
@@ -55,6 +86,10 @@ impl LoadedPlugin {
 
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
     }
 
     pub fn enabled(&self) -> bool {
@@ -93,7 +128,7 @@ impl PluginManager {
         self.plugins.iter().filter(|p| p.enabled).count()
     }
 
-    /// Publish the current server metrics to the host functions.
+    /// Publish current server metrics and player snapshots to Lua.
     pub fn set_host_metrics(
         &mut self,
         online_players: u32,
@@ -102,6 +137,7 @@ impl PluginManager {
         tps: f64,
         mspt: f64,
         tick: u64,
+        players: Vec<PlayerInfo>,
     ) {
         let mut state = self.host_state.borrow_mut();
         state.online_players = online_players;
@@ -110,6 +146,11 @@ impl PluginManager {
         state.tps = tps;
         state.mspt = mspt;
         state.tick = tick;
+        state.players = players;
+    }
+
+    pub fn take_output(&mut self) -> PluginOutput {
+        self.host_state.borrow_mut().take_messages()
     }
 
     /// Load every `.lua` file from the plugins directory and enable it.
@@ -194,6 +235,10 @@ impl PluginManager {
             .get::<Option<String>>("version")
             .map_err(|e| format!("invalid plugin version: {e}"))?
             .unwrap_or_else(|| "0.0.0".to_string());
+        let description: String = table
+            .get::<Option<String>>("description")
+            .map_err(|e| format!("invalid plugin description: {e}"))?
+            .unwrap_or_default();
 
         if self.plugins.iter().any(|p| p.name == name) {
             return Err(format!("duplicate plugin name '{name}'"));
@@ -201,6 +246,10 @@ impl PluginManager {
 
         let host = host_table(&lua, self.host_state.clone(), &name)
             .map_err(|e| format!("could not create host API: {e}"))?;
+        lua.globals()
+            .set("server", &host)
+            .map_err(|e| format!("could not expose server API: {e}"))?;
+        // Backward-compatible alias.
         lua.globals()
             .set("host", &host)
             .map_err(|e| format!("could not expose host API: {e}"))?;
@@ -217,6 +266,15 @@ impl PluginManager {
         let on_disable: Option<Function> = table
             .get("on_disable")
             .map_err(|e| format!("invalid on_disable: {e}"))?;
+        let on_player_join: Option<Function> = table
+            .get("on_player_join")
+            .map_err(|e| format!("invalid on_player_join: {e}"))?;
+        let on_player_quit: Option<Function> = table
+            .get("on_player_quit")
+            .map_err(|e| format!("invalid on_player_quit: {e}"))?;
+        let on_player_chat: Option<Function> = table
+            .get("on_player_chat")
+            .map_err(|e| format!("invalid on_player_chat: {e}"))?;
 
         if let Some(f) = &on_load {
             call_lifecycle(f, &host).map_err(|e| format!("on_load failed: {e}"))?;
@@ -225,12 +283,16 @@ impl PluginManager {
         self.plugins.push(LoadedPlugin {
             name: name.clone(),
             version,
+            description,
             enabled: false,
             host,
             on_enable,
             on_tick,
             on_disable,
-            _lua: lua,
+            on_player_join,
+            on_player_quit,
+            on_player_chat,
+            lua,
         });
         Ok(name)
     }
@@ -254,8 +316,8 @@ impl PluginManager {
         }
     }
 
-    /// Tick enabled plugins and return queued tip/popup/chat messages.
-    pub fn tick(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
+    /// Tick enabled plugins and return queued actions/messages.
+    pub fn tick(&mut self) -> PluginOutput {
         for plugin in &mut self.plugins {
             if !plugin.enabled {
                 continue;
@@ -272,7 +334,65 @@ impl PluginManager {
                 plugin.enabled = false;
             }
         }
-        self.host_state.borrow_mut().take_messages()
+        self.take_output()
+    }
+
+    /// Notify plugins that a player joined.
+    pub fn fire_player_join(&mut self, player: PlayerInfo) -> PluginOutput {
+        for plugin in &mut self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let Some(f) = &plugin.on_player_join else {
+                continue;
+            };
+            if let Err(e) = call_with_player(f, &plugin.host, &plugin.lua, &player) {
+                warn!(target: "purelegacy::plugin", plugin = %plugin.name, "on_player_join failed: {e}");
+            }
+        }
+        self.take_output()
+    }
+
+    /// Notify plugins that a player quit.
+    pub fn fire_player_quit(&mut self, player: PlayerInfo, reason: &str) -> PluginOutput {
+        for plugin in &mut self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let Some(f) = &plugin.on_player_quit else {
+                continue;
+            };
+            if let Err(e) =
+                call_with_player_and_reason(f, &plugin.host, &plugin.lua, &player, reason)
+            {
+                warn!(target: "purelegacy::plugin", plugin = %plugin.name, "on_player_quit failed: {e}");
+            }
+        }
+        self.take_output()
+    }
+
+    /// Notify plugins about chat. Returns false when any plugin cancels the message.
+    pub fn fire_player_chat(&mut self, player: PlayerInfo, message: &str) -> (bool, PluginOutput) {
+        let mut allowed = true;
+        for plugin in &mut self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let Some(f) = &plugin.on_player_chat else {
+                continue;
+            };
+            match call_chat_event(f, &plugin.host, &plugin.lua, &player, message) {
+                Ok(cancelled) => {
+                    if cancelled {
+                        allowed = false;
+                    }
+                }
+                Err(e) => {
+                    warn!(target: "purelegacy::plugin", plugin = %plugin.name, "on_player_chat failed: {e}");
+                }
+            }
+        }
+        (allowed, self.take_output())
     }
 
     /// Disable and unload all plugins in reverse load order.
@@ -305,67 +425,168 @@ fn call_lifecycle(f: &Function, host: &Table) -> Result<(), String> {
     }
 }
 
-fn host_table(lua: &Lua, state: Rc<RefCell<HostState>>, plugin_name: &str) -> mlua::Result<Table> {
-    let host = lua.create_table()?;
+fn player_table(lua: &Lua, player: &PlayerInfo) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.set("name", player.name.as_str())?;
+    t.set("display_name", player.display_name.as_str())?;
+    t.set("x", player.x)?;
+    t.set("y", player.y)?;
+    t.set("z", player.z)?;
+    t.set("yaw", player.yaw)?;
+    t.set("pitch", player.pitch)?;
+    t.set("health", player.health)?;
+    t.set("gamemode", player.gamemode)?;
+    t.set("ping", player.ping_ms)?;
+    Ok(t)
+}
 
+fn call_with_player(
+    f: &Function,
+    host: &Table,
+    lua: &Lua,
+    player: &PlayerInfo,
+) -> Result<(), String> {
+    let p = player_table(lua, player).map_err(|e| e.to_string())?;
+    f.call::<()>((host.clone(), p)).map_err(|e| e.to_string())
+}
+
+fn call_with_player_and_reason(
+    f: &Function,
+    host: &Table,
+    lua: &Lua,
+    player: &PlayerInfo,
+    reason: &str,
+) -> Result<(), String> {
+    let p = player_table(lua, player).map_err(|e| e.to_string())?;
+    p.set("reason", reason).map_err(|e| e.to_string())?;
+    f.call::<()>((host.clone(), p)).map_err(|e| e.to_string())
+}
+
+fn call_chat_event(
+    f: &Function,
+    host: &Table,
+    lua: &Lua,
+    player: &PlayerInfo,
+    message: &str,
+) -> Result<bool, String> {
+    let event = lua.create_table().map_err(|e| e.to_string())?;
+    event
+        .set("name", player.name.as_str())
+        .map_err(|e| e.to_string())?;
+    event
+        .set("display_name", player.display_name.as_str())
+        .map_err(|e| e.to_string())?;
+    event.set("message", message).map_err(|e| e.to_string())?;
+    let values: MultiValue = f.call((host.clone(), event)).map_err(|e| e.to_string())?;
+    // Returning false cancels chat. Anything else (nil/true) allows it.
+    Ok(matches!(values.front(), Some(Value::Boolean(false))))
+}
+
+fn host_table(lua: &Lua, state: Rc<RefCell<HostState>>, plugin_name: &str) -> mlua::Result<Table> {
+    let server = lua.create_table()?;
+
+    // --- metrics ---
     let s = state.clone();
-    host.set(
+    server.set(
         "online_players",
         lua.create_function(move |_, ()| Ok(s.borrow().online_players))?,
     )?;
-
     let s = state.clone();
-    host.set(
+    server.set(
+        "get_online",
+        lua.create_function(move |_, ()| Ok(s.borrow().online_players))?,
+    )?;
+    let s = state.clone();
+    server.set(
         "max_players",
         lua.create_function(move |_, ()| Ok(s.borrow().max_players))?,
     )?;
-
     let s = state.clone();
-    host.set(
+    server.set(
+        "get_max_players",
+        lua.create_function(move |_, ()| Ok(s.borrow().max_players))?,
+    )?;
+    let s = state.clone();
+    server.set(
         "avg_ping_ms",
         lua.create_function(move |_, ()| Ok(s.borrow().avg_ping_ms))?,
     )?;
-
     let s = state.clone();
-    host.set("tps", lua.create_function(move |_, ()| Ok(s.borrow().tps))?)?;
-
+    server.set("tps", lua.create_function(move |_, ()| Ok(s.borrow().tps))?)?;
     let s = state.clone();
-    host.set(
+    server.set(
+        "get_tps",
+        lua.create_function(move |_, ()| Ok(s.borrow().tps))?,
+    )?;
+    let s = state.clone();
+    server.set(
         "mspt",
         lua.create_function(move |_, ()| Ok(s.borrow().mspt))?,
     )?;
-
     let s = state.clone();
-    host.set(
+    server.set(
+        "get_mspt",
+        lua.create_function(move |_, ()| Ok(s.borrow().mspt))?,
+    )?;
+    let s = state.clone();
+    server.set(
         "tick",
         lua.create_function(move |_, ()| Ok(s.borrow().tick))?,
     )?;
+    let s = state.clone();
+    server.set(
+        "get_tick",
+        lua.create_function(move |_, ()| Ok(s.borrow().tick))?,
+    )?;
 
-    let name = plugin_name.to_string();
-    host.set(
-        "log",
-        lua.create_function(move |_, (level, message): (u32, String)| {
-            match level {
-                0 => error!(target: "purelegacy::plugin", plugin = %name, "{message}"),
-                1 => warn!(target: "purelegacy::plugin", plugin = %name, "{message}"),
-                2 => debug!(target: "purelegacy::plugin", plugin = %name, "{message}"),
-                _ => info!(target: "purelegacy::plugin", plugin = %name, "{message}"),
+    // --- players ---
+    let s = state.clone();
+    server.set(
+        "get_players",
+        lua.create_function(move |lua, ()| {
+            let players = s.borrow().players.clone();
+            let out = lua.create_table()?;
+            for (i, p) in players.iter().enumerate() {
+                out.set(i + 1, player_table(lua, p)?)?;
             }
-            Ok(())
+            Ok(out)
         })?,
     )?;
 
     let s = state.clone();
-    host.set(
+    server.set(
+        "get_player",
+        lua.create_function(move |lua, name: String| {
+            let needle = name.to_ascii_lowercase();
+            let players = s.borrow().players.clone();
+            for p in &players {
+                if p.name.to_ascii_lowercase() == needle {
+                    return Ok(Value::Table(player_table(lua, p)?));
+                }
+            }
+            Ok(Value::Nil)
+        })?,
+    )?;
+
+    // --- messaging ---
+    let s = state.clone();
+    server.set(
+        "broadcast_chat",
+        lua.create_function(move |_, message: String| {
+            s.borrow_mut().chats.push(message);
+            Ok(())
+        })?,
+    )?;
+    let s = state.clone();
+    server.set(
         "broadcast_tip",
         lua.create_function(move |_, message: String| {
             s.borrow_mut().tips.push(message);
             Ok(())
         })?,
     )?;
-
     let s = state.clone();
-    host.set(
+    server.set(
         "broadcast_popup",
         lua.create_function(move |_, message: String| {
             s.borrow_mut().popups.push(message);
@@ -373,16 +594,96 @@ fn host_table(lua: &Lua, state: Rc<RefCell<HostState>>, plugin_name: &str) -> ml
         })?,
     )?;
 
-    let s = state;
-    host.set(
-        "broadcast_chat",
-        lua.create_function(move |_, message: String| {
-            s.borrow_mut().chats.push(message);
+    let s = state.clone();
+    server.set(
+        "send_message",
+        lua.create_function(move |_, (player, message): (String, String)| {
+            s.borrow_mut()
+                .actions
+                .push(PluginAction::SendMessage { player, message });
             Ok(())
         })?,
     )?;
 
-    Ok(host)
+    // --- actions ---
+    let s = state.clone();
+    server.set(
+        "kick",
+        lua.create_function(move |_, (player, reason): (String, Option<String>)| {
+            let reason = reason.unwrap_or_else(|| "Kicked by plugin".to_string());
+            s.borrow_mut()
+                .actions
+                .push(PluginAction::Kick { player, reason });
+            Ok(())
+        })?,
+    )?;
+
+    let s = state.clone();
+    server.set(
+        "run_command",
+        lua.create_function(move |_, command: String| {
+            s.borrow_mut()
+                .actions
+                .push(PluginAction::RunCommand { command });
+            Ok(())
+        })?,
+    )?;
+
+    // --- logging ---
+    let name = plugin_name.to_string();
+    server.set(
+        "log",
+        lua.create_function(move |_, (level, message): (u32, String)| {
+            log_message(&name, level, &message);
+            Ok(())
+        })?,
+    )?;
+
+    let log_table = lua.create_table()?;
+    for (fname, level) in [
+        ("error", 0u32),
+        ("warn", 1u32),
+        ("debug", 2u32),
+        ("info", 3u32),
+    ] {
+        let name = plugin_name.to_string();
+        log_table.set(
+            fname,
+            lua.create_function(move |_, message: String| {
+                log_message(&name, level, &message);
+                Ok(())
+            })?,
+        )?;
+    }
+    server.set("logger", log_table)?;
+
+    // Convenience aliases.
+    for (fname, level) in [
+        ("log_error", 0u32),
+        ("log_warn", 1u32),
+        ("log_debug", 2u32),
+        ("log_info", 3u32),
+    ] {
+        let name = plugin_name.to_string();
+        server.set(
+            fname,
+            lua.create_function(move |_, message: String| {
+                log_message(&name, level, &message);
+                Ok(())
+            })?,
+        )?;
+    }
+
+    Ok(server)
+}
+
+fn log_message(plugin_name: &str, level: u32, message: &str) {
+    match level {
+        0 => error!(target: "purelegacy::plugin", plugin = %plugin_name, "{message}"),
+        1 => warn!(target: "purelegacy::plugin", plugin = %plugin_name, "{message}"),
+        2 => debug!(target: "purelegacy::plugin", plugin = %plugin_name, "{message}"),
+        _ => info!(target: "purelegacy::plugin", plugin = %plugin_name, "{message}"),
+    }
 }
 
 #[cfg(test)]
@@ -397,6 +698,21 @@ mod tests {
         dir
     }
 
+    fn sample_player(name: &str) -> PlayerInfo {
+        PlayerInfo {
+            name: name.to_string(),
+            display_name: name.to_string(),
+            x: 1.0,
+            y: 64.0,
+            z: 2.0,
+            yaw: 0.0,
+            pitch: 0.0,
+            health: 20,
+            gamemode: 0,
+            ping_ms: 12.0,
+        }
+    }
+
     #[test]
     fn loads_and_ticks_lua_plugin() {
         let dir = temp_plugin_dir("tick");
@@ -404,8 +720,8 @@ mod tests {
             dir.join("hello.lua"),
             r#"
             local plugin = { name = "hello", version = "1.0.0" }
-            function plugin.on_tick(host)
-                host.broadcast_chat("tick " .. host.tick())
+            function plugin.on_tick(server)
+                server.broadcast_chat("tick " .. server.tick())
             end
             return plugin
             "#,
@@ -417,11 +733,11 @@ mod tests {
         assert_eq!(manager.count(), 1);
         assert_eq!(manager.enabled_count(), 1);
 
-        manager.set_host_metrics(3, 20, 12.5, 20.0, 1.5, 42);
-        let (tips, popups, chats) = manager.tick();
-        assert!(tips.is_empty());
-        assert!(popups.is_empty());
-        assert_eq!(chats, vec!["tick 42".to_string()]);
+        manager.set_host_metrics(3, 20, 12.5, 20.0, 1.5, 42, Vec::new());
+        let out = manager.tick();
+        assert!(out.tips.is_empty());
+        assert!(out.popups.is_empty());
+        assert_eq!(out.chats, vec!["tick 42".to_string()]);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -447,6 +763,85 @@ mod tests {
 
         manager.tick();
         assert_eq!(manager.enabled_count(), 0);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn join_quit_chat_events_and_actions() {
+        let dir = temp_plugin_dir("events");
+        std::fs::write(
+            dir.join("events.lua"),
+            r#"
+            local plugin = { name = "events", version = "1.0.0" }
+            function plugin.on_player_join(server, player)
+                server.broadcast_chat("join:" .. player.name)
+            end
+            function plugin.on_player_quit(server, player)
+                server.send_message(player.name, "bye")
+            end
+            function plugin.on_player_chat(server, event)
+                if event.message == "secret" then
+                    server.kick(event.name, "nope")
+                    return false
+                end
+            end
+            return plugin
+            "#,
+        )
+        .unwrap();
+
+        let mut manager = PluginManager::new(&dir);
+        manager.load_all();
+        manager.set_host_metrics(1, 20, 0.0, 20.0, 0.1, 1, vec![sample_player("Alex")]);
+
+        let out = manager.fire_player_join(sample_player("Alex"));
+        assert_eq!(out.chats, vec!["join:Alex".to_string()]);
+
+        let out = manager.fire_player_quit(sample_player("Alex"), "disconnect");
+        assert!(matches!(
+            out.actions.as_slice(),
+            [PluginAction::SendMessage { player, message }] if player == "Alex" && message == "bye"
+        ));
+
+        let (allowed, out) = manager.fire_player_chat(sample_player("Alex"), "hello");
+        assert!(allowed);
+        assert!(out.actions.is_empty());
+
+        let (allowed, out) = manager.fire_player_chat(sample_player("Alex"), "secret");
+        assert!(!allowed);
+        assert!(matches!(
+            out.actions.as_slice(),
+            [PluginAction::Kick { player, reason }] if player == "Alex" && reason == "nope"
+        ));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn can_query_players_from_lua() {
+        let dir = temp_plugin_dir("players");
+        std::fs::write(
+            dir.join("players.lua"),
+            r#"
+            local plugin = { name = "players" }
+            function plugin.on_tick(server)
+                local list = server.get_players()
+                local p = server.get_player("Alex")
+                if #list == 1 and p ~= nil then
+                    server.broadcast_chat(p.name .. ":" .. tostring(#list))
+                end
+            end
+            return plugin
+            "#,
+        )
+        .unwrap();
+
+        let mut manager = PluginManager::new(&dir);
+        manager.load_all();
+        manager.set_host_metrics(1, 20, 0.0, 20.0, 0.1, 1, vec![sample_player("Alex")]);
+        let out = manager.tick();
+        assert_eq!(out.chats, vec!["Alex:1".to_string()]);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

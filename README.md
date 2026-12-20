@@ -31,8 +31,8 @@
   - Профилирование: `PURELEGACY_PROFILE=1` и команда `/profiler`
 - **Lua-плагины**
   - Загрузка `.lua` плагинов из `plugins/`
-  - Lifecycle: `on_load` / `on_enable` / `on_tick` / `on_disable`
-  - Host API: логи, метрики, broadcast tip/popup/chat
+  - Lifecycle и события: `on_load` / `on_enable` / `on_disable` / `on_tick`, join/quit/chat
+  - API: игроки, метрики, сообщения, kick, выполнение команд, логи
 
 ## Быстрый старт
 
@@ -83,17 +83,23 @@ cargo build --profile release-fast -p purelegacy-server
 Каждый плагин работает в отдельном состоянии Lua 5.4.
 
 ```lua
-local plugin = { name = "hello", version = "0.1.0" }
+local plugin = { name = "hello", version = "1.0.0" }
 
-function plugin.on_tick(host)
-    if host.tick() % 600 == 0 then
-        host.broadcast_tip("Hello from Lua!")
+function plugin.on_player_join(server, player)
+    server.broadcast_chat("Добро пожаловать, " .. player.name .. "!")
+end
+
+function plugin.on_tick(server)
+    if server.tick() % 600 == 0 then
+        server.broadcast_tip("Онлайн: " .. server.online_players())
     end
 end
 
 return plugin
 ```
 
+API: lifecycle (`on_load`/`on_enable`/`on_disable`/`on_tick`), события игрока
+(join/quit/chat), метрики сервера, рассылка/сообщения, kick и выполнение команд.
 Подробнее: [`docs/plugins.md`](docs/plugins.md).
 
 ## Структура проекта

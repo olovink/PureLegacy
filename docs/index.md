@@ -17,9 +17,8 @@
   расчёт sky/block light.
 - **Геймплей** — движение/телепорт/respawn, блоки и инвентарь, entity core +
   dropped items, здоровье/урон/смерть, команды, permissions, query, RCON.
-- **Lua-плагины** — загрузка `.lua` из `plugins/`, lifecycle
-  `on_load`/`on_enable`/`on_tick`/`on_disable`, host API с метриками и рассылкой
-  сообщений.
+- **Lua-плагины** — загрузка `.lua` из `plugins/`, lifecycle и события
+  (tick/join/quit/chat), API для игроков, метрик, сообщений и команд.
 
 ## Быстрый старт
 

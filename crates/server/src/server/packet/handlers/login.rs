@@ -463,6 +463,12 @@ impl Server {
         }
         let joined = self.tf("server.player_joined", &[&name]);
         self.broadcast(&[packets::text_system(&joined)], None);
+
+        if let Some(info) = self.player_info_snapshot(addr) {
+            let out = self.plugins.fire_player_join(info);
+            self.apply_plugin_output(out);
+        }
+
         // Immediately stream nearby dropped items; later updates happen in the
         // per-tick entity sync.
         self.sync_entities(addr);

@@ -28,6 +28,18 @@ impl Server {
                     self.handle_command(addr, command);
                     return Ok(());
                 }
+
+                let player_info = self.player_info_snapshot(addr);
+                let mut allowed = true;
+                if let Some(info) = player_info {
+                    let (ok, out) = self.plugins.fire_player_chat(info, &msg);
+                    allowed = ok;
+                    self.apply_plugin_output(out);
+                }
+                if !allowed {
+                    return Ok(());
+                }
+
                 self.broadcast(&[packets::text_chat(&name, &msg)], None);
                 info!("<{}> {}", name, msg);
             }

@@ -1,4 +1,4 @@
-# Lua-плагины
+﻿# Lua-плагины
 
 Сервер загружает Lua-плагины из каталога `plugins/` (настраивается через
 `plugins.directory` в `pure.yml` или `plugins-directory` в `server.properties`).
@@ -9,72 +9,101 @@
 
 ## Формат плагина
 
-Файл `.lua` должен вернуть таблицу. Поля `name` и `version` необязательны.
+Файл `.lua` должен вернуть таблицу. Поля `name`, `version` и `description`
+необязательны.
 
 ```lua
-local plugin = { name = "example", version = "0.1.0" }
+local plugin = {
+  name = "example",
+  version = "1.0.0",
+  description = "Example plugin"
+}
 
-function plugin.on_load(host)
-    host.log(3, "loading")
+function plugin.on_load(server)
+  server.logger.info("loading")
 end
 
-function plugin.on_enable(host)
-    -- Вызывается после загрузки всех плагинов.
+function plugin.on_enable(server)
+  -- Вызывается после загрузки всех плагинов.
 end
 
-function plugin.on_tick(host)
-    -- Вызывается каждый тик для включённого плагина.
+function plugin.on_disable(server)
+  -- Вызывается при остановке сервера.
 end
 
-function plugin.on_disable(host)
-    -- Вызывается при остановке сервера.
+function plugin.on_tick(server)
+  -- Вызывается каждый тик, пока плагин включён.
+end
+
+function plugin.on_player_join(server, player)
+  server.broadcast_chat("[+] " .. player.name)
+end
+
+function plugin.on_player_quit(server, player)
+  server.broadcast_chat("[-] " .. player.name .. " (" .. (player.reason or "quit") .. ")")
+end
+
+function plugin.on_player_chat(server, event)
+  -- event: { name, display_name, message }
+  -- вернуть false, чтобы отменить сообщение
+  if event.message == "secret" then
+    server.send_message(event.name, "This message is blocked.")
+    return false
+  end
 end
 
 return plugin
 ```
 
-Lifecycle:
+## Lifecycle и события
 
-- `on_load(host)` — сразу после выполнения файла.
-- `on_enable(host)` — после загрузки всех плагинов.
-- `on_tick(host)` — каждый тик, пока плагин включён.
-- `on_disable(host)` — при остановке сервера, в обратном порядке загрузки.
+- `on_load(server)` — сразу после выполнения файла.
+- `on_enable(server)` — после загрузки всех плагинов.
+- `on_disable(server)` — при остановке сервера (в обратном порядке загрузки).
+- `on_tick(server)` — каждый тик, пока плагин включён.
+- `on_player_join(server, player)` — игрок вошёл в игру.
+- `on_player_quit(server, player)` — игрок вышел (`player.reason` содержит причину).
+- `on_player_chat(server, event)` — чат игрока; `return false` отменяет отправку.
 
-Возврат `false` или строки с ошибкой из `on_load`/`on_enable` считается ошибкой.
-Ошибка в `on_tick` отключает плагин.
+Ошибка в `on_tick`/событии отключает плагин. Ошибка в `on_load`/`on_enable` не
+даёт плагину включиться.
 
-## Host API
+## Server API
 
-```lua
-host.log(level, message)   -- 0 error, 1 warn, 2 debug, остальное info
-host.online_players()      -- number
-host.max_players()         -- number
-host.avg_ping_ms()         -- number
-host.tps()                 -- number
-host.mspt()                -- number
-host.tick()                -- number
-host.broadcast_tip(text)    -- hotbar tip
-host.broadcast_popup(text)  -- popup
-host.broadcast_chat(text)   -- chat/system message
-```
+Метрики:
 
-Метрики обновляются каждый тик. Сообщения, отправленные во время тика,
-рассылаются после его завершения.
+- `server.online_players()` / `server.get_online()`
+- `server.max_players()` / `server.get_max_players()`
+- `server.tps()` / `server.get_tps()`
+- `server.mspt()` / `server.get_mspt()`
+- `server.tick()` / `server.get_tick()`
+- `server.avg_ping_ms()`
 
-## Пример
+Игроки:
 
-```lua
-local plugin = { name = "tick_chat", version = "0.1.0" }
+- `server.get_players()` — массив игроков.
+- `server.get_player(name)` — игрок или `nil` (без учёта регистра).
 
-function plugin.on_tick(host)
-    if host.tick() % 600 == 0 then
-        host.broadcast_chat(("TPS: %.1f, MSPT: %.1f"):format(host.tps(), host.mspt()))
-    end
-end
+Поля игрока: `name`, `display_name`, `x`, `y`, `z`, `yaw`, `pitch`, `health`,
+`gamemode`, `ping`.
 
-return plugin
-```
+Сообщения и действия:
+
+- `server.broadcast_chat(text)`
+- `server.broadcast_tip(text)`
+- `server.broadcast_popup(text)`
+- `server.send_message(player_name, text)`
+- `server.kick(player_name, reason?)`
+- `server.run_command(command)` — выполнить команду от имени консоли.
+
+Логи:
+
+- `server.logger.info(msg)` / `warn` / `error` / `debug`
+- `server.log_info(msg)` / `log_warn` / `log_error` / `log_debug`
+- `server.log(level, msg)` (`0=error, 1=warn, 2=debug, 3=info`)
+
+Также доступен глобальный алиас `host` (для совместимости со старыми скриптами).
 
 ## Команда
 
-`/plugins` (алиас `/pl`) показывает загруженные плагины, их версии и статус.
+`/plugins` (алиас `/pl`) показывает загруженные плагины, версии и статус.

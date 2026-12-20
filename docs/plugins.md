@@ -52,6 +52,12 @@ function plugin.on_player_chat(server, event)
   end
 end
 
+function plugin.on_enable(server)
+  server.register_command("ping", "Replies with pong", "any", function(server, ctx)
+    ctx.reply("pong " .. table.concat(ctx.args, " "))
+  end)
+end
+
 return plugin
 ```
 
@@ -123,6 +129,18 @@ end
 - `server.send_message(player_name, text)`
 - `server.kick(player_name, reason?)`
 - `server.run_command(command)` — выполнить команду от имени консоли.
+- `server.register_command(name, description, permission, fn)` — зарегистрировать команду плагина.
+
+Команды плагинов:
+
+- имя команды сохраняется в нижний регистр, duplicates игнорируются;
+- `permission` может быть `"any"` или строкой права (например, `"myplugin.admin"`);
+- обработчик получает `(server, ctx)`, где `ctx` содержит `name`, `display_name`,
+  `args` (массив), `is_console`, `plugin` и `reply(text)`;
+- `ctx.reply(text)` отправляет ответ инициатору команды;
+- возвращённая строка тоже становится ответом, `true` запрашивает остановку сервера.
+
+Команды плагинов видны в `/help` и в автодополнении клиента (для игроков с правом).
 
 Логи:
 

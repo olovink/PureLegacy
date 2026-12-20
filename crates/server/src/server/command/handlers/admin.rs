@@ -1,6 +1,6 @@
 //! Administrative command handlers and target resolution.
 
-use crate::server::command::{command_defs_for, CommandOrigin};
+use crate::server::command::{command_defs_for_with_plugins, CommandOrigin};
 use crate::server::Server;
 use protocol::packets;
 use std::net::SocketAddr;
@@ -25,13 +25,14 @@ pub(in crate::server::command) fn cmd_op(
         return false;
     }
     let mut names = Vec::new();
+    let plugin_specs = server.plugins.command_specs();
     for target_addr in targets {
         let (target_name, pkts) = {
             let Some(player) = server.players.get_mut(&target_addr) else {
                 continue;
             };
             player.set_op(true);
-            let cmds = command_defs_for(player);
+            let cmds = command_defs_for_with_plugins(player, &plugin_specs);
             (
                 player.name.clone(),
                 vec![
@@ -81,13 +82,14 @@ pub(in crate::server::command) fn cmd_deop(
         return false;
     }
     let mut names = Vec::new();
+    let plugin_specs = server.plugins.command_specs();
     for target_addr in targets {
         let (target_name, pkts) = {
             let Some(player) = server.players.get_mut(&target_addr) else {
                 continue;
             };
             player.set_op(false);
-            let cmds = command_defs_for(player);
+            let cmds = command_defs_for_with_plugins(player, &plugin_specs);
             (
                 player.name.clone(),
                 vec![
@@ -401,6 +403,7 @@ pub(in crate::server::command) fn cmd_perm(
         };
         return false;
     }
+    let plugin_specs = server.plugins.command_specs();
     match action.as_str() {
         "list" => {
             for addr in targets {
@@ -436,7 +439,7 @@ pub(in crate::server::command) fn cmd_perm(
                         continue;
                     };
                     p.permissions.insert(perm.to_string());
-                    let cmds = command_defs_for(p);
+                    let cmds = command_defs_for_with_plugins(p, &plugin_specs);
                     (p.name.clone(), vec![packets::available_commands(&cmds)])
                 };
                 server.send_mcpe(addr, &pkts);
@@ -458,7 +461,7 @@ pub(in crate::server::command) fn cmd_perm(
                         continue;
                     };
                     let had = p.permissions.remove(perm);
-                    let cmds = command_defs_for(p);
+                    let cmds = command_defs_for_with_plugins(p, &plugin_specs);
                     (
                         p.name.clone(),
                         had,

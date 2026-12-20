@@ -492,6 +492,12 @@ pub fn usage(server: &Server) -> String {
         ));
         lines.push(s);
     }
+    for spec in server.plugins.command_specs() {
+        lines.push(format!(
+            "§e/{} §8- §7{} §8[{}]",
+            spec.name, spec.description, spec.plugin_name
+        ));
+    }
     lines.join("\n")
 }
 pub fn command_defs() -> Vec<CommandDef> {
@@ -500,12 +506,37 @@ pub fn command_defs() -> Vec<CommandDef> {
 }
 
 pub fn command_defs_for(player: &Player) -> Vec<CommandDef> {
+    command_defs_for_with_plugins(player, &[])
+}
+
+/// Command definitions for a player, including commands registered by plugins.
+pub fn command_defs_for_server(server: &Server, player: &Player) -> Vec<CommandDef> {
+    let plugin_specs = server.plugins.command_specs();
+    command_defs_for_with_plugins(player, &plugin_specs)
+}
+
+pub fn command_defs_for_with_plugins(
+    player: &Player,
+    plugin_specs: &[crate::server::plugin::PluginCommandInfo],
+) -> Vec<CommandDef> {
     let language = crate::server::i18n::detected_language();
-    COMMANDS
+    let mut defs: Vec<CommandDef> = COMMANDS
         .iter()
         .filter(|c| c.permission == "any" || player.has_permission(c.permission))
         .map(|c| spec_to_def(c, language))
-        .collect()
+        .collect();
+    for spec in plugin_specs {
+        if spec.permission == "any" || player.has_permission(&spec.permission) {
+            defs.push(CommandDef {
+                name: spec.name.clone(),
+                description: spec.description.clone(),
+                aliases: Vec::new(),
+                permission: spec.permission.clone(),
+                params: Vec::new(),
+            });
+        }
+    }
+    defs
 }
 
 fn spec_to_def(c: &CommandSpec, language: crate::server::i18n::Language) -> CommandDef {
@@ -597,47 +628,90 @@ pub fn dispatch(
         return false;
     }
 
-    let Some(spec) = find(name) else {
-        let mut msg = format!("§cUnknown command: §f/{}§7.", name);
-        if let Some(suggestion) = suggest_command(name) {
-            msg.push_str(&format!(" Did you mean §e/{}§7?", suggestion));
+    if let Some(spec) = find(name) {
+        if spec.permission != "any" {
+            let allowed = match &origin {
+                CommandOrigin::Player(addr) => server
+                    .players
+                    .get(addr)
+                    .map(|p| p.has_permission(spec.permission))
+                    .unwrap_or(false),
+                CommandOrigin::Console(_) => true,
+            };
+            if !allowed {
+                origin.reply(server, format!("§cNo permission: §7{}", spec.permission));
+                return false;
+            }
         }
-        msg.push_str(" Use §e/help§7.");
-        origin.reply(server, msg);
-        return false;
-    };
 
-    if spec.permission != "any" {
-        let allowed = match &origin {
-            CommandOrigin::Player(addr) => server
-                .players
-                .get(addr)
-                .map(|p| p.has_permission(spec.permission))
-                .unwrap_or(false),
-            CommandOrigin::Console(_) => true,
-        };
-        if !allowed {
-            origin.reply(server, format!("§cNo permission: §7{}", spec.permission));
+        if spec.player_only && origin.is_console() {
+            origin.reply(server, "§cThis command can only be used in-game.");
             return false;
         }
+
+        let required = required_param_count(spec);
+        if args.len() < required {
+            origin.reply(
+                server,
+                format!("§cUsage: {}\n§7{}", usage_for(spec), spec.description),
+            );
+            return false;
+        }
+
+        let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        return (spec.handler)(server, &mut origin, &arg_refs);
     }
 
-    if spec.player_only && origin.is_console() {
-        origin.reply(server, "§cThis command can only be used in-game.");
-        return false;
+    if let Some(plugin_spec) = server.plugins.find_command(name) {
+        if plugin_spec.permission != "any" {
+            let allowed = match &origin {
+                CommandOrigin::Player(addr) => server
+                    .players
+                    .get(addr)
+                    .map(|p| p.has_permission(&plugin_spec.permission))
+                    .unwrap_or(false),
+                CommandOrigin::Console(_) => true,
+            };
+            if !allowed {
+                origin.reply(
+                    server,
+                    format!("§cNo permission: §7{}", plugin_spec.permission),
+                );
+                return false;
+            }
+        }
+
+        let sender = match &origin {
+            CommandOrigin::Player(addr) => {
+                server.players.get(addr).map(|p| p.name.clone())
+            }
+            CommandOrigin::Console(_) => None,
+        };
+        match server
+            .plugins
+            .invoke_command(name, sender.as_deref(), args)
+        {
+            Ok((result, out)) => {
+                server.apply_plugin_output(out);
+                for msg in result.replies {
+                    origin.reply(server, msg);
+                }
+                return result.stop;
+            }
+            Err(e) => {
+                origin.reply(server, format!("§cPlugin command failed: §7{e}"));
+                return false;
+            }
+        }
     }
 
-    let required = required_param_count(spec);
-    if args.len() < required {
-        origin.reply(
-            server,
-            format!("§cUsage: {}\n§7{}", usage_for(spec), spec.description),
-        );
-        return false;
+    let mut msg = format!("§cUnknown command: §f/{}§7.", name);
+    if let Some(suggestion) = suggest_command(name) {
+        msg.push_str(&format!(" Did you mean §e/{}§7?", suggestion));
     }
-
-    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    (spec.handler)(server, &mut origin, &arg_refs)
+    msg.push_str(" Use §e/help§7.");
+    origin.reply(server, msg);
+    false
 }
 pub fn execute_console(server: &mut Server, input: &str) -> (String, bool) {
     let input = input.trim().trim_start_matches('/');

@@ -18,7 +18,7 @@
 - **Геймплей** — движение/телепорт/respawn, блоки и инвентарь, entity core +
   dropped items, здоровье/урон/смерть, команды, permissions, query, RCON.
 - **Typed ECS** — compile-time ECS-плагины (`typed_ecs`) для внутренних систем сервера; runtime создаётся при старте и тикуется вместе с сервером.
-- **Lua-плагины** — загрузка `.lua` из `plugins/`, lifecycle и события
+- **Lua-плагины** — загрузка `.lua` из `plugins/`, lifecycle, события, планировщик и собственные команды
   (tick/join/quit/chat/death/respawn/block break/place), API для игроков, метрик,
   сообщений, команд и планировщика задач.
 

@@ -321,11 +321,10 @@ impl Server {
             ),
             crate::server::player::crafting::crafting_data_packet(),
         ];
-        let cmds = self
-            .players
-            .get(&addr)
-            .map(crate::server::command::command_defs_for)
-            .unwrap_or_else(crate::server::command::command_defs);
+        let cmds = match self.players.get(&addr) {
+            Some(player) => crate::server::command::command_defs_for_server(self, player),
+            None => crate::server::command::command_defs(),
+        };
         pkts.push(packets::available_commands(&cmds));
         let mut entries = Vec::new();
         for op in self.players.values() {

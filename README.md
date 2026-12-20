@@ -33,7 +33,7 @@
 - **Lua-плагины**
   - Загрузка `.lua` плагинов из `plugins/`
   - Lifecycle и события: `on_load` / `on_enable` / `on_disable` / `on_tick`, join/quit/chat/death/respawn, block break/place (cancelable)
-  - API: игроки, метрики, сообщения, kick, команды, планировщик задач, логи
+  - API: игроки, метрики, сообщения, kick, команды, собственные команды плагинов, планировщик задач, логи
 
 ## Быстрый старт
 

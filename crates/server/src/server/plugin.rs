@@ -28,6 +28,37 @@ pub enum PluginAction {
     RunCommand { command: String },
 }
 
+/// Public metadata for a command registered by a Lua plugin.
+#[derive(Clone, Debug)]
+pub struct PluginCommandInfo {
+    pub name: String,
+    pub description: String,
+    pub permission: String,
+    pub plugin_name: String,
+}
+
+/// Result of invoking a Lua plugin command.
+#[derive(Default, Debug)]
+pub struct PluginCommandResult {
+    pub replies: Vec<String>,
+    pub stop: bool,
+}
+
+struct PluginCommand {
+    name: String,
+    description: String,
+    permission: String,
+    key: RegistryKey,
+}
+
+pub struct PendingPluginCommand {
+    plugin_name: String,
+    name: String,
+    description: String,
+    permission: String,
+    key: RegistryKey,
+}
+
 pub struct PendingTask {
     pub id: u64,
     pub plugin_name: String,
@@ -61,6 +92,7 @@ pub struct HostState {
     pub actions: Vec<PluginAction>,
     pub pending_tasks: Vec<PendingTask>,
     pub cancelled_tasks: Vec<u64>,
+    pub pending_commands: Vec<PendingPluginCommand>,
 }
 
 impl HostState {
@@ -110,6 +142,7 @@ pub struct LoadedPlugin {
     on_block_break: Option<Function>,
     on_block_place: Option<Function>,
     tasks: Vec<ScheduledTask>,
+    commands: Vec<PluginCommand>,
     // Keep the Lua state alive for as long as any of its handles above exist.
     lua: Lua,
 }
@@ -163,6 +196,46 @@ impl PluginManager {
 
     pub fn enabled_count(&self) -> usize {
         self.plugins.iter().filter(|p| p.enabled).count()
+    }
+
+    /// Metadata for every command registered by enabled plugins.
+    pub fn command_specs(&self) -> Vec<PluginCommandInfo> {
+        let mut out = Vec::new();
+        for plugin in &self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            for cmd in &plugin.commands {
+                out.push(PluginCommandInfo {
+                    name: cmd.name.clone(),
+                    description: cmd.description.clone(),
+                    permission: cmd.permission.clone(),
+                    plugin_name: plugin.name.clone(),
+                });
+            }
+        }
+        out
+    }
+
+    /// Look up an enabled plugin command by name (case-insensitive).
+    pub fn find_command(&self, name: &str) -> Option<PluginCommandInfo> {
+        let needle = name.trim().trim_start_matches('/');
+        for plugin in &self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            for cmd in &plugin.commands {
+                if cmd.name.eq_ignore_ascii_case(needle) {
+                    return Some(PluginCommandInfo {
+                        name: cmd.name.clone(),
+                        description: cmd.description.clone(),
+                        permission: cmd.permission.clone(),
+                        plugin_name: plugin.name.clone(),
+                    });
+                }
+            }
+        }
+        None
     }
 
     /// Publish current server metrics and player snapshots to Lua.
@@ -235,6 +308,7 @@ impl PluginManager {
         }
 
         self.enable_all();
+        self.drain_command_requests();
         info!(
             target: "purelegacy::plugin",
             loaded = self.count(),
@@ -346,6 +420,7 @@ impl PluginManager {
             on_block_break,
             on_block_place,
             tasks: Vec::new(),
+            commands: Vec::new(),
             lua,
         });
         Ok(name)
@@ -403,6 +478,131 @@ impl PluginManager {
                 key: task.key,
             });
         }
+    }
+
+    fn drain_command_requests(&mut self) {
+        let pending = {
+            let mut st = self.host_state.borrow_mut();
+            std::mem::take(&mut st.pending_commands)
+        };
+        for req in pending {
+            let duplicate = crate::server::command::find(&req.name).is_some()
+                || self.plugins.iter().any(|p| {
+                    p.commands
+                        .iter()
+                        .any(|c| c.name.eq_ignore_ascii_case(&req.name))
+                });
+            if duplicate {
+                warn!(
+                    target: "purelegacy::plugin",
+                    plugin = %req.plugin_name,
+                    command = %req.name,
+                    "Ignoring duplicate plugin command"
+                );
+                continue;
+            }
+            let Some(plugin) = self
+                .plugins
+                .iter_mut()
+                .find(|p| p.name == req.plugin_name)
+            else {
+                continue;
+            };
+            if !plugin.enabled {
+                continue;
+            }
+            plugin.commands.push(PluginCommand {
+                name: req.name,
+                description: req.description,
+                permission: req.permission,
+                key: req.key,
+            });
+        }
+    }
+
+    /// Invoke a command registered by a Lua plugin.
+    pub fn invoke_command(
+        &mut self,
+        name: &str,
+        sender: Option<&str>,
+        args: &[String],
+    ) -> Result<(PluginCommandResult, PluginOutput), String> {
+        self.drain_command_requests();
+        let needle = name.trim().trim_start_matches('/');
+        let mut found = None;
+        for (pi, plugin) in self.plugins.iter().enumerate() {
+            if !plugin.enabled {
+                continue;
+            }
+            for (ci, cmd) in plugin.commands.iter().enumerate() {
+                if cmd.name.eq_ignore_ascii_case(needle) {
+                    found = Some((pi, ci));
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some((pi, ci)) = found else {
+            return Err(format!("plugin command '/{needle}' is not registered"));
+        };
+
+        let plugin = &mut self.plugins[pi];
+        let cmd = &plugin.commands[ci];
+        let replies = Rc::new(RefCell::new(Vec::<String>::new()));
+        let ctx = {
+            let lua = &plugin.lua;
+            let ctx = lua.create_table().map_err(|e| e.to_string())?;
+            ctx.set("name", sender.unwrap_or(""))
+                .map_err(|e| e.to_string())?;
+            ctx.set("display_name", sender.unwrap_or("console"))
+                .map_err(|e| e.to_string())?;
+            ctx.set("is_console", sender.is_none())
+                .map_err(|e| e.to_string())?;
+            ctx.set("plugin", plugin.name.as_str())
+                .map_err(|e| e.to_string())?;
+            let arg_table = lua.create_table().map_err(|e| e.to_string())?;
+            for (i, arg) in args.iter().enumerate() {
+                arg_table
+                    .set(i + 1, arg.as_str())
+                    .map_err(|e| e.to_string())?;
+            }
+            ctx.set("args", arg_table).map_err(|e| e.to_string())?;
+            let r = replies.clone();
+            ctx.set(
+                "reply",
+                lua.create_function(move |_, message: String| {
+                    r.borrow_mut().push(message);
+                    Ok(())
+                })
+                .map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+            ctx
+        };
+
+        let handler: Function = plugin
+            .lua
+            .registry_value(&cmd.key)
+            .map_err(|e| e.to_string())?;
+        let values: MultiValue = handler
+            .call((plugin.host.clone(), ctx))
+            .map_err(|e| e.to_string())?;
+
+        let mut stop = false;
+        if let Some(value) = values.front() {
+            match value {
+                Value::Boolean(true) => stop = true,
+                Value::String(s) => replies.borrow_mut().push(s.to_string_lossy()),
+                _ => {}
+            }
+        }
+
+        self.drain_command_requests();
+        let out = self.take_output();
+        let replies = replies.borrow().clone();
+        Ok((PluginCommandResult { replies, stop }, out))
     }
 
     fn run_scheduled_tasks_inner(&mut self) {
@@ -473,6 +673,7 @@ impl PluginManager {
             }
         }
         self.drain_task_requests();
+        self.drain_command_requests();
         self.take_output()
     }
 
@@ -626,6 +827,9 @@ impl PluginManager {
                         "on_disable failed: {e}"
                     );
                 }
+            }
+            for cmd in plugin.commands.drain(..) {
+                let _ = plugin.lua.remove_registry_value(cmd.key);
             }
         }
         self.plugins.clear();
@@ -847,6 +1051,30 @@ fn host_table(lua: &Lua, state: Rc<RefCell<HostState>>, plugin_name: &str) -> ml
                 .push(PluginAction::SendMessage { player, message });
             Ok(())
         })?,
+    )?;
+
+    // --- commands ---
+    let s = state.clone();
+    let pname = plugin_name.to_string();
+    server.set(
+        "register_command",
+        lua.create_function(
+            move |lua, (name, description, permission, callback): (String, String, Option<String>, Function)| {
+                let name = name.trim().trim_start_matches('/').to_ascii_lowercase();
+                if name.is_empty() {
+                    return Err(mlua::Error::RuntimeError("command name cannot be empty".to_string()));
+                }
+                let key = lua.create_registry_value(callback)?;
+                s.borrow_mut().pending_commands.push(PendingPluginCommand {
+                    plugin_name: pname.clone(),
+                    name,
+                    description,
+                    permission: permission.unwrap_or_else(|| "any".to_string()),
+                    key,
+                });
+                Ok(true)
+            },
+        )?,
     )?;
 
     // --- tasks ---
@@ -1226,6 +1454,40 @@ return plugin
 
         manager.set_host_metrics(0, 20, 0.0, 20.0, 0.0, 4, Vec::new());
         let out = manager.tick();
+        assert!(out.chats.is_empty());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn plugin_commands_can_reply() {
+        let dir = temp_plugin_dir("commands");
+        std::fs::write(
+            dir.join("commands.lua"),
+            r#"
+            local plugin = { name = "commands" }
+            function plugin.on_enable(server)
+                server.register_command("pingpong", "Replies with pong", "any", function(server, ctx)
+                    ctx.reply("pong:" .. table.concat(ctx.args, ",") .. ":" .. (ctx.is_console and "console" or ctx.name))
+                end)
+            end
+            return plugin
+            "#,
+        )
+        .unwrap();
+
+        let mut manager = PluginManager::new(&dir);
+        manager.load_all();
+
+        let spec = manager.find_command("PINGPONG").unwrap();
+        assert_eq!(spec.description, "Replies with pong");
+        assert_eq!(spec.permission, "any");
+
+        let (result, out) = manager
+            .invoke_command("pingpong", Some("Alex"), &["a".into(), "b".into()])
+            .unwrap();
+        assert_eq!(result.replies, vec!["pong:a,b:Alex".to_string()]);
+        assert!(!result.stop);
         assert!(out.chats.is_empty());
 
         std::fs::remove_dir_all(&dir).unwrap();

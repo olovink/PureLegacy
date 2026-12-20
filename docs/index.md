@@ -18,7 +18,8 @@
 - **Геймплей** — движение/телепорт/respawn, блоки и инвентарь, entity core +
   dropped items, здоровье/урон/смерть, команды, permissions, query, RCON.
 - **Lua-плагины** — загрузка `.lua` из `plugins/`, lifecycle и события
-  (tick/join/quit/chat), API для игроков, метрик, сообщений и команд.
+  (tick/join/quit/chat/death/respawn), API для игроков, метрик, сообщений,
+  команд и планировщика задач.
 
 ## Быстрый старт
 

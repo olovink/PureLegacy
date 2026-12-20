@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use mlua::{Function, Lua, MultiValue, Table, Value};
+use mlua::{Function, Lua, MultiValue, RegistryKey, Table, Value};
 use tracing::{debug, error, info, warn};
 
 /// Snapshot of an online player exposed to Lua plugins.
@@ -28,6 +28,22 @@ pub enum PluginAction {
     RunCommand { command: String },
 }
 
+pub struct PendingTask {
+    pub id: u64,
+    pub plugin_name: String,
+    pub interval_ticks: Option<u64>,
+    pub delay_ticks: u64,
+    pub base_tick: u64,
+    pub key: RegistryKey,
+}
+
+struct ScheduledTask {
+    id: u64,
+    interval_ticks: Option<u64>,
+    next_tick: u64,
+    key: RegistryKey,
+}
+
 /// State shared between the server and the host functions exposed to Lua.
 #[derive(Default)]
 pub struct HostState {
@@ -37,11 +53,14 @@ pub struct HostState {
     pub tps: f64,
     pub mspt: f64,
     pub tick: u64,
+    pub next_task_id: u64,
     pub players: Vec<PlayerInfo>,
     pub tips: Vec<String>,
     pub popups: Vec<String>,
     pub chats: Vec<String>,
     pub actions: Vec<PluginAction>,
+    pub pending_tasks: Vec<PendingTask>,
+    pub cancelled_tasks: Vec<u64>,
 }
 
 impl HostState {
@@ -75,6 +94,9 @@ pub struct LoadedPlugin {
     on_player_join: Option<Function>,
     on_player_quit: Option<Function>,
     on_player_chat: Option<Function>,
+    on_player_death: Option<Function>,
+    on_player_respawn: Option<Function>,
+    tasks: Vec<ScheduledTask>,
     // Keep the Lua state alive for as long as any of its handles above exist.
     lua: Lua,
 }
@@ -105,10 +127,12 @@ pub struct PluginManager {
 
 impl PluginManager {
     pub fn new(plugins_dir: impl Into<PathBuf>) -> Self {
+        let mut host_state = HostState::default();
+        host_state.next_task_id = 1;
         Self {
             plugins: Vec::new(),
             plugins_dir: plugins_dir.into(),
-            host_state: Rc::new(RefCell::new(HostState::default())),
+            host_state: Rc::new(RefCell::new(host_state)),
         }
     }
 
@@ -275,6 +299,12 @@ impl PluginManager {
         let on_player_chat: Option<Function> = table
             .get("on_player_chat")
             .map_err(|e| format!("invalid on_player_chat: {e}"))?;
+        let on_player_death: Option<Function> = table
+            .get("on_player_death")
+            .map_err(|e| format!("invalid on_player_death: {e}"))?;
+        let on_player_respawn: Option<Function> = table
+            .get("on_player_respawn")
+            .map_err(|e| format!("invalid on_player_respawn: {e}"))?;
 
         if let Some(f) = &on_load {
             call_lifecycle(f, &host).map_err(|e| format!("on_load failed: {e}"))?;
@@ -292,6 +322,9 @@ impl PluginManager {
             on_player_join,
             on_player_quit,
             on_player_chat,
+            on_player_death,
+            on_player_respawn,
+            tasks: Vec::new(),
             lua,
         });
         Ok(name)
@@ -316,8 +349,92 @@ impl PluginManager {
         }
     }
 
+    fn drain_task_requests(&mut self) {
+        let (pending, cancelled) = {
+            let mut st = self.host_state.borrow_mut();
+            (
+                std::mem::take(&mut st.pending_tasks),
+                std::mem::take(&mut st.cancelled_tasks),
+            )
+        };
+        if !cancelled.is_empty() {
+            for plugin in &mut self.plugins {
+                let mut kept = Vec::new();
+                for t in plugin.tasks.drain(..) {
+                    if cancelled.contains(&t.id) {
+                        let _ = plugin.lua.remove_registry_value(t.key);
+                    } else {
+                        kept.push(t);
+                    }
+                }
+                plugin.tasks = kept;
+            }
+        }
+        for task in pending {
+            let Some(plugin) = self.plugins.iter_mut().find(|p| p.name == task.plugin_name) else {
+                continue;
+            };
+            let next_tick = task.base_tick.saturating_add(task.delay_ticks);
+            plugin.tasks.push(ScheduledTask {
+                id: task.id,
+                interval_ticks: task.interval_ticks,
+                next_tick,
+                key: task.key,
+            });
+        }
+    }
+
+    fn run_scheduled_tasks_inner(&mut self) {
+        let tick = self.host_state.borrow().tick;
+        for plugin in &mut self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let mut i = 0;
+            while i < plugin.tasks.len() {
+                if plugin.tasks[i].next_tick > tick {
+                    i += 1;
+                    continue;
+                }
+                let id = plugin.tasks[i].id;
+                let interval = plugin.tasks[i].interval_ticks;
+                let result = (|| -> Result<(), String> {
+                    let f: Function = plugin
+                        .lua
+                        .registry_value(&plugin.tasks[i].key)
+                        .map_err(|e| e.to_string())?;
+                    f.call::<()>(plugin.host.clone()).map_err(|e| e.to_string())
+                })();
+                if let Err(e) = result {
+                    warn!(
+                        target: "purelegacy::plugin",
+                        plugin = %plugin.name,
+                        "scheduled task failed: {e}"
+                    );
+                }
+
+                let Some(pos) = plugin.tasks.iter().position(|t| t.id == id) else {
+                    // Task was cancelled by the callback.
+                    i = 0;
+                    continue;
+                };
+                if let Some(interval) = interval {
+                    plugin.tasks[pos].next_tick = tick.saturating_add(interval.max(1));
+                    i = pos + 1;
+                } else {
+                    let task = plugin.tasks.remove(pos);
+                    let _ = plugin.lua.remove_registry_value(task.key);
+                    i = pos;
+                }
+            }
+        }
+    }
+
     /// Tick enabled plugins and return queued actions/messages.
     pub fn tick(&mut self) -> PluginOutput {
+        self.drain_task_requests();
+        self.run_scheduled_tasks_inner();
+
         for plugin in &mut self.plugins {
             if !plugin.enabled {
                 continue;
@@ -334,6 +451,7 @@ impl PluginManager {
                 plugin.enabled = false;
             }
         }
+        self.drain_task_requests();
         self.take_output()
     }
 
@@ -393,6 +511,36 @@ impl PluginManager {
             }
         }
         (allowed, self.take_output())
+    }
+
+    pub fn fire_player_death(&mut self, player: PlayerInfo) -> PluginOutput {
+        for plugin in &mut self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let Some(f) = &plugin.on_player_death else {
+                continue;
+            };
+            if let Err(e) = call_with_player(f, &plugin.host, &plugin.lua, &player) {
+                warn!(target: "purelegacy::plugin", plugin = %plugin.name, "on_player_death failed: {e}");
+            }
+        }
+        self.take_output()
+    }
+
+    pub fn fire_player_respawn(&mut self, player: PlayerInfo) -> PluginOutput {
+        for plugin in &mut self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let Some(f) = &plugin.on_player_respawn else {
+                continue;
+            };
+            if let Err(e) = call_with_player(f, &plugin.host, &plugin.lua, &player) {
+                warn!(target: "purelegacy::plugin", plugin = %plugin.name, "on_player_respawn failed: {e}");
+            }
+        }
+        self.take_output()
     }
 
     /// Disable and unload all plugins in reverse load order.
@@ -602,6 +750,61 @@ fn host_table(lua: &Lua, state: Rc<RefCell<HostState>>, plugin_name: &str) -> ml
                 .actions
                 .push(PluginAction::SendMessage { player, message });
             Ok(())
+        })?,
+    )?;
+
+    // --- tasks ---
+    let s = state.clone();
+    let pname = plugin_name.to_string();
+    server.set(
+        "set_timeout",
+        lua.create_function(move |lua, (delay_ticks, callback): (u64, Function)| {
+            let key = lua.create_registry_value(callback)?;
+            let mut st = s.borrow_mut();
+            let id = st.next_task_id.max(1);
+            st.next_task_id = id + 1;
+            let base_tick = st.tick;
+            st.pending_tasks.push(PendingTask {
+                id,
+                plugin_name: pname.clone(),
+                interval_ticks: None,
+                delay_ticks,
+                base_tick,
+                key,
+            });
+            Ok(id)
+        })?,
+    )?;
+
+    let s = state.clone();
+    let pname = plugin_name.to_string();
+    server.set(
+        "set_interval",
+        lua.create_function(move |lua, (interval_ticks, callback): (u64, Function)| {
+            let interval_ticks = interval_ticks.max(1);
+            let key = lua.create_registry_value(callback)?;
+            let mut st = s.borrow_mut();
+            let id = st.next_task_id.max(1);
+            st.next_task_id = id + 1;
+            let base_tick = st.tick;
+            st.pending_tasks.push(PendingTask {
+                id,
+                plugin_name: pname.clone(),
+                interval_ticks: Some(interval_ticks),
+                delay_ticks: interval_ticks,
+                base_tick,
+                key,
+            });
+            Ok(id)
+        })?,
+    )?;
+
+    let s = state.clone();
+    server.set(
+        "cancel_task",
+        lua.create_function(move |_, id: u64| {
+            s.borrow_mut().cancelled_tasks.push(id);
+            Ok(true)
         })?,
     )?;
 
@@ -842,6 +1045,54 @@ mod tests {
         manager.set_host_metrics(1, 20, 0.0, 20.0, 0.1, 1, vec![sample_player("Alex")]);
         let out = manager.tick();
         assert_eq!(out.chats, vec!["Alex:1".to_string()]);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn scheduled_tasks_run() {
+        let dir = temp_plugin_dir("tasks");
+        std::fs::write(
+            dir.join("tasks.lua"),
+            r#"
+            local plugin = { name = "tasks" }
+            function plugin.on_enable(server)
+                server.set_timeout(2, function(s)
+                    s.broadcast_chat("timeout")
+                end)
+                plugin.interval = server.set_interval(1, function(s)
+                    s.broadcast_chat("interval:" .. tostring(s.tick()))
+                end)
+            end
+            function plugin.on_tick(server)
+                if server.tick() == 3 and plugin.interval then
+                    server.cancel_task(plugin.interval)
+                end
+            end
+            return plugin
+            "#,
+        )
+        .unwrap();
+
+        let mut manager = PluginManager::new(&dir);
+        manager.load_all();
+
+        manager.set_host_metrics(0, 20, 0.0, 20.0, 0.0, 1, Vec::new());
+        let out = manager.tick();
+        assert_eq!(out.chats, vec!["interval:1".to_string()]);
+
+        manager.set_host_metrics(0, 20, 0.0, 20.0, 0.0, 2, Vec::new());
+        let mut chats = manager.tick().chats;
+        chats.sort();
+        assert_eq!(chats, vec!["interval:2".to_string(), "timeout".to_string()]);
+
+        manager.set_host_metrics(0, 20, 0.0, 20.0, 0.0, 3, Vec::new());
+        let out = manager.tick();
+        assert_eq!(out.chats, vec!["interval:3".to_string()]);
+
+        manager.set_host_metrics(0, 20, 0.0, 20.0, 0.0, 4, Vec::new());
+        let out = manager.tick();
+        assert!(out.chats.is_empty());
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

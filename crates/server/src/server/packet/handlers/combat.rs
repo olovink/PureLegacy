@@ -163,6 +163,11 @@ impl Server {
             let (sx, sy, sz) = self.world.spawn_point();
             let respawn = packets::respawn(sx, sy + PLAYER_EYE_HEIGHT, sz);
             self.send_mcpe_one(addr, respawn);
+
+            if let Some(info) = self.player_info_snapshot(addr) {
+                let out = self.plugins.fire_player_death(info);
+                self.apply_plugin_output(out);
+            }
         }
         true
     }
@@ -259,6 +264,11 @@ impl Server {
                 let sync = packets::container_set_content(0, p.entity_id, &p.inventory, &p.hotbar);
                 self.send_mcpe_one(addr, sync);
             }
+        }
+
+        if let Some(info) = self.player_info_snapshot(addr) {
+            let out = self.plugins.fire_player_respawn(info);
+            self.apply_plugin_output(out);
         }
     }
 

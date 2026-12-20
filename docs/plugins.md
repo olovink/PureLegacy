@@ -64,11 +64,29 @@ return plugin
 - `on_player_join(server, player)` — игрок вошёл в игру.
 - `on_player_quit(server, player)` — игрок вышел (`player.reason` содержит причину).
 - `on_player_chat(server, event)` — чат игрока; `return false` отменяет отправку.
+- `on_player_death(server, player)` — игрок умер.
+- `on_player_respawn(server, player)` — игрок возродился.
 
 Ошибка в `on_tick`/событии отключает плагин. Ошибка в `on_load`/`on_enable` не
 даёт плагину включиться.
 
 ## Server API
+
+Планировщик задач (выполняются в главном потоке сервера):
+
+- `server.set_timeout(ticks, fn)` — выполнить один раз через N тиков, возвращает id.
+- `server.set_interval(ticks, fn)` — выполнять каждые N тиков, возвращает id.
+- `server.cancel_task(id)` — отменить задачу.
+
+Пример:
+
+```lua
+function plugin.on_enable(server)
+  server.set_interval(20 * 30, function(s)
+    s.broadcast_chat("Онлайн: " .. s.online_players())
+  end)
+end
+```
 
 Метрики:
 

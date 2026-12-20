@@ -65,6 +65,7 @@ pub mod command;
 pub mod config_file;
 pub mod console;
 pub mod container;
+pub mod ecs;
 
 pub mod entity;
 pub mod furnace;

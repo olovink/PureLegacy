@@ -26,6 +26,6 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # Lua 5.4 runtime for server plugins.
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # Compile-time typed ECS framework.
-typed_ecs = "0.0.3"
+typed_ecs = { version = "0.0.3", default-features = false }
 # Bedrock encryption removed from core; no aes/cfb8/p384.
 

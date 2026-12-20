@@ -1,4 +1,8 @@
-use typed_ecs::{plugin::Plugin, shared_data::SharedData};
+use typed_ecs::{
+    macros::generate_collection,
+    plugin::Plugin,
+    shared_data::SharedData,
+};
 
 /// Shared state for compile-time typed ECS plugins.
 #[derive(Default)]
@@ -19,18 +23,22 @@ impl Plugin<ServerEcsState> for CorePlugin {
     }
 }
 
-/// Builds the core typed-ECS plugin.
-pub fn build_core_plugin() -> CorePlugin {
-    <CorePlugin as Plugin<ServerEcsState>>::build()
+generate_collection!(CorePlugin);
+
+/// Builds the typed ECS plugin collection used by the server.
+pub fn build_server_collection() -> GeneratedPluginCollection<ServerEcsState> {
+    build_generated_collection::<ServerEcsState>()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use typed_ecs::plugin_collection::PluginCollection;
 
     #[test]
-    fn typed_ecs_core_plugin_builds() {
-        let _plugin = build_core_plugin();
-        let _state = ServerEcsState::build();
+    fn typed_ecs_collection_builds_and_runs_startup() {
+        let mut collection = build_server_collection();
+        let state = ServerEcsState::build();
+        collection.startup_all(&state);
     }
 }

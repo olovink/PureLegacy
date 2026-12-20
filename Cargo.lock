@@ -1525,7 +1525,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "215b455c977112380112d1c5f115988b2560fead677cde3fcfa7fe42bb3117b1"
 dependencies = [
  "futures",
- "rayon",
  "typed_ecs_macros",
 ]
 

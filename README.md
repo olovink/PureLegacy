@@ -29,6 +29,7 @@
 - **Администрирование**
   - `/op`, `/deop`, `/perm`, `/ban`, `/pardon`, `/ban-ip`, `/pardon-ip`, `/banlist`, `/whitelist`
   - Профилирование: `PURELEGACY_PROFILE=1` и команда `/profiler`
+- **Typed ECS** — compile-time ECS-плагины (`typed_ecs`) в ядре сервера
 - **Lua-плагины**
   - Загрузка `.lua` плагинов из `plugins/`
   - Lifecycle и события: `on_load` / `on_enable` / `on_disable` / `on_tick`, join/quit/chat/death/respawn, block break/place (cancelable)

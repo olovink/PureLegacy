@@ -134,6 +134,7 @@ pub struct Server {
     pub(crate) spawn_prewarmed: bool,
     pub(crate) spawn_prewarm_pending: std::collections::VecDeque<(i32, i32)>,
     pub(crate) plugins: plugin::PluginManager,
+    pub(crate) ecs: ecs::ServerEcs,
     /// `net-compress` async batch-compression worker.
     pub(crate) net_compress: net_compress::NetCompress,
     /// Rolling window of wall-clock intervals between ticks (for real TPS).
@@ -168,6 +169,8 @@ impl Server {
         admin.set_whitelist_enabled(config.whitelist);
         let mut plugins = plugin::PluginManager::new(config.plugins_dir.clone());
         plugins.load_all();
+        let mut ecs = ecs::ServerEcs::new();
+        ecs.startup();
         Self {
             config,
             rak,
@@ -192,6 +195,7 @@ impl Server {
             spawn_prewarmed: false,
             spawn_prewarm_pending: std::collections::VecDeque::new(),
             plugins,
+            ecs,
             net_compress: net_compress::NetCompress::new(),
             tick_interval_ms: std::collections::VecDeque::new(),
             tick_work_ms: std::collections::VecDeque::new(),
@@ -315,6 +319,7 @@ impl Server {
             self.rak.set_motd(self.motd());
         }
         self.tick_metrics();
+        self.tick_ecs();
         self.tick_plugins();
         // Periodic storage metrics (every ~30s).
         if self.tick % STORAGE_METRICS_INTERVAL_TICKS == 0 {
@@ -417,6 +422,13 @@ impl Server {
             self.tick as u64,
             player_infos,
         );
+    }
+
+    fn tick_ecs(&mut self) {
+        self.ecs.tick();
+        if self.ecs.should_exit() {
+            self.stop_requested = true;
+        }
     }
 
     fn tick_plugins(&mut self) {

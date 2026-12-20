@@ -1,4 +1,4 @@
-use protocol::{packets, types::Item};
+﻿use protocol::{packets, types::Item};
 use std::net::SocketAddr;
 
 use crate::blocks::ids::{DIRT, DOUBLE_FERN, DOUBLE_GRASS, DOUBLE_PLANT, GRASS};
@@ -405,6 +405,18 @@ impl Server {
             && (-crate::world::MAX_BLOCK_COORD..=crate::world::MAX_BLOCK_COORD).contains(&z);
         let in_reach = block_within_reach(p, x, y, z);
         let started_here = p.last_break_position == Some(position);
+        let player_info = crate::server::plugin::PlayerInfo {
+            name: p.name.clone(),
+            display_name: p.name.clone(),
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            yaw: p.yaw,
+            pitch: p.pitch,
+            health: p.health,
+            gamemode: p.gamemode,
+            ping_ms: 0.0,
+        };
 
         let target = self.world.get_block(x, y, z);
         // Creative is instant-break; some clients don't send a matching START_BREAK
@@ -436,6 +448,25 @@ impl Server {
             .get(&addr)
             .map(|p| p.is_survival())
             .unwrap_or(false);
+
+        let (allowed, out) = self.plugins.fire_block_break(crate::server::plugin::BlockEventInfo {
+            player: player_info,
+            x,
+            y,
+            z,
+            block_id: target.0,
+            block_meta: target.1,
+            face: 0,
+        });
+        self.apply_plugin_output(out);
+        if !allowed {
+            self.send_mcpe_one(
+                addr,
+                packets::update_block(x, y, z, target.0 as u32, target.1, packets::UPDATE_BLOCK_FLAG_ALL),
+            );
+            return Ok(());
+        }
+
         let changed_tool = if survival {
             self.players
                 .get_mut(&addr)
@@ -497,7 +528,7 @@ impl Server {
 
     pub(super) fn handle_use_item(&mut self, addr: SocketAddr, body: &[u8]) -> Result<(), String> {
         let i = packets::parse_use_item(body).map_err(|e| e.to_string())?;
-        let (held_hotbar, held_inv_slot, held, runtime_id, creative, px, py, pz, in_reach) = {
+        let (held_hotbar, held_inv_slot, held, runtime_id, creative, px, py, pz, in_reach, player_info) = {
             let Some(p) = self.players.get(&addr) else {
                 return Ok(());
             };
@@ -540,6 +571,18 @@ impl Server {
                 p.y,
                 p.z,
                 block_within_reach(p, bx, by, bz),
+                crate::server::plugin::PlayerInfo {
+                    name: p.name.clone(),
+                    display_name: p.name.clone(),
+                    x: p.x,
+                    y: p.y,
+                    z: p.z,
+                    yaw: p.yaw,
+                    pitch: p.pitch,
+                    health: p.health,
+                    gamemode: p.gamemode,
+                    ping_ms: 0.0,
+                },
             )
         };
 
@@ -644,6 +687,25 @@ impl Server {
         if !crate::blocks::is_replaceable(target.0) {
             return Ok(());
         }
+
+        let block_event = crate::server::plugin::BlockEventInfo {
+            player: player_info.clone(),
+            x: tx,
+            y: ty,
+            z: tz,
+            block_id: bid,
+            block_meta: if bid == DOUBLE_PLANT { bdata & 0x07 } else { bdata },
+            face: i.face as i8,
+        };
+        let (allowed, out) = self.plugins.fire_block_place(block_event);
+        self.apply_plugin_output(out);
+        if !allowed {
+            self.send_mcpe_one(
+                addr,
+                packets::update_block(tx, ty, tz, target.0 as u32, target.1, packets::UPDATE_BLOCK_FLAG_ALL),
+            );
+            return Ok(());
+        }
         // Like 1.1.5 `DoublePlant::canBeReplaced`: only the lower half of tall
         // grass/fern may be replaced; flowers must be broken first.
         if target.0 == DOUBLE_PLANT && !matches!(target.1, DOUBLE_GRASS | DOUBLE_FERN) {
@@ -740,3 +802,8 @@ impl Server {
         Ok(())
     }
 }
+
+
+
+
+

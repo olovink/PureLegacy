@@ -66,10 +66,20 @@ return plugin
 - `on_player_chat(server, event)` — чат игрока; `return false` отменяет отправку.
 - `on_player_death(server, player)` — игрок умер.
 - `on_player_respawn(server, player)` — игрок возродился.
+- `on_block_break(server, event)` — игрок ломает блок; `return false` отменяет ломание.
+- `on_block_place(server, event)` — игрок ставит блок; `return false` отменяет установку.
 
 Ошибка в `on_tick`/событии отключает плагин. Ошибка в `on_load`/`on_enable` не
 даёт плагину включиться.
 
+
+`on_block_break` / `on_block_place` получают `event`:
+
+- `name`, `display_name`
+- `player` — снимок игрока
+- `x`, `y`, `z` — координаты блока
+- `block_id`, `block_meta`
+- `face` (для place; для break сейчас `0`)
 ## Server API
 
 Планировщик задач (выполняются в главном потоке сервера):
@@ -125,3 +135,4 @@ end
 ## Команда
 
 `/plugins` (алиас `/pl`) показывает загруженные плагины, версии и статус.
+

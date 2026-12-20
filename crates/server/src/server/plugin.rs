@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+﻿use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -82,6 +82,17 @@ pub struct PluginOutput {
     pub actions: Vec<PluginAction>,
 }
 
+#[derive(Clone, Debug)]
+pub struct BlockEventInfo {
+    pub player: PlayerInfo,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub block_id: u8,
+    pub block_meta: u8,
+    pub face: i8,
+}
+
 pub struct LoadedPlugin {
     name: String,
     version: String,
@@ -96,6 +107,8 @@ pub struct LoadedPlugin {
     on_player_chat: Option<Function>,
     on_player_death: Option<Function>,
     on_player_respawn: Option<Function>,
+    on_block_break: Option<Function>,
+    on_block_place: Option<Function>,
     tasks: Vec<ScheduledTask>,
     // Keep the Lua state alive for as long as any of its handles above exist.
     lua: Lua,
@@ -305,6 +318,12 @@ impl PluginManager {
         let on_player_respawn: Option<Function> = table
             .get("on_player_respawn")
             .map_err(|e| format!("invalid on_player_respawn: {e}"))?;
+        let on_block_break: Option<Function> = table
+            .get("on_block_break")
+            .map_err(|e| format!("invalid on_block_break: {e}"))?;
+        let on_block_place: Option<Function> = table
+            .get("on_block_place")
+            .map_err(|e| format!("invalid on_block_place: {e}"))?;
 
         if let Some(f) = &on_load {
             call_lifecycle(f, &host).map_err(|e| format!("on_load failed: {e}"))?;
@@ -324,6 +343,8 @@ impl PluginManager {
             on_player_chat,
             on_player_death,
             on_player_respawn,
+            on_block_break,
+            on_block_place,
             tasks: Vec::new(),
             lua,
         });
@@ -543,6 +564,54 @@ impl PluginManager {
         self.take_output()
     }
 
+    /// Notify plugins that a block is being broken. Returns false when cancelled.
+    pub fn fire_block_break(&mut self, info: BlockEventInfo) -> (bool, PluginOutput) {
+        let mut allowed = true;
+        for plugin in &mut self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let Some(f) = &plugin.on_block_break else {
+                continue;
+            };
+            match call_block_event(f, &plugin.host, &plugin.lua, &info) {
+                Ok(cancelled) => {
+                    if cancelled {
+                        allowed = false;
+                    }
+                }
+                Err(e) => {
+                    warn!(target: "purelegacy::plugin", plugin = %plugin.name, "on_block_break failed: {e}");
+                }
+            }
+        }
+        (allowed, self.take_output())
+    }
+
+    /// Notify plugins that a block is being placed. Returns false when cancelled.
+    pub fn fire_block_place(&mut self, info: BlockEventInfo) -> (bool, PluginOutput) {
+        let mut allowed = true;
+        for plugin in &mut self.plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let Some(f) = &plugin.on_block_place else {
+                continue;
+            };
+            match call_block_event(f, &plugin.host, &plugin.lua, &info) {
+                Ok(cancelled) => {
+                    if cancelled {
+                        allowed = false;
+                    }
+                }
+                Err(e) => {
+                    warn!(target: "purelegacy::plugin", plugin = %plugin.name, "on_block_place failed: {e}");
+                }
+            }
+        }
+        (allowed, self.take_output())
+    }
+
     /// Disable and unload all plugins in reverse load order.
     pub fn shutdown(&mut self) {
         for plugin in self.plugins.iter_mut().rev() {
@@ -627,6 +696,33 @@ fn call_chat_event(
     event.set("message", message).map_err(|e| e.to_string())?;
     let values: MultiValue = f.call((host.clone(), event)).map_err(|e| e.to_string())?;
     // Returning false cancels chat. Anything else (nil/true) allows it.
+    Ok(matches!(values.front(), Some(Value::Boolean(false))))
+}
+
+fn call_block_event(
+    f: &Function,
+    host: &Table,
+    lua: &Lua,
+    info: &BlockEventInfo,
+) -> Result<bool, String> {
+    let event = lua.create_table().map_err(|e| e.to_string())?;
+    event
+        .set("name", info.player.name.as_str())
+        .map_err(|e| e.to_string())?;
+    event
+        .set("display_name", info.player.display_name.as_str())
+        .map_err(|e| e.to_string())?;
+    event.set("x", info.x).map_err(|e| e.to_string())?;
+    event.set("y", info.y).map_err(|e| e.to_string())?;
+    event.set("z", info.z).map_err(|e| e.to_string())?;
+    event.set("block_id", info.block_id).map_err(|e| e.to_string())?;
+    event
+        .set("block_meta", info.block_meta)
+        .map_err(|e| e.to_string())?;
+    event.set("face", info.face as i32).map_err(|e| e.to_string())?;
+    let player = player_table(lua, &info.player).map_err(|e| e.to_string())?;
+    event.set("player", player).map_err(|e| e.to_string())?;
+    let values: MultiValue = f.call((host.clone(), event)).map_err(|e| e.to_string())?;
     Ok(matches!(values.front(), Some(Value::Boolean(false))))
 }
 
@@ -1050,6 +1146,44 @@ mod tests {
     }
 
     #[test]
+    fn block_events_can_cancel() {
+        let dir = temp_plugin_dir("block");
+        std::fs::write(
+            dir.join("block.lua"),
+            r#"
+local plugin = { name = "block", version = "1.0.0" }
+function plugin.on_block_break(server, event)
+  server.broadcast_chat("break:" .. event.block_id .. "@" .. event.x .. "," .. event.y .. "," .. event.z)
+  return false
+end
+function plugin.on_block_place(server, event)
+  server.broadcast_chat("place:" .. event.block_id)
+  return false
+end
+return plugin
+"#,
+        )
+        .unwrap();
+        let mut manager = PluginManager::new(&dir);
+        manager.load_all();
+        let (ok, out) = manager.fire_block_break(BlockEventInfo {
+            player: sample_player("Alex"),
+            x: 1, y: 2, z: 3,
+            block_id: 17, block_meta: 0, face: 1,
+        });
+        assert!(!ok);
+        assert_eq!(out.chats, vec!["break:17@1,2,3".to_string()]);
+        let (ok2, out2) = manager.fire_block_place(BlockEventInfo {
+            player: sample_player("Alex"),
+            x: 1, y: 2, z: 3,
+            block_id: 4, block_meta: 0, face: 1,
+        });
+        assert!(!ok2);
+        assert_eq!(out2.chats, vec!["place:4".to_string()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn scheduled_tasks_run() {
         let dir = temp_plugin_dir("tasks");
         std::fs::write(
@@ -1097,3 +1231,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+
+
+
+
